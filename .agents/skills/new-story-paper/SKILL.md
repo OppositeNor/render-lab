@@ -45,35 +45,23 @@ provides it, is checked against the paper and its divergences are recorded and n
 - **Numbers as the paper has them.** Candidate counts, neighbour counts, radii, thresholds, clamps, history caps, and
   the order of operations, with the configuration the paper gives them for ("thirty-two candidates in the paper's
   main results"). Results the paper reports are its claims about its own setup (its hardware, scenes, and times).
-- **The lab's numbers are measured**, as `new-investigation` says, and the Experimentation chapter speaks none.
+- **The lab's numbers are measured**, as `new-investigation` says.
 - **Mirror, port, and test.** The method is ported (WGSL) from the paper's equations and algorithms and mirrored on
   the CPU; the selftest compares them term by term, plus the properties the paper proves or promises (an estimator's
   expectation, weights that sum to one, a reservoir that keeps each candidate with its stated probability), checked
   statistically where they hold in expectation.
 - **Divergences are findings.** Where the authors' code does something the paper does not say, or says otherwise, it
   is recorded with both citations (`references/reading.md`, "The code against the paper"); the lab follows the paper.
-- **Related work is cited at its source.** A claim about a related work is read from that work when it is at hand
-  (the user's library, `~/Documents/papers` and `~/Documents/books`, or open access) and cited there; otherwise it is
-  what this paper says of it, cited to this paper and narrated as such ("the paper describes …").
-- **Corrections are reported**, as `new-investigation` says: when the paper contradicts a request, an earlier
-  statement, or a common belief, tell the user with the evidence.
+- **Related work is cited at its source** when it is at hand (`references/reading.md`, step 2); otherwise it is what
+  this paper says of it, cited to this paper and narrated as such ("the paper describes …").
+- **Corrections are reported**, as `new-investigation` says.
 
 ## Phase 1: Reading the paper
 
-**Formula comprehension.** Load `new-story`'s `references/storytelling-formula.md` when the method's core equations are researched, outlined, narrated, or revised. Classify each equation as core, bridge, or reference, then give core equations the complete causal arc and an executable example before the story advances. The paper's stated/derived/lab-choice distinction and citation requirements continue to govern every step.
-
-`references/reading.md`, in order (required; the user's process):
-
-1. The abstract, the introduction, and the conclusion: the problem, the core contributions, the claimed results.
-2. The related work: every work it discusses and what each does, and which ones the method builds on.
-3. The method, in detail: every equation, algorithm, and parameter.
-4. The whole paper (results, limitations, appendices, supplementary material).
-5. The source code: if the user has not given it, ask for it (with "there is none" as an answer); with code, check
-   every step of the paper's procedure against it, one by one, and record each divergence.
-
-Done when `story/research.md` holds the contributions, the related-work table, the method's steps all cited, the open
-questions answered or listed, and the lab's choices noted; and, with code, `story/divergences.md` covers every step.
-Then the gate.
+`references/reading.md`: its steps in order (required; the user's process: the abstract, introduction, and conclusion;
+the related work; the method; the whole paper; the authors' code against it), and its "Done when"; then the gate. The
+method's core equations are taught by `new-story`'s `references/storytelling-formula.md`, each step still stated,
+derived, or the lab's, and cited.
 
 ## The chapters of a paper's story
 
@@ -84,17 +72,16 @@ of a story", and every later phase) holds in each.
    paper's title card (title, authors, venue, year). Then the problem the paper solves, shown in the lab as a
    comparison the viewer can see (the scene rendered the way the problem leaves it, beside the paper's result at the
    same camera), how the paper solves it in one or two sentences, and its main contributions as a short list on
-   screen, each in plain words. It also says what the story teaches and what the viewer should already know (the
-   shared rule), and shows the architecture map of the method.
+   screen, each in plain words. Then the shared opening (`new-story`'s outline: what the story teaches, the
+   architecture map).
 2. **Related work** (one chapter). Each related work the paper discusses, in a sentence or two: what it does and how
    this paper relates to it (builds on it, improves on it, competes with it), its citation on screen. The works the
    method **rests on** are taught in depth, by "Teaching a topic" (`new-story`'s `references/outline.md`), each with a
    demonstration of its own (for ReSTIR: resampled importance sampling and weighted reservoir sampling, the two
    pieces its reservoirs are made of). The rest stay brief; group them by approach rather than listing papers one by
    one.
-3. **Method** (any number of chapters). The paper's method, explained deeply and in detail, with interactive
-   demonstrations, to the shared standard: one mechanism per chapter, in the order the method builds its data, each
-   equation said in words and then shown, each algorithm worked on one element before many, each parameter swept.
+3. **Method** (any number of chapters). The paper's method, to the shared standard (`new-story`'s outline), one
+   mechanism per chapter, in the order the method builds its data.
 4. **Divergence** (one chapter, only when the authors' code was provided and diverges from the paper). Each
    divergence that changes what the method computes: the paper's step and the code's, both cited on screen, what the
    difference changes (shown where the lab can show it, as a choice beside the paper's path), and that the lab and the
@@ -112,39 +99,29 @@ of a story", and every later phase) holds in each.
    style (7th edition), shown on screen from the index's `references` (`new-investigation`'s `references/sources.md`,
    "References").
 
-Each chapter ends with its sources beat as every story does; for a paper, the sources card lists its sections and
-pages.
+A chapter's sources card lists the paper's sections and pages.
 
 ## Demonstrations of a paper's method
 
 For `new-story`'s Phase 3 (`references/demonstrations.md` there), steps 1 and 2: each structure is shown as the paper
 defines it (a reservoir's fields; a candidate list; a neighbour set), with the paper's names and the values it keeps.
-The paper's figures say what its authors found worth seeing: take them as references and draw them as the lab's own,
-live and interactive, never as copies. A structure the paper defines on paper only (a probability distribution, an
+The paper's figures say what its authors found worth seeing: references for the lab's own live views. A structure the paper defines on paper only (a probability distribution, an
 estimator's weight) gets a view that shows its value per element (a histogram, a plot, a colour per pixel). Where the
 authors' code stores a structure differently, the demonstration follows the paper, and the Divergence chapter shows
 the code's.
 
 ## The fact check
 
-`new-story`'s fact check (`references/review.md` there), with the paper as the source: every factual sentence and
-every `inspect` against the PDF at the recorded edition, with section, page, and passage as evidence, in
-`new-investigation`'s classes (verified, correct but simplified, potentially misleading, incorrect, needs
-investigation), plus one more check: each sentence that explains a step is classed as stated, derived, or the lab's
+`new-story`'s fact check is `new-investigation`'s step 8 against the PDF at the recorded edition (section, page, and
+passage as evidence), plus one more check: each sentence that explains a step is classed as stated, derived, or the lab's
 choice, and narrated as that. Divergence claims are checked against the code too, with file:line evidence. The quiz's
 right answers are checked the same way.
 
 ## Check
 
-The checks are `new-story`'s for the depth of the change, with the paper's:
-
-```sh
-python3 packages/paper_<short>/src/paper/<short>/source_index.py      # rewrite the index from the PDF (asks where it is)
-cargo run --release -- --package paper_<short> selftest --report <scratch>/selftest.json
-cargo run --release -- --package paper_<short> experiment paper_<short>.experiment/<name> --dry-run
-python3 tools/video/build.py --package paper_<short> --prepare-only
-python3 tools/video/build.py --package paper_<short> --snapshots-only   # the stills of every beat; look at them
-```
+The checks are `new-story`'s for the depth of the change, with the paper's: the index rewritten from the PDF
+(`python3 packages/paper_<short>/src/paper/<short>/source_index.py`, which asks where it is), and each experiment's
+`--dry-run`.
 
 The full build's verification (`tools/video/verify.py`) checks the PDF's SHA-256 against the index's `paper.sha256`,
 and the code's commit against `engine.commit` when the index records the authors' code.

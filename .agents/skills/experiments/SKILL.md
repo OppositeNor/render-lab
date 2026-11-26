@@ -35,25 +35,15 @@ Its tools:
   `highlight=<pass>` (the pass names are the chain's entry points, `scene pass`, `depth pre-pass`, `overlay`,
   `composite`; `--page viewer-performance` lists them). A recording measures as it renders, after a few timed warm-up
   renders of its first shot, so the numbers are this machine's, not fixed. **Open the frame graph** switches to the
-  dock's Frame graph tab (the `render-graph` skill): the frame's passes in the panel, each one's result and what it
-  does.
-- **An intermediate**: an experiment file's `[inspect]` table (`of = "<node>.<resource>"`, `show`, `values`) measures
-  that resource right after its node, as the inspector draws it, instead of the frame (the `render-graph` skill).
+  dock's Frame graph tab (`render-graph`).
 - **Experiments**: **Save** writes an experiment file of the current values (and the reference) to
   `~/.config/render-lab/experiments/<engine>/<feature>/`. The list loads it again, or one a package ships.
 
-Offscreen checks: `home --snapshot X.png --page viewer-experiments[:<demo>]`, and `--page viewer-compare[:<demo>]` (a
-reference, one engine setting moved, a wipe, a measurement printed).
-
 ## 2. As research (headless)
 
-```sh
-render-lab --package godot_voxelgi experiment godot_voxelgi.experiment/cones-and-bias --dry-run   # the runs
-render-lab --package godot_voxelgi experiment <file.toml or package key> --out <dir>             # run it
-python3 tools/experiments/report.py <dir>                                                              # <dir>/report/
-```
-
-Keep the output out of the repository (a scratch folder, or a package's git-ignored `build/`). Run one GPU job at a time.
+`render-lab --package <name> experiment <file.toml or package key> --out <dir>` runs it (`--dry-run` lists the runs),
+and `tools/experiments/report.py <dir>` writes the report into `<dir>/report/`. Keep the output out of the repository
+(a scratch folder, or a package's git-ignored `build/`).
 
 ### Writing the experiment
 
@@ -78,6 +68,17 @@ values = { giRayCount = [0, 1, 2, 3, 4] }   # each combination; `zip = true`: in
 [[variant]]
 name = "no-sky"
 values = { giReadSkyLight = false }         # an ablation
+```
+
+An `[inspect]` table measures an intermediate instead of the frame: the resource right after its node, as the
+inspector draws it (`render-graph`), its PSNR, SSIM, ꟻLIP, and relMSE in display values (8 bits a channel) against
+the reference's same resource; GPU time is per node as always.
+
+```toml
+[inspect]
+of = "o3deSsaoUpsampleCS.ssaoFull"   # <node>.<resource>
+show = "float"
+values = { range = [0.0, 1.0] }
 ```
 
 The runs are the base, then each sweep's combinations, then each variant. A value is written as a story writes it: a
@@ -161,7 +162,7 @@ repetition (a sweep's values computed, a base shared); a user's `.lam` file load
     shows "Rebuilding…"), waits in recordings and research runs, and restarts the history when the data swaps.
   - See `godot_sdfgi`'s reconverged probe maps.
 - **A setting whose GPU work is redone when it changes** (a relit cache, a light texture) is better as an update
-  (`SceneShading::update`, below) than as rebuilt data: its plan's key hashes the setting, and the update passes run
+  (`SceneShading::update`, `render-graph`) than as rebuilt data: its plan's key hashes the setting, and the update passes run
   only when the key changes, as the engine relights. See `godot_voxelgi`'s light passes (update.rs).
 - A setting that changes an array's size or a texture's dimensions is a larger change (the layout and the passes); note
   it as not yet tunable rather than half-supporting it.
@@ -180,5 +181,4 @@ repetition (a sweep's values computed, a base shared); a user's `.lam` file load
 - **An engine setting exposed**: the checks at the end of section 4.
 - **The runner or report changed** (`lab/src/experiment.rs`, `lab/src/research.rs`, `lab/src/metrics.rs`,
   `tools/experiments/`): `python3 -m unittest tools/experiments/test_report.py`, the unit tests, a shipped experiment
-  run end to end, and the method's own checks (section 2: a run equal to the base gives the base's numbers; a variant
-  equal to the reference measures identical).
+  run end to end, and section 2's "Check the setup".

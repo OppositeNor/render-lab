@@ -55,18 +55,18 @@ For spoken narration, break explanations across sentences and beats. Keep symbol
 
 ### 5. Work the numbers and check the claim
 
-Work the *actual equation*, not an unrelated analogy. Use values simple enough to verify. The output should be interpreted in its correct sense: conditional selection probability, estimator for an integral, expected value over random trials, per-pixel record weight, or approximation error. If the quantity is an expectation, one numerical trial cannot prove or disprove unbiasedness.
+Work the *actual equation*, not an unrelated analogy. Use values simple enough to verify. The output should be interpreted in its correct sense: conditional selection probability, estimator for an integral, expected value over random trials, per-pixel record weight, or approximation error.
 
 Animate one intermediate at a time with values the viewer can inspect. If the representation cannot display the term, plan a small readout, diagram, plot, or scripted step before writing the narration. The visuals should be driven by the same inputs as the algorithm, with a CPU mirror/selftest where the parent skills require it.
 
 ### 6. Remove a term—carefully
 
-A *counterfactual* is a teaching device, not a claim the paper evaluated that ablation. Label it as the lab's illustration if the paper did not test it. Calculate or simulate what breaks, and identify the claim it demonstrates. Examples: sample frequency goes uncorrected, weights no longer normalize, dimensions do not match, the estimator loses the intended expectation, or a receiving pixel evaluates the wrong target. Do not claim that one changed image proves unbiasedness or correctness.
+A *counterfactual* is a teaching device, not a claim the paper evaluated that ablation. Label it as the lab's illustration if the paper did not test it. Calculate or simulate what breaks, and identify the claim it demonstrates. Examples: sample frequency goes uncorrected, weights no longer normalize, dimensions do not match, the estimator loses the intended expectation, or a receiving pixel evaluates the wrong target.
 
 ### 7. Land and bridge
 
-Finish with a short, formula-free paraphrase: "We rate each proposed candidate by its desired importance *relative to* how often the cheap sampler proposes it." Then explicitly say which step uses that number next: selection, reservoir update, shading, or neighborhood reuse. Do not end a core arc on its last symbol.
+Finish with a short, formula-free paraphrase: "We rate each proposed candidate by its desired importance *relative to* how often the cheap sampler proposes it." Then explicitly say which step uses that number next: selection, reservoir update, shading, or neighborhood reuse.
 
 ## Scope control
 
-Full arcs are for **core** equations, not every notation change. A bridge can be two or three well-anchored sentences plus a changed readout; a reference can be recalled in one sentence. Conversely, a core estimator can take multiple beats even if its printed formula occupies one line. Prefer fewer formulas genuinely understood to more formulas recited. If runtime is tight, trim optional context, choose a simpler numeric case, or ask to increase the chapter budget under the parent story rules. Never silently drop the failure, worked instance, and correction that make the method intelligible.
+Full arcs are for **core** equations, not every notation change (`references/storytelling-formula.md`, its table). Conversely, a core estimator can take multiple beats even if its printed formula occupies one line. Prefer fewer formulas genuinely understood to more formulas recited. If runtime is tight, trim optional context, choose a simpler numeric case, or ask to increase the chapter budget under the parent story rules. Never silently drop the failure, worked instance, and correction that make the method intelligible.

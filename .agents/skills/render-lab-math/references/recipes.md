@@ -30,9 +30,7 @@ $[# myStep1 [% {stepClip "my" 1 0.0 1.0}]]
   is never taken for a hook), or a lambda `{^ {x} body}`; a function `plot` takes is either:
   `$[# {_f x} {* {* 2.0 x} {exp {neg x}}}]`, then `{plot "f" ax _f 0.0 4.0 _curveColor 3.0}`. Numbers are Floats
   (`2.0`, not `2`); std's `exp`, `neg`, `sin`, `sqrt`, `lerp`, `clamp`, `min`, `max` come with `$[Import* std]`.
-- **Colours** are the runtime library's `Color`: a fixed one, `{rgb "#rrggbb"}`, bound once as a static colour
-  (`$[# _pColor [% {rgb "#8fb8ff"}]]`, so a wrong one stops the script from loading), or the theme's `textColor`,
-  `textDimColor`, `textFaintColor`, `accentColor`, which follow the viewer's theme.
+- **Colours**: as `render-lab-lamlet` (section 6) binds them, and the palette of `SKILL.md`'s step 1.
 - **LaTeX** goes in a template, `f"{\int_{0.5}^{2.5} \lit{1}{f(x)}\,dx}"`: backslashes and braces as LaTeX writes
   them, nothing escaped; `${…}` inserts a call's value (`f"{\frac{1}{${numberLatex x 1}}}"`) and `$name` a variable's
   (`${name}` would call it). A LaTeX command chosen by a condition is a template too: `${!if a "<" f"{\geq}"}`. Terms are `\lit{1}`, `\lit{2}`,
@@ -42,8 +40,8 @@ $[# myStep1 [% {stepClip "my" 1 0.0 1.0}]]
   figure once (`[# axes {axesFigure …}]`), lay out from it, and animate the copy you draw
   (`{create {phase s 0.0 1.0} axes}`).
 - **A figure that appears at a stage** is a part of the score: `{part "id" {^ {s} fig} {' {enterOver 3.0 0.3 fadeIn}}}`.
-  Inside a figure, a piece that comes and goes is `{during s 3.0 5.0 piece}` (faded in and out). Never cut with
-  `{!if {< s 3.0} {'} fig}`: `script math` reports the pop. `tangentAt`, `dotOn`, and the like take the value they
+  Inside a figure, a piece that comes and goes is `{during s 3.0 5.0 piece}` (an `!if` would pop, and `script math`
+  reports it). `tangentAt`, `dotOn`, and the like take the value they
   move with, not a progress.
 - **A part whose figure follows `s`** (a curve redrawn, a marker sliding, a count ticking) takes its figure from it:
   `{part "dot" {^ {s} {_dot s}} {' {enterOver 8.4 0.5 fadeIn}}}`; continuity is then the figure's own.
@@ -218,15 +216,12 @@ halves step by step, each step `{phase f …}` of its slice of the stage.
 
 ## A scene driven by the demonstration's own values (ReSTIR's `bias.lam`)
 
-When a demonstration already has values a story sweeps (`biasReveal`, `biasMark`, `biasCandidates`), the math
-scene reads them, so the storyboard's ranges keep working and the dock still explores it; the scene's steps
-(`stepOf "bias" 31`, its clips in `bias.lam`) add what each sentence explains beside the figure, each addition a
-part shown over its span of steps. The demonstration's Play clip keys the same values as the story
-(`biasSteps`: `together` with `stepsInOrder`), so a step the story fills with a value's sweep is not dead in the
-viewer. What depends on a value fades by it (a legend row by `smooth {phase reveal n {+ n 0.8}}`), a whole count
-taken from a value is blended between its whole neighbours (`_curvesAt`: the natives' curves for the counts on either
-side, mixed by the fraction), and a dot riding a binned line reads it between bins (`_valueNear`). The story's
-ranges must start where the last one ended (a marker set to 0.05 after a range ended at 0.45 jumps).
+The rule is `SKILL.md`'s "Values the story moves"; `bias.lam` is its example. The scene reads the values the story
+sweeps (`biasReveal`, `biasMark`, `biasCandidates`), its steps (`stepOf "bias" 31`) add what each sentence explains
+beside the figure, and its Play clip is `biasSteps`. A legend row fades by `smooth {phase reveal n {+ n 0.8}}`; a
+count is blended by `_curvesAt` (the natives' curves for the counts on either side, mixed by the fraction); a dot on
+a binned line reads between bins (`_valueNear`). The story's ranges must start where the last one ended (a marker
+set to 0.05 after a range ended at 0.45 jumps).
 
 ## One scene over two beats, a 3D beat between (ReSTIR's `rounds.lam`)
 

@@ -38,10 +38,8 @@ The precision standard below holds at every depth.
   `packages/<engine>_<feature>/`, published. Code ported from the engine keeps its copyright; add a row to
   `THIRD_PARTY.md` and its license text to `LICENSES/`, and give the package its `[[notice]]` (the `packages` skill,
   "The manifest").
-- **It does not**: it belongs in the optional `commercial` module, which is not provided in this repo and stays local;
-  nothing published may name the engine or reflect the module's contents. Read the module's own `AGENTS.md` files
-  first, and the `packages` skill's "A local package".
-- A public investigation never depends on, cites, or names a commercial one.
+- **It does not**: a local package of the optional `commercial` module, under AGENTS.md's rules. Read the module's own
+  `AGENTS.md` files first, and the `packages` skill's "A local package".
 - **Code another package already has:** engine-neutral helpers are `lab::utility`'s (add them to
   `packages/render_lab/src` when two packages need one); a port of the same engine's code that a sibling package
   already mirrors is imported from it as C functions (its `interface/` crate, the `packages` skill's "Code
@@ -77,17 +75,15 @@ An investigation is only as good as its claims. Each of these is required, not a
   label schematic or scaled views on screen, and list every difference in the README's "Simplified" list. The lab's
   own demonstrations are never presented as the engine's behaviour.
 - **Records map to the engine's structures.** Each record or readout the lab shows has an entry in the index's
-  `mappings`: the engine structure it stands for, whether the relationship is exact or conceptual, the engine's exact
-  layout (`exact`), and the lab's (`labLayout`).
+  `mappings` (`references/sources.md`).
 - **Mirror, port, and test.** Shader code the video explains is ported (WGSL) and mirrored on the CPU, and the
   selftest compares them term by term, plus invariants the method promises (energy conservation, a white furnace, a
   normalised distribution, footprints that stay inside their tile). A deviation the port uncovers (an unguarded square
   root, a precision loss) is reported as a finding with its evidence, not silently fixed in the "follows the engine"
   path.
 - **Coverage.** Every factual sentence of the narration is backed by a `callout` on that sentence or by its chapter's
-  `sources`; aim for a callout on about half of all sentences. Every chapter has a reading table in the index's
-  `chapters`, and every entry has `inspect` saying precisely what the line does, plus `details` for the other lines a
-  claim depends on (each with its own hash and note), translated in the package's `text/sources/<locale>.ftl`.
+  `sources`; aim for a callout on about half of all sentences. Every chapter has a reading table, and every entry an
+  `inspect` and `details` (`references/sources.md`).
 - **Corrections are reported.** When verification contradicts a request, an earlier statement, or a common belief,
   say so to the user with the file:line evidence, and narrate the corrected version.
 
@@ -98,13 +94,10 @@ its variant; they build on these steps. For a paper, steps 1 to 3 are its readin
 `references/reading.md`), and step 8 checks against the paper.
 
 1. **Scope.** Name the feature's entry points and list its passes in frame order. Note the engine version and commit.
-2. **Sweep.** For a broad question (every pass a feature touches, every caller of a function), delegate the search
-   when your environment has search or research subagents: give the agent the checkout path and the question, and ask
-   for file, symbol, and line triples. Without one, search the checkout yourself (by symbol, then by its callers),
-   recording each triple as you find it. Verify each triple yourself, by reading the line and its function, before
-   using it.
-3. **Index.** Write the entries with a script that reads the checkout and fills the hashes (the investigation's
-   `source_index.py`), so lines and hashes never drift by hand (`references/sources.md`).
+2. **Sweep.** For a broad question (every pass a feature touches, every caller of a function), delegate the search as
+   AGENTS.md says, with the checkout path and the question, and collect file, symbol, and line triples (yourself: by
+   symbol, then by its callers). Verify each triple by reading the line and its function before using it.
+3. **Index.** Write the entries with the package's index script (`references/sources.md`).
 4. **Port, mirror, test.** Port the shader code, write the CPU mirror, and add the selftest comparisons and invariants
    before building demonstrations on them (`references/code.md`).
 5. **Listings and formulas.** One pseudo-code listing per shading step, mirroring the engine function's names and
@@ -118,13 +111,11 @@ its variant; they build on these steps. For a paper, steps 1 to 3 are its readin
    environment has subagents; otherwise yourself, working from the checkout and the source index alone, claim by
    claim, writing each verdict and its evidence down before moving to the next. Classify each as **verified**,
    **correct but simplified** (fine only if the narration or README says it is simplified), **potentially
-   misleading**, **incorrect**, or **needs investigation**. Also check that the version and commit the story names are
-   the checkout's, that no claim carries over from another version or from how similar systems usually work, and that
-   the lab's own demonstrations are never presented as the engine's behaviour. Fix every claim not verified or stated
+   misleading**, **incorrect**, or **needs investigation**, against every rule of section 1 (this version and commit,
+   the lab's demonstrations never presented as the engine's). Fix every claim not verified or stated
    as a simplification, in the narration, the index, the README, and the translation; an uncertain claim is verified,
    narrated as uncertain, or cut, never rewritten as fact.
-9. **Build and review.** `--snapshots-only`, look at the stills (several per animated beat), then the full build in the
-   background; report its checks and the corrections, and ask the user to watch it.
+9. **Build and review**, as `new-story`'s Phase 8.
 
 ## 3. The details, by task
 
@@ -144,23 +135,14 @@ audience).
 ## 4. Check
 
 For a subsystem change or a new investigation, all of this; a local change runs the build, the selftest, and the
-snapshot of what it changed (and the public build when it touched a published file). From the lab's root, with
-`CARGO_HOME=$PWD/.cache/cargo`:
+snapshot of what it changed (and the public build when it touched a published file). The commands are AGENTS.md's
+(Validation):
 
-```sh
-cargo build --release --locked --offline                                    # no warnings
-cargo run --release -- --package <name> selftest --report <scratch>/selftest.json [--timeline …]
-cargo run --release -- home --autotest <scratch>/home.json                  # the homepage, offscreen
-cargo run --release -- home --snapshot <scratch>/home.png                   # look at it
-```
-
+- The build with no warnings, the investigation's `selftest --report` (with `--timeline` once it has one), the
+  homepage's `--autotest` and `--snapshot`, looked at.
 - What the change shows, offscreen: `home --snapshot … --page viewer:<demo>` for a demonstration,
   `viewer-code:<listing>` for a listing, `render-lab graph` and `viewer-graph` for passes (AGENTS.md lists the pages).
-- Build the public-only tree too (AGENTS.md, Validation: the files `git ls-files --cached --others
-  --exclude-standard` lists, `vendor/` linked) without warnings, and each local package's workspace after the main
-  one.
-- If you touched `lab/` or `packages/render_lab`, run the frame identity check (AGENTS.md, Validation) on the other
-  investigations.
-- Never open windows or take screenshots on the user's screen; look at offscreen renders.
+- The public-only build and each local package's workspace, and, if you touched `lab/` or `packages/render_lab`, the
+  frame identity check on the other investigations (AGENTS.md, Validation).
 - Keep the investigation's `README.md` current: what it shows, its demonstrations and sliders, what the lab simplifies,
   its files, the video, and how to verify. A new investigation is added to the root `README.md`.

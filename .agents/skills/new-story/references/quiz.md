@@ -39,7 +39,7 @@ your own that reads only the materials below, and writes its table before you ch
 `| Chapter | Question | Right answer | Wrong choices, each the misconception it tests | The view and values that show
 the answer | The narrated sentence it rests on | What understanding it checks |`. Each wrong choice is a plausible
 misreading of the mechanism (a step done elsewhere, a cause mistaken for an effect, a neighbouring technique's way), not
-a joke and not a configuration value. It marks any candidate that touches configuration so it can be dropped.
+a joke and not a configuration value.
 
 **Choosing.** Take about one question per chapter that teaches a mechanism (six to ten in all), the ones that best
 check understanding and that a view can answer; drop every candidate that asks about configuration or rests on no

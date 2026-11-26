@@ -69,9 +69,8 @@ one click, one drag, one slider in the dock.
 review per chapter of the storyboard as built (`references/review.md`), and in "Revising a finished story" when a
 view is added or changed.
 
-**The agent.** With subagents, a fresh agent on a cheaper model (AGENTS.md), never the one that built the views;
-without them, a separate pass of your own that reads only the materials below and answers every question before
-looking at the code that draws the views. Brief it with:
+**The agent.** A fresh agent, never the one that built the views (without agents, a separate pass of your own that
+answers every question before looking at the code that draws the views). Brief it with:
 
 - what each view shows and of which resource (`story/demonstrations.md`), and the outline's claim each one supports;
 - the investigation's values (`render-lab --package <name> values`), its click handlers and actions (`render-lab

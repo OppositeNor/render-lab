@@ -120,11 +120,9 @@ prose.
 After fixing, map the edited sentences again and check them against the ear rules. A split often breaks a pronoun, and
 a reordering can change a claim: re-check its fact (SKILL.md, "What is required at every depth").
 
-**A fix changes how a fact is said, never which facts are said.** It may add a bridge, a landing, the standard gloss
-of a general term, a consequence that follows by arithmetic from what is narrated, or a lab difference read from the
-lab's code. A reason or purpose for the engine's (or the authors') choice comes only from the engine's source or the
-paper (or the package's research that cites it); without one, restructure the sentence, or state the value as the engine's choice. When two
-sentences contradict each other, or a title disagrees with its beat, settle the fact before rewording.
+**A fix changes how a fact is said, never which facts are said** (`references/storytelling-revision.md`, "What a
+rewrite may add"). When two sentences contradict each other, or a title disagrees with its beat, settle the fact
+before rewording.
 
 `references/storytelling-examples.md`, section 3, has the faults a revision finds most, with their fixes;
 `references/storytelling-revision.md` is the whole-story procedure: reading the narration as heard, reviewing at scale, editing
@@ -135,10 +133,9 @@ around cues and ranges, and keeping the translation in step.
 The same structure holds, written as Chinese, not mirrored from the English (`references/storyboard.md`, "Written
 for the ear"). Chinese puts the topic first even more strongly than English: open each sentence with what is
 already known (一句话先说已知，再说新的), and let the new part land at the end of the sentence, before 。. Name a
-technique after describing it (……这就是所谓的……, or ……，叫作……). Keep one word for one thing across the edition (its
-`glossary`). Mark the relation with 所以, 因为, 但是, 于是, 否则 rather than leaving it to the reader. The translation
-keeps one paragraph per English sentence, so a known-new order that does not work in Chinese is restructured inside
-that paragraph, never across two.
+technique after describing it (……这就是所谓的……, or ……，叫作……). Mark the relation with 所以, 因为, 但是, 于是, 否则
+rather than leaving it to the reader. A known-new order that does not work in Chinese is restructured inside its
+paragraph, never across two.
 
 ## Checks
 

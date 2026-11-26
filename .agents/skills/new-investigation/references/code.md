@@ -23,42 +23,17 @@ packages/<package>/Cargo.toml       a cdylib (crate-type = ["cdylib"]) that depe
                        sources.rs   pub static INDEX: PackageIndex = PackageIndex::new("<package>.source-index")
                        pseudocode.rs (NAMES; each the resource "<package>.listing/<name>")
                        formulas.rs (optional readout formulas: tags in text/*.json)
+                       values.rs    every value: a #[derive(lab::Values)] struct (or params.toml: name, default, doc)
                        a script that writes source-index.json from the checkout
                        README.md
-                 manifest.toml      name, author, license, import = ["render_lab"], export, library = "<package>",
-                                    negotiate = "<package>_negotiate", and [[provides]]: its collections, and
-                                    its demos (the video's timelines and narration)
-                 resources.toml     a collection: text, source index, listings, shaders, demonstrations,
-                                    data files, scripts, and the built timelines (`built = true`), by key
-                 src/…/values.rs    every value: a #[derive(lab::Values)] struct (or params.toml: name, default, doc)
-                 demos/             index.toml (the order), <key>.toml per demonstration, presets/
-                 script/*.lam       (optional) Lamlet the lab runs live: overlays, readouts, clicks, actions, animations
-                 text/              en.ftl, zh-CN.ftl
-                 pseudocode/*.py, source-index.json
-                 shaders/*.wgsl     (optional own scene shading)
-                 video/             the narrated video's inputs
-packages/<engine>_<feature>_narration/   its narrated video: manifest.toml (its demos, `for` the package),
-                 resources.toml (the `built` timelines and narration), build/ (what tools/video writes, git-ignored)
 ```
 
-Everything the package is stays in its directory, so it can be packed and shared.
-
-Register it:
-
-- Add the package to `[workspace] members` and `default-members` in `Cargo.toml` (a local package is a workspace of its
-  own instead; see AGENTS.md and the `packages` skill). Its library hands the lab its investigations when it negotiates
-  (`lab/src/plugin.rs`); the homepage lists them under their engine, and `--package <name>` selects
-  one on the command line. `render-lab packages` shows whether the library loaded, and its handles.
-- If it brings its own shading (`SceneShading`: WGSL composed after `packages/render_lab/shaders/scene.wgsl`, a
-  fragment entry point, uniforms in `FrameContent::shading`, compute kernels for the selftest), declare its file as a
-  resource and a `[[shader]]` with `parts = ["render_lab.shader/scene", "<its resource>"]` in its package (copy
-  `packages/o3de_lighting/resources.toml`). Declare the frame itself (its `[[node]]` list in the engine's order:
-  passes and their reads and writes, the pre-pass, depth views, the scene pass, a program's passes; and the targets,
-  buffers, volumes they use) in the package's `shading.toml`, a `shading` resource (format in
-  `lab/src/shading_file.rs`; copy `packages/o3de_lighting/shading.toml`), with that shader's full key as its
-  `module`; register the functions it names (`data`, a plan, a divisor) in `Investigation::shading_hooks`, and the
-  lab's default `scene_shading` reads it. Ported shading code stays in the investigation, never in
-  `packages/render_lab/shaders`.
+The package's content (manifest, collections, demos, text, scripts, shaders, video) and its narration package are the
+`packages` skill's, which also registers the library (section 5). If it brings its own shading (`SceneShading`: WGSL
+composed after `packages/render_lab/shaders/scene.wgsl`, uniforms in `FrameContent::shading`, compute kernels for
+the selftest), its module is a `[[shader]]` with `parts = ["render_lab.shader/scene", "<its resource>"]`, its frame
+the package's `shading.toml` (the `render-graph` skill), and the functions that file names are registered in
+`Investigation::shading_hooks`; copy O3DE's.
 
 ## The trait
 
@@ -79,13 +54,13 @@ Optional ones include `backdrop` (its homepage scene), `animation` (Play), `shad
   - The values: every number a shot or the video can animate, as the fields of a `#[derive(lab::Values,
     serde::Serialize, serde::Deserialize)]` struct (`#[values(package = "…", rename_all = "camelCase")]`; each field's
     `#[value(default = …, range = a..=b, unit = m, text = "…" or name = "…", color = …, label(group), toggle, help =
-    "help.<key>")]` and its `///` doc), given to `Demos::with_values::<T>(package)`. A field the video fades through
+    "help-<key>")]` and its `///` doc), given to `Demos::with_values::<T>(package)`. A field the video fades through
     fractions stays `f32` (`toggle` only marks it as on/off for the dock). A shot stores the values by key
     (`state.p("key")`, `state["key"]`, `state.view::<T>()` for the struct). `params.toml` (`name`, `default`, `doc`)
     still works for plain numbers. **A value's default must change nothing** (required), so existing frames stay
     byte-identical. An unknown name in a storyboard fails the build.
   - A value the shader reads goes in its uniform struct instead, declared by a tag in a `///` comment
-    (`lab/src/shader_data.rs`): `/// {@ key=lightIntensity default=6 range=0,30 unit=m label=light text=controls.x}`
+    (`lab/src/shader_data.rs`): `/// {@ key=lightIntensity default=6 range=0,30 unit=m label=light text=controls-x}`
     on a member, `/// {@ derived}` on one the investigation computes (`Investigation::shader_data`), and
     `/// {@ shader_data}` on the `@group(1) @binding(0)` uniform. The lab adds its values to the package's parameters
     (so demonstrations, timelines, and stories set them by key), packs them each frame, and `Dock::values(ui, title,
@@ -102,7 +77,7 @@ Optional ones include `backdrop` (its homepage scene), `animation` (Play), `shad
     parameters it changes, and optionally its `clips`, the first its Play animation); `demos/index.toml` orders them;
     `demos/presets/` holds cameras and parameters several share. A storyboard `demo` key resets to the
     demonstration's state.
-- **Every value has a help text**: `help = "help.<key>"` (`help=help.<key>` in a WGSL tag), a key of the package's text
+- **Every value has a help text**: `help = "help-<key>"` (`help=help-<key>` in a WGSL tag), a key of the package's text
   in both languages, saying in a sentence or two what moving it does. The dock shows a "?" after each value's name that
   shows it on hover; a value without one falls back to its English doc comment. Give every value a translatable name
   too (`text`, not `name`, unless the name is an identifier that stays English).
@@ -111,25 +86,10 @@ Optional ones include `backdrop` (its homepage scene), `animation` (Play), `shad
   settings baked into scene data, settings whose GPU work is redone) is the `experiments` skill's, "Exposing an
   engine's settings". Ship one experiment in `experiments/` that compares a cheap setting with the engine's most
   expensive one.
-- **GPU work at the engine's rates** (`SceneShading`, `lab/src/investigation.rs`, declared in `shading.toml`), when the
-  port needs more than a pass chain per frame:
-  - `volumes`: 3D textures with mips, sampled by the chain's passes and verify kernels at group 3 (a trilinear,
-    mip-linear sampler at binding 0), written by update passes one mip per dispatch.
-  - `update`: compute passes that run only when their plan's key changes (`UpdatePlan`: the key, `always` for a
-    measurement, the dispatches in order, each with its workgroup count, mip, and 16 words of parameters), before the
-    frame's chain; the renderer keeps the volumes of the last few keys, and the performance panel times each pass while
-    it runs. `Renderer::read_volume` reads a mip back for the selftest.
-  - `resolution`: chain targets whose divisor a state chooses (an engine's half-resolution setting).
-  - `history`: chain targets and buffers a frame reads from the frames before it (a temporal filter's).
-  - `program`: an engine's own GPU work the chain cannot express (images, buffers, compute and raster passes, a CPU
-    plan; `lab/src/program.rs`).
-  - Every pass's `reads` and `writes` say what its entry point reads and writes: they are the frame's render graph,
-    which the lab checks against the WGSL when it loads the shading. Name the engine pass each mirrors in the source
-    index's `passes`. Check with `render-lab graph`; the `render-graph` skill has the rules, the programs, the
-    inspector, and the graph panel.
-  - `shows`: how the graph's views draw each buffer whose words are not counts (`count?word=3`, `hash`, `float`).
-  - `Investigation::pass_about`: what each pass does, a `pass.<entry>` key of the package's text in both languages.
-  - See `godot_voxelgi` (update.rs, the light passes into its RGBA8 texture; half-resolution GI).
+- **GPU work at the engine's rates** (volumes, update passes run when their plan's key changes, a resolution's
+  divisor, history, programs), each pass's reads and writes, `shows`, and `Investigation::pass_about` (a
+  `pass-<node>` key) are the `render-graph` skill's. `Renderer::read_volume` reads a volume's mip back for the
+  selftest. See `godot_voxelgi` (update.rs; half-resolution GI).
 - A `Demo` enum with `ALL`, `key()` (the storyboard's `demo` name), `id()` (`DemoId::new(key)`), and `of(DemoId)`, for
   what stays code: `build_frame`, the dock, picking, and Play.
 - `build_frame` fills a `FrameContent` (`lab/src/frame.rs`): objects, uniforms, overlay draw lists (segments, points,
@@ -143,9 +103,8 @@ Optional ones include `backdrop` (its homepage scene), `animation` (Play), `shad
   through `content.fetch` (`lab::fetch`, the `render-graph` skill). A placement with no tilt is a canvas over the view
   for 2D charts drawn with the same primitives (`Placement::rect` for bars and panels, `Placement::on` for lines and
   `content.labels`): the SSR trace's cross-section is its example.
-- **Behaviour can be a script instead of code**: an overlay's shapes, readout rows, click handlers, actions, and Play
-  animations may be Lamlet in `script/*.lam`, which the lab runs live, while the heavy work stays in the library and
-  reaches the scripts through `Investigation::script_natives` (the `render-lab-lamlet` skill, "Scripts").
+- **Behaviour can be a script instead of code** (`render-lab-lamlet`, "Scripts"), the heavy work reaching it through
+  `Investigation::script_natives`.
 - **Views** (`lab/src/view.rs`): every picture on screen is a view of its own: the main view, the panes of a split area
   (`Investigation::panes`), the experiment's reference, the free camera's, and the views an investigation stacks over
   the main one (`Investigation::views` → `OverView { name, state, camera, alpha }`). Each draws from its own slot
@@ -169,12 +128,9 @@ Optional ones include `backdrop` (its homepage scene), `animation` (Play), `shad
 - Every demonstration parameter gets a slider or toggle in `controls.rs`, built with the dock kit (`Dock::group`,
   `rows`, `slider`, `toggle`, `show`; `values` and `value` for declared values, `camera` for the camera's). Keep each
   demonstration's dock inside its width: a fourth row per group at most.
-- On-screen text follows AGENTS.md (a key in both languages, `tr`/`tr_with`); the investigation's `text.rs` reads its
-  own tables (`lab::text_table!("<package>.text");`; declare both files in its package as `text/en` and `text/zh-cn`),
-  and build.rs checks them against the package's code and data with `Table::new("<package>.text")`. Technical terms
-  stay English in both.
-- Data files the investigation loads (meshes, images, tables) are resources of its package (the `packages` skill,
-  "Collections and keys"), read with `lab::resources::get("<package>.<id>")`. A new kind of processing is a processor
-  in `lab/src/pipeline/` (its `Kind`: parameters, code, and `process`).
+- On-screen text follows AGENTS.md and `packages` ("Text"); the investigation's `text.rs` reads its own tables
+  (`lab::text_table!("<package>.text")`). Technical terms stay English in both languages.
+- Data files the investigation loads (meshes, images, tables) are resources of its package (`packages`, "Collections
+  and keys").
 - Mirror and test: GPU logic the video explains keeps a CPU mirror (O3DE: `brdf.rs` beside `standard_lighting.wgsl`),
   and the selftest compares them (required; "Precision" in SKILL.md).

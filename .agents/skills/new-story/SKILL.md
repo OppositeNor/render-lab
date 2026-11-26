@@ -49,20 +49,12 @@ These do not relax for a small change:
   lab's code, never typed in.
 - Each sentence has a visual that shows it, which a viewer sees without the words (the cold-viewer review,
   `references/review.md`); a listing highlight changes the scene; a view is explained when it appears.
-- Every beat has an explanation density d, 0 to 1 (its heading's `density=`, 1 when left out): high where it
-  explains a mechanism densely, low where it only narrates (a paper's title and authors, a credit, a hand-over). A
-  beat of length T owes T · d / 6 s supporting animations, and a chapter plays at least ⌈the sum over its beats⌉,
-  with no stretch of a beat over about 12 s / d without one (no limit at d = 0); every mechanism a sentence names is
-  shown working (`references/storyboard.md`, Phase 6: the density, what counts, and what is filler). Camera sways and
-  floats never count.
-- The narration is clear and in-depth: written for the ear (`references/storyboard.md`, "Written for the ear"), built
-  and checked sentence by sentence with the sentence map (`references/storytelling.md`), and
-  each changed chapter passes the cold-listener review and the native-language review, one reviewer per language,
-  briefed in its own language (`references/review.md`).
+- Every beat owes supporting animations by its explanation density (`density=`), and every mechanism a sentence names
+  is shown working (`references/storyboard.md`, Phase 6).
+- The narration is written as "How explanations are written" (below) says, and each changed chapter passes the
+  cold-listener and native-language reviews (`references/review.md`).
 - The translation keeps one paragraph per English sentence, the same headings and formulas.
-- What is published respects the source's license and the optional module's boundary (AGENTS.md): research, outlines,
-  and reviews of a local package's story stay in that package.
-- Visual checks are offscreen renders you look at; one build or GPU job at a time.
+- AGENTS.md's boundary rules hold: research, outlines, and reviews of a local package's story stay in that package.
 
 In the references, **required** marks a correctness rule; the other rules are the standard a story is reviewed
 against, and an exception needs a reason a reviewer would accept. Wording like "about", "prefer", or "where it fits"
@@ -81,21 +73,17 @@ edits, the translation in step) in `references/storytelling-revision.md`. They s
 (`references/storyboard.md`), whose rules win where the two seem to disagree in narration.
 
 **Mathematical formulas.** When a passage teaches a core equation rather than only mentions one, load
-`references/storytelling-formula.md` as well: it classifies each equation (core, bridge, reference) and gives a core one
-the formula arc, from the problem and the naive failure through each non-obvious term, a worked example, and a
-counterfactual, to the handoff. The arc's planning is in `references/storytelling-formula-arc.md`, its comprehension
-gate in `references/storytelling-formula-review.md`, and a worked design on ReSTIR's weights in
-`references/storytelling-formula-restir.md`. The sentence rules above still apply; a formula's symbol glossary is not a
-substitute for constructing its meaning.
+`references/storytelling-formula.md` as well (the formula arc), with its planning in
+`references/storytelling-formula-arc.md`, its gate in `references/storytelling-formula-review.md`, and a worked design
+in `references/storytelling-formula-restir.md`.
 
 ## Working with agents
 
-The main agent designs, decides, edits, and checks. Research and review go to subagents when the environment has them
-(on a cheaper model when one can be chosen: AGENTS.md), with a brief that carries everything the agent needs, since it
-knows only its brief. Run independent briefs in parallel where possible; send follow-ups to the agent that did the work
-when your environment can message it, or else start a fresh agent with its brief and report. Without subagents, do each
-brief yourself, one scope at a time, and keep its findings in the phase's working file before starting the next, so
-nothing depends on what you remember. The references say this per phase.
+The main agent designs, decides, edits, and checks; research and review go to agents as AGENTS.md says. A brief
+carries everything the agent needs, since it knows only its brief. Independent briefs run in parallel where possible;
+a follow-up goes to the agent that did the work when it can be messaged, else to a fresh agent with its brief and
+report. Without agents, each scope's findings go into the phase's working file before the next. The references name
+only what is particular to each brief.
 
 ## Working files
 
@@ -110,8 +98,7 @@ packages/<package>/story/research.md        phase 1: the merged report          
 
 The variant may add files (a paper's `story/divergences.md`). They are published with a public package, like the video
 that cites the same sources: cite as the variant says, and keep quotes short (none at all for a source whose license
-forbids them). For a local package they stay local, as the package does. The working files are deleted once the story
-is finished.
+forbids them). For a local package they stay local, as the package does.
 
 Keep a guide for the investigation beside its code (`packages/<package>/src/<group>/<topic>/AGENTS.md`) while the story
 is being made: the source's version (the checkout's commit, or the paper's edition; never a location on disk), the
@@ -135,24 +122,19 @@ code, say) is asked when the phase reaches it, not saved for a gate.
 | Phase | Output | Load | Done when |
 |---|---|---|---|
 | 1. Research | `story/research.md` | the variant's research reference | the variant's research is done; gate |
-| 2. Outline | `story/outline.md`, `[audience]` in `knowledge.toml` | `references/outline.md`, the variant's story structure | every key claim has a source and a visual, every chapter a budget, the level checked; gate |
-| 3. Demonstrations | `story/demonstrations.md`, the views and their interactions | `references/demonstrations.md`, the variant's notes on data | the data mirrored as its source keeps it, every view interactive, the interaction review answered, every taught topic demonstrated, pick round-trip in the selftest; gate |
+| 2. Outline | `story/outline.md`, `[audience]` in `knowledge.toml` | `references/outline.md`, the variant's story structure | its "Done when"; gate |
+| 3. Demonstrations | `story/demonstrations.md`, the views and their interactions | `references/demonstrations.md`, the variant's notes on data | its "Done when"; gate |
 | 4. The base | index entries, port, mirror, selftest, listings, formulas, step parameters | `new-investigation` (procedure steps 3 to 6) | below |
 | 5. Storyboard | `storyboard.lam`, chapter by chapter | `references/storyboard.md`, `references/storytelling.md` | each chapter's sentences mapped with no fault left, the chapter prepared, its stills looked at |
-| 6. Showing the data | animations, interactions, views | `references/storyboard.md`, Phase 6 | each beat's density set, each chapter's supporting animations at least what its beats owe (`check.py --animations`), no gap over about 12 s / d, every named mechanism shown (a replay only with a reason the narration gives), its per-beat checks passed |
-| 7. Review | `story/reviews/`, revisions | `references/review.md`, `references/storytelling.md`, the variant's fact check | every review row (the interaction review's included) in `story/reviews/notes.md`, fixed or kept with a reason, no open P0 (`check.py --notes`), every fact verified or a stated simplification |
+| 6. Showing the data | animations, interactions, views | `references/storyboard.md`, Phase 6 | its checks pass (`check.py --animations`) |
+| 7. Review | `story/reviews/`, revisions | `references/review.md`, `references/storytelling.md`, the variant's fact check | its "Done when" (no open P0: `check.py --notes`) |
 | 8. Translate and build | `storyboard.zh-CN.lam`, both editions | below | the checks below pass, the user asked to watch |
 
 ### Phase 4: The base
 
-Before the storyboard, build what it stands on (`new-investigation`, procedure steps 3 to 6):
-
-- the source-index entries for every claim in the outline, written by the package's index script from the source
-  (the checkout's lines and their hashes, or the paper's passages and theirs);
-- the port, its CPU mirror, and the selftest's comparisons and invariants;
-- the pseudo-code listings and formulas;
-- a step parameter for every intermediate step the outline shows, each defaulting to "no change", with a slider in the
-  dock.
+Before the storyboard, build what it stands on by `new-investigation`'s procedure steps 3 to 6: the index entries for
+every claim in the outline, the port with its mirror and selftest, the listings and formulas, and a step parameter for
+every intermediate step the outline shows.
 
 Done when the selftest passes with the new comparisons and `render-lab --package <name> values` lists every step
 parameter.
@@ -165,8 +147,8 @@ parameter.
   the terms' translations consistent. The Chinese edition speaks it (Qwen3-TTS, `setup.sh --zh`) over the English
   shots: give each formula a Chinese `say`, and anchor a cue (`cueAt`, `overTextAt`) where Chinese word order moves
   the word it fires on. Listen to the sentences the build lists in `narration-review.md`.
-- Check (one build or GPU job at a time):
-  - `cargo build --release --locked --offline`, and each local package's workspace, with no warnings;
+- Check:
+  - the builds with no warnings (AGENTS.md);
   - `--prepare-only` for both languages;
   - the selftest with `--timeline`;
   - the stills of every beat (`--snapshots-only`), looked at;
@@ -179,7 +161,4 @@ parameter.
 
 ### The quiz
 
-A story can end with a quiz: multiple-choice questions on how its algorithm works, each asked over a live view of a
-demonstration (the homepage's Quiz button). Write one when the story is delivered, or when the user asks:
-`references/quiz.md` (a dedicated quiz agent proposes the questions; every question about the algorithm, never its
-configuration).
+Write one when the story is delivered, or when the user asks: `references/quiz.md`.

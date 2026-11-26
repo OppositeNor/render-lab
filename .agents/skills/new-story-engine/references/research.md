@@ -5,17 +5,10 @@ brief carries are `new-investigation`'s (its SKILL.md, "Precision"); this file i
 
 ## Who does it
 
-With subagents: send the briefs below, the subtopic agents and the two cross-cutting ones in parallel when your
-environment runs agents in parallel, one after another otherwise. A finished agent's context is the cheapest place to
-ask a follow-up: send it there when your environment can message a finished agent; otherwise start a new agent with the
-original brief, the agent's report, and the questions.
-
-Without subagents: do each brief yourself, in the same order, one scope at a time. Write each scope's findings into
-its own section of `story/research.md` before starting the next, so later scopes, the questions round, and the merge
-read the notes rather than relying on memory.
-
-Either way, a finding is a claim with its file, symbol, and line; verify a sample of each report against the checkout
-yourself before merging it.
+As `new-story`'s "Working with agents" says, the subtopic briefs and the two cross-cutting ones in parallel where
+agents run in parallel; without agents, each scope's findings go into its own section of `story/research.md` before
+the next. A finding is a claim with its file, symbol, and line; verify a sample of each report against the checkout
+before merging it.
 
 ## Steps
 

@@ -84,33 +84,16 @@ Inputs in `packages/<package>/video/` (tools/video finds the `video.json` whose 
   The frame's own map is the frame graph's scene (a beat's `graph=frame`, the package's `graphs/frame.toml`; the
   `render-graph` skill).
 
-What the video does with these (sentences, cues, animation, reviews) is the `new-story` skill's. The mechanics it
-relies on:
+What the video does with these (sentences, cues, the camera, chapter budgets, reviews) is the `new-story` skill's. One
+mechanic it relies on: a step parameter is reset with an instant key (no `blend`) at the next beat of the same
+demonstration; a `demo` key resets every channel, camera included unless the key sets the camera, so to keep a motion
+continuous across beats of one demonstration, reset only the parameters that need it.
 
-- A step parameter is reset with an instant key (no `blend`) at the next beat of the same demonstration; a `demo` key
-  resets every channel, camera included unless the key sets the camera. To keep a motion continuous across beats of one
-  demonstration, reset only the parameters that need it.
-- Float the camera on a path of `camera.yaw`, `camera.pitch`, and `camera.distance` for 3D views, with `cameraDrift` on
-  top, and glide it (a camera key with a `blend`) to a front view when a step is clearer in 2D. Lights move on paths
-  and orbits too.
-- Budget each chapter (its heading's `target=`) near 1.2 times its narration; the builder fills the rest with pauses.
-
-Register the timelines as demos of its package (`[[provides]] type = "demo"`: key, title, edition, and the `built`
+Register the timelines as demos of its narration package (`[[provides]] type = "demo"`: key, title, and the `built`
 resources of its timeline and narration; the `packages` skill) so the homepage's Watch plays them, and let its selftest
 honour `options.timeline` by rendering each scene beat and checking that text is at least 24 px, labels stay inside and
 apart, and listings and readouts fit.
 
-Build (one GPU job at a time; the full render runs in the background):
-
-```sh
-bash tools/video/setup.sh --gpu                                                   # once
-python3 tools/video/build.py --package <name>                   # narration, timeline, captions, documents (what the viewer plays)
-python3 tools/video/build.py --package <name> --snapshots-only  # one still per beat: look at them
-python3 tools/video/build.py --package <name> --video           # the full video and its verification
-python3 tools/video/build.py --package <name> --lang zh-CN      # after the English edition
-```
-
-Render a few stills across a beat (`render --timeline … --snapshot A,B,C --snapshot-dir D`) to see an animation's
-steps, not just its midpoint. Outputs go to the narration package's `build/video/<lang>/` and the timelines to its
-`build/timelines/<lang>/` (`packages/<package>_narration/`; both ignored by git: generated files are never tracked). `tools/video/README.md` has the
-details.
+Build with `tools/video/build.py` (set up once with `bash tools/video/setup.sh --gpu`; the commands are AGENTS.md's,
+the details `tools/video/README.md`'s, and the stills to look at `new-story`'s `references/storyboard.md`). Its
+outputs go to the narration package's `build/` (the `packages` skill).

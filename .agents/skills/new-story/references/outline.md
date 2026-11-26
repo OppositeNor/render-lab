@@ -113,8 +113,7 @@ chapters of a paper's story".
 - **Compact representations, intuition first.** Before showing a representation's coefficients (spherical harmonics,
   an octahedral map, a quantised format), say in plain words what it does ("a few numbers that describe how light
   varies smoothly with direction"), then what it keeps, what it loses, why that is worth it, and where it is read
-  back. Never assume a method because other systems use it: show what this engine's code, or this paper, does
-  (required).
+  back, as this engine's code or this paper does it (`new-investigation`, "This version").
 - **The code, step by step.** Animation comes first; pseudo-code is shown only alongside it. For a shading or lookup
   step, show its pseudo-code listing (`{panelCode}`) and light the line the sentence is on (`{highlightCode "<listing>" {' "<tag>"}}`),
   and with every highlight change the demonstration too, so the scene shows what that line does (its rays, its
@@ -122,8 +121,6 @@ chapters of a paper's story".
   the step it lacks. Show only the lines the step needs, at a size that reads on a laptop, with the inputs and outputs
   of the lit line beside it (a readout row or label), and say whether it is the source's code or algorithm, the lab's
   pseudo-code of it, or the lab's own demonstration (required).
-- **A subject that shows it.** Choose the scene's object whose shape shows the feature best, and fade the ones that
-  would hide it in close-ups.
 - **Bridge every chapter to the last.** A chapter's first sentence says what the previous one left, and what this one
   does with it; only then does the chapter start. Vary the wording, and give the reason the step comes next when there
   is one. From O3DE's story:
@@ -132,8 +129,8 @@ chapters of a paper's story".
   - "So far light has only bounced off surfaces; the next part lets it pass through them: transmission."
   - "That covers the simple point light; the next part leaves punctual lights behind."
 
-  Beats within a chapter link the same way when the step changes ("once every brick is stored, the lookup …"), and the
-  story ends with a short recap chapter that walks the frame again, naming each part in order.
+  Beats within a chapter link the same way when the step changes ("once every brick is stored, the lookup …"). How
+  the story ends is the variant's.
 - **Recap each chapter.** Before its sources beat, a chapter ends with two or three sentences: what it just explained,
   why it matters to the final image, and what the next chapter does with it.
 - **Close each chapter with its sources**: a `sources` beat, "where to read it", listing the chapter's index keys in
@@ -147,13 +144,10 @@ For each tool the outline needs, look for it first:
 - **In the lab** (`lab/`, `packages/render_lab`): use it.
 - **In a public package**: reuse it in place, or, when a second investigation needs it, move it into the lab as a
   generic extension point (the `Investigation` trait, `FrameContent`, the dock kit) that names no investigation.
-- **In a local package of the optional module**: code derived from an engine whose license does not allow publishing
-  never moves into the lab or a public package, however generic it looks. What can move is a generic mechanism written
-  from scratch or from published methods (papers, talks), with no engine names, parameters, or text keys: for example,
+- **In a local package of the optional module**: what is derived from its engine stays there (AGENTS.md), however
+  generic it looks. What can move is a generic mechanism written from scratch or from published methods, for example,
   a picture inset the lab draws (`lab::utility::inset::PictureInset`, in `FrameContent::insets`: CPU pixels or a GPU
   texture the renderer keeps by key), while the engine-specific table that fills it stays in the package. If you are
   unsure whether a piece is derived, it stays where it is; ask the user.
 - **Nowhere**: build it, in the investigation's package unless other investigations will need it.
 
-Moving code keeps the layering: the lab never depends on an investigation, and nothing published names or mirrors the
-optional module's contents (AGENTS.md).

@@ -56,11 +56,11 @@ ReSTIR's `c2-toy` is the worked example (`references/storytelling-formula-restir
 
 ## Rules that prevent a convincing but false story
 
-- **Source of each claim.** For papers, tag factual statements as **stated by the paper** (with section/page/equation), **derived from it** (show the derivation), or **the lab's choice** (label clearly). A plausible-sounding motivation is not automatically an author's motivation. Cite the paper's actual conditions for unbiasedness, normalization, valid weights, and support.
+- **Source of each claim.** For papers, each statement is stated, derived, or the lab's choice (`new-story-paper`, "Precision for a paper"). A plausible-sounding motivation is not automatically an author's motivation. Cite the paper's actual conditions for unbiasedness, normalization, valid weights, and support.
 - **No hidden algebra.** If moving from A to B requires a mathematical identity, a change of measure, a conditional probability, or an estimator correction, show that intermediate relation. Where a full proof is too long, say what is established, what is only intuition, and point to the proof.
 - **Do not confuse different claims.** Being unbiased *in expectation* does not mean each sample is exact; a finite-sample resampler need not sample the target distribution exactly; an unnormalized target is not automatically a PDF; a candidate weight is not necessarily an estimator weight.
 - **Check simplified examples against the real rule.** Toy inputs can be invented for pedagogy, but label them as toy values. Keep domains and conditions consistent with the source; never label a toy configuration as the paper's experiment.
-- **One spoken idea per sentence.** Follow `references/storytelling.md` and `references/storyboard.md`. Never make the viewer decode a full expression while hearing a second new concept.
+- **Never make the viewer decode a full expression while hearing a second new concept.**
 - **Show real causal changes.** Use the project's demonstrated values, steps, readouts, or plots: vary an input and expose its intermediate and output values. A glowing formula term, a camera sway, or a generic scene animation by itself does not count as demonstrating the mathematics.
 - **If a term cannot be justified**, consult the primary source and its appendix first. Record the unresolved question rather than inventing a purpose. An honest limitation is better than a fictitious derivation.
 
@@ -68,17 +68,9 @@ ReSTIR's `c2-toy` is the worked example (`references/storytelling-formula-restir
 
 - **Reading (`new-story-paper`)**: when inspecting the method, classify equations and record for core ones: the question, prior rule, new terms, cited derivation, assumptions, a small case, and what downstream step consumes the result. Keep these notes in the investigation's `story/research.md`; do not create an unrelated claims database.
 - **Outline (`new-story`)**: attach the formula arc to the beats that teach it, with a visual/readout and a time budget for the example and counterfactual. A core equation can require several beats. If the explanation cannot fit, adjust scope or budget—not the mathematics.
-- **Storyboard**: explain the problem and work the small case before showing the whole formula, on the math canvas ("Show it on the math canvas" above); the formula card (`formulaSaid`) only for a formula the 3D scene needs beside it, and for what the voice says. Use `render-lab-lamlet` for actual cue syntax; keep a term visible only when narration is discussing it. Use the same concrete pixel/sample throughout. For the zh-CN edition, follow the one-paragraph-per-English-sentence rule; preserve mathematical meaning, not English syntax.
+- **Storyboard**: explain the problem and work the small case before showing the whole formula, on the math canvas ("Show it on the math canvas" above); the formula card (`formulaSaid`) only for a formula the 3D scene needs beside it, and for what the voice says. Use `render-lab-lamlet` for actual cue syntax; keep a term visible only when narration is discussing it. Use the same concrete pixel/sample throughout. The zh-CN edition preserves mathematical meaning, not English syntax.
 - **Review**: apply `references/storytelling-formula-review.md` as a *separate formula comprehension gate* in addition to the existing sentence map, factual review, layout review, and cold-listener review. Use `references/storytelling-formula-restir.md` as a model anchored in the lab's ReSTIR story, not as a universal template.
 
 ## Check
 
-For each **core** equation, the reviewer must answer **yes** to all five:
-
-1. Could a listener name the *specific problem* this equation solves, without seeing its notation?
-2. Can they explain why every **non-obvious** numerator, denominator, normalizer, sum, count, or correction is necessary—and what fails without it?
-3. Can they reproduce a small numerical or geometric example with the formula's actual inputs, intermediate values, and output?
-4. Are the mathematical claims and assumptions checked against the source, with toy examples and derived statements distinguished from the source's claims?
-5. Did the narrative connect the result to the next mechanism before introducing another independent equation, with a demonstration that changes for mathematical reasons?
-
-If any answer is no, the equation is **mentioned, not taught**. Revise the missing stage before polishing transitions. The rubric and failure patterns are in `references/storytelling-formula-review.md`. After edits, run the parent story's chapter checks and both languages' preparation as required there; no special build command is introduced by this file.
+Each **core** equation passes the gates of `references/storytelling-formula-review.md`; one that fails any is **mentioned, not taught**. Revise the missing stage before polishing transitions. After edits, run the parent story's chapter checks.

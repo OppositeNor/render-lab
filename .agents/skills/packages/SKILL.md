@@ -50,8 +50,7 @@ target/release/packages/<name>/
   lib/lib<name>.so     its library, linked from where Cargo put it (beside the binary)
 ```
 
-Nothing a package needs may live outside its folder except the packages it imports and the lab itself. `render_lab`
-is the lab's own package (the sky, the teapot, the scenes, fonts, the lab's WGSL and text); every investigation's
+`render_lab` is the lab's own package (the sky, the teapot, the scenes, fonts, the lab's WGSL and text); every investigation's
 package imports it. `packages/o3de_lighting` is the full example of an investigation's package.
 
 ## 2. The manifest
@@ -246,10 +245,8 @@ lab::negotiate!(my_feature_negotiate, ["investigations" => investigations as Inv
   beside `investigations`; its label is its own text (`lab::i18n::package_text`), and `available` usually checks
   `investigation.package()`. An id another feature has is left out, and the loader says so. Nothing else in the lab
   changes for a new tab: no enum, action, field, or snapshot arm.
-- **Behaviour can be content instead of code:** a resource `script/<name>` (Lamlet) is a script the lab runs: overlays,
-  readout rows, click handlers, actions, Play animations (the `render-lab-lamlet` skill, section 6). The library keeps
-  what is heavy and exposes it to them through `Investigation::script_natives`; `render-lab --package <name>
-  script check` checks them. A script edit shows on the next launch without rebuilding the library.
+- **Behaviour can be content instead of code:** a `script/<name>` resource (Lamlet), with what is heavy exposed by
+  `Investigation::script_natives` (`render-lab-lamlet`, section 6).
 
 ### The negotiation, in short
 
@@ -291,9 +288,7 @@ for code that is one package's and that another uses.
 A package that must not be published (its engine's license does not allow it) is a package like any other, with
 three differences:
 
-- Its directory is ignored with a pattern in `.git/info/exclude` (never `.gitignore`), and nothing published names it.
-- Its code is a Cargo workspace of its own (`[workspace]` in its `Cargo.toml`, its own `Cargo.lock`), so the
-  published `Cargo.lock` never names it. Seed its lock with a copy of the root `Cargo.lock`, and copy the root's
+- Its directory is ignored, and its code is a Cargo workspace of its own, as AGENTS.md's rules say. Seed its lock with a copy of the root `Cargo.lock`, and copy the root's
   `[profile.release]`.
 - It links the lab through a symlink in its directory, `lab -> ../../lab`, and depends on `path = "lab"` (and
   `lab/check`). The lab's path from its workspace's root is then the same as from the repository's, so Cargo builds
@@ -324,14 +319,8 @@ theirs is an error, so rename one of them.
 
 ## 8. Commands and errors
 
-```sh
-cargo run --release -- packages     # each built package: author, license, imports, exports, its library and handles, demos, series, fields
-cargo run --release -- series       # each series' parts, their investigations and timelines, and the knowledge they carry on
-cargo run --release -- resources    # every resource by full key: kind, its file's size (or not built), license, source
-cargo run --release -- cook         # build the checkout's packages beside the binary (every launch does it), and report it
-```
-
-`RENDER_LAB_ROOT` (or `--root`) names the source checkout whose packages are built (by default the one the lab was
+`render-lab packages` (each package's metadata, imports, exports, library and its handles and resolved imports,
+demos, series, fields), `series`, `resources`, and `cook` report them (AGENTS.md, Validation). `RENDER_LAB_ROOT` (or `--root`) names the source checkout whose packages are built (by default the one the lab was
 built from; a binary without one only reads what is beside it). `RENDER_LAB_PACKAGES` is the built packages' folder,
 instead of `packages/` beside the binary.
 
@@ -359,8 +348,8 @@ A package whose library fails is reported and its investigations are left out; i
 
 Every change:
 
-1. `cargo build --release --locked --offline` (and each local package's workspace, after it) with no warnings; its
-   `build.rs` has checked its shaders and text.
+1. The build with no warnings (each local package's workspace after it, section 6); its `build.rs` has checked its
+   shaders and text.
 2. `render-lab packages` (the package is listed, its library loaded with its handles) and `render-lab resources` (each
    new resource built, not `not built` unless a tool has yet to write it).
 

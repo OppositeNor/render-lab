@@ -27,8 +27,7 @@ often names something nothing can show.
   `traceStep`).
 - **Not too dense.** Leave room between ideas: a pause after each result, a beat that only shows before the next one
   explains, and no more facts in a chapter than a viewer can take in on one viewing. If a beat lists many values or
-  steps, show a few and summarise the rest ("up and down it goes, a level at a time"). Raise the chapter's budget
-  rather than packing more into each second.
+  steps, show a few and summarise the rest ("up and down it goes, a level at a time").
 - Motivation before mechanism, a concrete example before the abstraction, and at most one new term per sentence, each
   introduced the first time it is needed. Say each conclusion once, and give it a pause (`delay`) before the next idea.
   Never speed the voice up or cut explanation to fit a budget: raise the chapter's budget instead.
@@ -83,10 +82,9 @@ Before and after, from the stories:
 |---|---|
 | Invalid texels still count, a fifth as much as a valid one at level one, as much at level five. | Some texels hold no colour, because their trace found no valid hit. / Each of them is averaged in as black, which darkens the blur around it. / On level one, such a texel counts only a fifth as much as a valid one, so it darkens the blur less. / That share grows with each level, and from level five up such a texel counts fully. |
 | A hit facing away is rejected only within two SSR pixels of the start; farther hits are not tested for facing. | A hit on a surface that faces away from the ray is rejected, but only within two SSR pixels of the start. / Farther away, the trace never checks which way the surface faces. |
-| One last pass with a step of one fixes the cells whose seed was a cell off, the error searching at half size leaves, shown here in orange. | Searching at half size leaves some cells with a seed one cell off. / They are shown here in orange. / One last pass, with a step of one, fixes them. |
-| $\frac{c}{1 + L(c)}$: before any blur, each colour is divided by one plus its luminance, so one bright texel cannot dominate an average. | Before any blur, each colour is divided by ${formulaSaid …"one plus its luminance"…}. / That way, one bright texel cannot dominate an average. |
 
-A slash separates the sentences, each its own paragraph.
+A slash separates the sentences, each its own paragraph; more drafts and their maps are in
+`references/storytelling-examples.md`.
 
 **The translation is written as Chinese**, not mirrored from the English: still one paragraph per English sentence,
 but restructured freely inside it. Put the verb early. A noun takes at most one 的-modifier before it; a longer one
@@ -221,10 +219,8 @@ the motion that counts is the motion that explains.
 - **The camera sways** whenever it need not be locked at one angle to demonstrate something (`swayYaw`,
   `swayPitch`): the one motion kept without explaining anything, and never counted. Only a deliberate camera move, or
   a view that must hold its angle (an alignment, a subject at the frame's edge), goes without it.
-- **Interactions**: clicking scene elements (an object, a card, a probe, a point) and image elements (a texel, a
-  probe's map, a slice) picks them; the pick is shown everywhere it lives at once, with arrows and connection lines
-  between them (from a texel in an inset to its point in the scene, from a probe to its map, from a ray's hit to the
-  record it reads). Stories show the same picks by setting the values a click sets, with the same arrows and lines.
+- **Interactions** are `references/demonstrations.md`'s; a story shows a pick by setting the values a click sets,
+  with the same arrows and connection lines.
 - **Vectors, lobes, rays, and points** drawn where the narration names them, labelled, in the palette's colours.
 - **Textures and the data in them**: show the texture, which texel a sample reads, and how its channels map to the
   values in the readout or struct panel; say how to read it (above).

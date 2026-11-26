@@ -118,13 +118,8 @@ The bindings do not change: target `i` is `2i` read, `2i + 1` written; `depth` `
 
 ## 3. Checking it
 
-```sh
-cargo run --release -- --package <name> graph                   # nodes in order, reads and writes, resources and their lifetimes, culled nodes, engine passes
-cargo run --release -- --package <name> graph --json            # the same, and the problems, as JSON
-cargo run --release -- --package <name> graph --dot g.dot       # the graph in Graphviz's language
-```
-
-It fails on a compile error (an unknown name, a read before any write, a cycle, a name listed twice), on a lint
+`render-lab --package <name> graph` (`--json`, `--dot <file>`) lists the nodes in order, their reads and writes,
+the resources and their lifetimes, the culled nodes, and the engine passes. It fails on a compile error (an unknown name, a read before any write, a cycle, a name listed twice), on a lint
 problem, and on a source-index pass that names no node. A note lists writes nothing after reads: an image kind or the
 inspector may want them; otherwise they are dead work.
 
@@ -137,9 +132,7 @@ Checks, by change:
   intended, the new node in a `graphs/frame.toml` section and in the index's `passes`), its `pass_about` text in both
   languages, `viewer-inspect` of what it writes, the selftest, and `--prepare-only` of the package's video (the
   timeline does not load when a pass lacks a section).
-- **Restructuring that must not change frames**: the frame identity check (AGENTS.md, Validation): a baseline build of
-  the parent commit and yours, the timelines' beat midpoints compared by decoded pixels, a varying frame re-rendered
-  alone before calling it a regression.
+- **Restructuring that must not change frames**: the frame identity check (AGENTS.md, Validation).
 
 ## 4. The inspector
 
@@ -229,10 +222,6 @@ coloured by its kind; each node's GPU time (its timing row; two nodes of one ent
 and the engine pass; click one to inspect it in the top-right inset (the image `graph`), its node called out; click it
 again to hide it. `highlight=<node>` calls nodes out.
 
-```sh
-cargo run --release -- home --snapshot graph.png --page viewer-graph        # the inspector on what the costliest pass writes; look at it
-```
-
 **The DAG** (`PanelMode::Dag`: the panel's **DAG** button; a story's `panel=dag`) draws the same graph as cards in
 the wider panel, laid out by the lab's graph view (`lab/src/graph_view.rs`: layers by the longest path to a node,
 ordered to keep arrows from crossing, each section of `graphs/frame.toml` a box around its passes), top to bottom;
@@ -268,13 +257,8 @@ shows: &[("tileData", "count?word=3&range=0,8"), ("lightList", "hash"), ("linear
 too) are every resource of the frame as a card: its name, its state as the frame leaves it (right after its last
 writer that runs every frame, `FrameGraph::last_user`; a resource only a cached node writes, after its last reader),
 its lifetime and shape. Hover a card for its writers and readers; click it to inspect it. `highlight=<node>` lights
-what those nodes read and write. It pans and its cards move as the DAG's.
-
-```sh
-cargo run --release -- home --snapshot res.png --page "viewer-resources[-full][:<demo>][@<node>,…]"   # every resource's card
-cargo run --release -- home --snapshot dag.png --page "viewer-dag[:<demo>][@<node>,…]"        # the DAG in the panel, those nodes called out
-cargo run --release -- home --snapshot dag.png --page "viewer-dag-full[:<demo>][@<node>,…]"   # the DAG full screen
-```
+what those nodes read and write. It pans and its cards move as the DAG's. Snapshot each view offscreen:
+`viewer-graph`, `viewer-dag[-full]`, `viewer-resources[-full]` (AGENTS.md, Validation).
 
 The engine pass a node mirrors comes from the package's source index: `passes` (`lab` the node's name, `engine` the
 pass, `sources` its entries), written by the package's `source_index.py` beside `mappings`. Add a node's pass there
@@ -317,29 +301,14 @@ node's output as the narration reaches it, changing the scene with each step, ra
 
 ## 7. In an experiment
 
-```toml
-[inspect]
-of = "o3deSsaoUpsampleCS.ssaoFull"   # <node>.<resource>, right after the node
-show = "float"
-values = { range = [0.0, 1.0] }
-```
-
-With `[inspect]`, a run measures (and writes) the inspector's drawing of that resource, not the frame: PSNR, SSIM,
-ꟻLIP against the reference's same resource, in display values (8 bits a channel; relMSE over those too). GPU time is
-per node as always.
+An experiment measures an intermediate result instead of the frame with `[inspect]` (`experiments`).
 
 ## Pitfalls
 
-- A pass that lists a buffer it only reads under `writes` makes a false edge and a false "writes": the lint refuses
-  it. Fix the lists, not the lint.
-- A pass that reads a chain target before this frame writes it needs `history`; otherwise the graph refuses it.
-- Two nodes of one entry (`name`, `name#2`) share one timing row.
 - The inspector shows the main view; panes, the compare reference, and the free camera are not captured.
-- Depth is reversed (near 1, far 0): `depth` draws near bright and the background black.
 - The overlay discards the depth buffer when it ends: inspect `depth` after the pre-pass or the scene pass, not
   after `overlay`.
 - A shading that stops computing once the view holds still (it keeps a converged history) leaves its
   intermediates stale or black there: they are what the frame computed, not what the history shows.
-- A buffer of one word a pixel is drawn as `float` (0..1) and one of more as `count`: a card of flat colour usually
-  means the words are something else; declare its view in `SceneShading::shows`.
-- After changing the lab, rebuild each local package's workspace, or its library does not load.
+- A card of flat colour usually means a buffer's words are not what its default show assumes: declare its view in
+  `SceneShading::shows`.

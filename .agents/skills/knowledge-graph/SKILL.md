@@ -61,9 +61,8 @@ concept a sentence leans on, name the node (add it to render_lab with its requir
 missing). A requirement already implied by another of the chapter's is rejected; keep the higher one. Leave recap
 chapters out (they require nothing new).
 
-Delegate the listing per investigation when your environment has subagents (a cheaper model is enough: AGENTS.md),
-with the outline, the storyboard, and the node table (the `knowledge.toml` files);
-otherwise list it yourself, a chapter at a time. Check the result with the `knowledge` command either way.
+Delegate the listing as AGENTS.md says, with the outline, the storyboard, and the node table (the `knowledge.toml`
+files), and check the result with the `knowledge` command.
 
 ## The target audience
 
@@ -98,10 +97,8 @@ ancestors(context).
 
 The procedure:
 
-1. Choose the level as `new-story`'s "The knowledge level" (its `references/outline.md`) says: the lowest one at which
-   the story can still teach everything above it in its chapters and time. Start from an audience that knows only the bases and the topics
-   every graphics programmer meets first, cost what the story would have to teach, and raise the level, one general
-   topic at a time, only where a chapter or the story's length does not fit.
+1. Choose the level by `new-story`'s costing (`references/outline.md`, "The knowledge level"): start low, raise it
+   only where a chapter or the story's length does not fit.
 2. Choose K, the topics that viewer knows (only topics some chapter needs: the check names the others), and write
    the audience in one sentence (`profile`).
 3. `render-lab --package <name> knowledge --known <k1,k2,…> --levels` prints the level, the carries, what to
@@ -113,12 +110,9 @@ The procedure:
 
 ## What it means for the story
 
-- **Outline** (`new-story` Phase 2, its `references/outline.md`): run the procedure; plan the beats that teach every topic the story teaches,
-  before its first use, with their seconds, and a one-sentence reminder for each level topic. The opening names
-  the main topics taught, the starting level, and what the viewer will gain.
-- **Review** (`new-story` Phase 7, its `references/review.md`): check each chapter against its line of the `knowledge` output: nothing below the level
-  explained at length, every topic it teaches explained, every carried topic named.
-- Reviewers may propose graph changes (a missing node, a split); the main agent makes them and reruns the check.
+The story plans and teaches the level in its outline (`new-story`, `references/outline.md`), and its review checks each
+chapter against its line of the `knowledge` output (`references/review.md`, "Audience"). Reviewers may propose graph
+changes (a missing node, a split); the main agent makes them and reruns the check.
 
 ## In the viewer
 
@@ -135,20 +129,11 @@ The procedure:
 
 ## Commands and checks
 
-From the lab's root (`CARGO_HOME=$PWD/.cache/cargo`):
-
-```sh
-cargo run --release -- --package godot_sdfgi knowledge                    # check the graph and the audience; print the split
-cargo run --release -- --package godot_sdfgi knowledge --known rt-depth,cg-gi --levels   # try an audience; nearby ones
-cargo run --release -- --package godot_sdfgi home --snapshot /tmp/p.png --page viewer-prerequisites:field   # the tab and panel
-cargo run --release -- --package godot_sdfgi home --snapshot /tmp/s.png --page viewer-knowledge:field          # the panel zoomed onto a level topic
-cargo run --release -- --package godot_sdfgi home --snapshot /tmp/g.png --page viewer-knowledge-graph:field     # the graph full screen
-cargo run --release -- --package godot_sdfgi home --snapshot /tmp/c.png --page viewer-knowledge-compact:field   # only what its chapters need
-cargo run --release -- --package godot_sdfgi home --snapshot /tmp/h.png --page select-knowledge                # over the homepage
-cargo test --release --locked --offline --workspace                              # knowledge::tests: the separator, the public graphs
-```
-
-Look at the snapshots. Titles and summaries are in both languages; the text check fails on a key missing from one.
+`render-lab --package <name> knowledge` checks the graph and the audience and prints the split (`--known <k1,…>
+--levels` tries an audience); the tab, panel, and graph pages (`viewer-prerequisites`, `viewer-knowledge`,
+`viewer-knowledge-graph`, `viewer-knowledge-compact`, `select-knowledge`; with `--package <name>`, and `:<demo>`
+for a demonstration's chapters) and the unit tests (`knowledge::tests`) are in AGENTS.md's Validation. Look at the
+snapshots. Titles and summaries are in both languages; the text check fails on a key missing from one.
 
 Checks, by change: a topic or edge added or changed in render_lab's graph is checked with the `knowledge` command of
 every investigation (the loader rejects a cycle or a redundant edge for all of them), `cargo test` (the public

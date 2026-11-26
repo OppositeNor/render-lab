@@ -159,13 +159,8 @@ every applied sentence against those rules.
 
 ## The fact check (required)
 
-A check not anchored on the drafts verifies the facts: every factual sentence and every `inspect`, against the primary
-source, in the classes of `new-investigation`'s procedure step 8 ("Audit"), with the evidence the variant names
-(`new-story-engine`, "The fact check": the checkout's file:line; `new-story-paper`, "The fact check": the paper's
-section, page, and passage, and the code's file:line for a divergence). With subagents, a fresh agent that has not seen
-the drafting does it. Without them, do it yourself from the source and the source index only, claim by claim, writing each verdict and its evidence into `story/reviews/facts.md` before reading the next
-claim's narration context. Uncertain claims are never rewritten as facts: they are verified, narrated as uncertain, or
-cut.
+`new-investigation`'s procedure step 8 ("Audit"), with the evidence and extra checks the variant's "The fact check"
+names; its verdicts and evidence go into `story/reviews/facts.md`.
 
 ## The review notes (required)
 

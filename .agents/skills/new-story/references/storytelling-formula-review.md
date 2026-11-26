@@ -41,4 +41,4 @@ A table in the investigation's `story/reviews/` is enough. Do not create a new m
 
 `Equation and source | Kind | Question | Missing stage | Mathematically checked? | Visual checked? | Fix | Verdict`
 
-For each **core** formula the verdict is **TAUGHT** only when all five checks in `references/storytelling-formula.md` pass; otherwise **MENTIONED** and the specific missing stage is recorded. Re-run the review after revision. Also run the existing native-language, sentence-chain, timing, layout, and source verification checks. Do not inflate an explanation merely to satisfy an arbitrary minimum sentence or animation count.
+For each **core** formula the verdict is **TAUGHT** only when every gate above passes; otherwise **MENTIONED** and the specific missing stage is recorded. Re-run the review after revision. Also run the existing native-language, sentence-chain, timing, layout, and source verification checks. Do not inflate an explanation merely to satisfy an arbitrary minimum sentence or animation count.

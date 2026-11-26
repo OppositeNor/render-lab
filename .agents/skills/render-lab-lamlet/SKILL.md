@@ -21,7 +21,8 @@ sentence). They are versioned with the Lamlet the lab pins, so read the copies a
 | `lamlet-present` | `.cache/cargo/git/checkouts/lamlet-present-<hash>/<rev>/.agents/skills/lamlet-present/SKILL.md` | github.com/lamlet/lamlet-present |
 | `lamlet-embedding` (for the lab's Rust side: natives, the runtime) | `.cache/cargo/git/checkouts/lamlet-<hash>/<rev>/.agents/skills/lamlet-embedding/SKILL.md` | github.com/lamlet/lamlet |
 
-The pinned versions are the tags in `lab/Cargo.toml`, and the exact commits in `Cargo.lock` (`grep -A2 'name =
+The pinned versions (Lamlet v0.4.0, lamlet-present v0.3.0) are the tags in `lab/Cargo.toml`, never a path outside
+the repository, and the exact commits in `Cargo.lock` (`grep -A2 'name =
 "lamlet' Cargo.lock`): `<rev>` is the first seven hex digits of that commit. The cache may hold other revisions
 beside it; read only the pinned one. Nothing in the lab uses a `lamlet` installed on the system:
 `tools/video/lamlet.py` runs the lab's own `render-lab lamlet …`.
@@ -97,7 +98,7 @@ has), each with the `{attr "…" "…"}` that still writes it.
   (`keys::TYPED`; their kind is `any`). A
   value a cue reserves is `param.<name>` (`paramFormula`); a dotted key whose name a field has is `imageParam…` or
   `runArg…`.
-- Values are typed data (lamlet-present 0.3), and every numeric value is a Float (`{octreeLevelRange 7.0 1.0}`,
+- Values are typed data, and every numeric value is a Float (`{octreeLevelRange 7.0 1.0}`,
   the range `{. from 7.0 to 1.0}`), whatever its type in the lab: the timeline blends every value, toggles too. A
   float key has a `…Range a b` function for ranges. Vectors are lists (`{cameraTarget {' 1.0 0.5 0.0}}`).
 - A key with options has a constant per option (`panelCode`, `demoRoom`, `listingTrace`). The option lists the lab
@@ -107,12 +108,10 @@ has), each with the `{attr "…" "…"}` that still writes it.
   names its images) and `formula` (its LaTeX) stay open. `stop` takes a list of action names (`{stop {' "marchCone"}}`).
 - `{attr "key" value}` writes a key the vocabulary has no function for (an image's parameter the package does
   not declare: `{attr "image.level" 1.0}`), as typed data.
-- A misspelled key is an unknown name and a wrong value a type error, reported with the storyboard's line before any
-  speech is synthesized. The video builder also checks every cue attribute against the key list (`render-lab
-  lamlet ir --keys`, lamlet-present's `Schema`; `script::apply_keys`), `attr`s too. A cue attribute must be a
-  key's, or of the families `image.<param>` and `view.<name>.<key>`, which the lab checks when it loads the
-  timeline; its value must have the key's type; a closed key's value must be one of its options. Every problem
-  is reported.
+- A misspelled key is an unknown name and a wrong value a type error, all reported with the storyboard's line before
+  any speech is synthesized (`render-lab lamlet ir --keys`, lamlet-present's `Schema`; `script::apply_keys`). An
+  `attr` is checked the same way; its key may also be of the families `image.<param>` and `view.<name>.<key>`,
+  which the lab checks when it loads the timeline.
 
 ## 4. The lab's Lamlet package: `render_lab`
 
@@ -144,7 +143,7 @@ has), each with the `{attr "…" "…"}` that still writes it.
   (lab/src/view.rs) rather than the main view's; join it to other attributes with `append`
   (`{append {' {traceStep 6.0}} {view "profile" {' {profileShow 1.0}}}}`).
 
-Write it in Lamlet 0.4's style (the lab pins Lamlet v0.4.0 and lamlet-present v0.3.0, lab/Cargo.toml): templates
+Write it in Lamlet 0.4's style: templates
 `f"{...}"` (the bracket `[f "..."]` and `[latex "..."]` forms are gone), an attribute's value typed data (`Data`,
 compared but not read: `eased` finds its easing's name by equality), function definitions `[# {f x} body]`, ascriptions without `[% ]`, private helpers
 with a leading `_`, definitions before their uses (source order).
@@ -168,9 +167,7 @@ names with the pinned Lamlet parser, in its code and its templates' holes: a sto
 Each key must be a literal String where it is used; a computed one (`{imageTitle {++ "views-" name}}`) fails the
 package's build with its line. A helper may pass on only a `titleText` its caller wrote (`titleText {.titleText r}`).
 
-Tests: `python3 -m unittest tools/video/test_markup.py tools/video/test_presentation.py tools/video/test_compare.py`
-(the second skips until the lab is built). A change to a storyboard's form or to the reader leaves every edition's
-prepared outputs equal (`tools/video/compare.py`, tools/video/README.md).
+Tests: the tools/video unit tests in AGENTS.md (`test_presentation.py` skips until the lab is built).
 
 ## 6. Scripts: Lamlet the lab runs
 
@@ -239,18 +236,13 @@ marks), since moving them would add a frame-data struct and natives to move a fe
 
 ## 7. Rules
 
-- **Builds** stay `--locked --offline` and clean (`AGENTS.md`). The Lamlet crates are pinned by git tag; never
-  depend on a path outside the repository. `vendor/` is regenerated by `setup.sh`, never edited.
-- **The lab names no investigation** in its Lamlet code (the runtime library included); investigations reach it
-  through the `Investigation` trait, as everywhere else.
+- AGENTS.md's layering and boundary rules hold for Lamlet code too (the runtime library names no investigation;
+  what is published names nothing outside git). The pinned language skills under `.cache/` are read, never named.
 - **Ids and names in documents** use `-` (`c1-room`, range names); Lamlet package names use `_`.
 - **Layout.** `python3 tools/lamlet_fmt.py` lays out the code of every tracked `.lam` file: what fits in 100 columns
   stays on one line, a longer expression puts one part per line (a list's items, a record's fields, a call's
   arguments) at a 4-space indent, and a too-long line of cues and its sentence puts each on a line of its own. It
   changes whitespace only (it checks every token); run it after an edit, and `--check` before a commit.
-- **Name only tracked files.** What you write (storyboards, scripts, the lab's Lamlet) names and imports only files
-  and packages `git ls-files` lists, never anything outside git (a local package included). The pinned language
-  skills under `.cache/` are read as references; nothing written names them.
 
 ## Checks, by change
 

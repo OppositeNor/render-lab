@@ -40,7 +40,7 @@ model (AGENTS.md). Give each the same brief: read `references/storytelling.md`, 
 "Written for the ear" (`references/storyboard.md`); judge language only; map every sentence; report only faulty sentences, each with its beat,
 number, line, map row, fault, and a rewrite that keeps every fact; mark each rewrite that splits a sentence; mark
 "needs fact" where a fix needs a reason the narration lacks; end with the story's drifting terms and its ten most
-important fixes. The review of a local package stays in that package.
+important fixes.
 
 Verify every flag before acting on it. Reviewers overstate about one flag in four. The usual false flags:
 
@@ -50,9 +50,8 @@ Verify every flag before acting on it. Reviewers overstate about one flag in fou
 - A sentence flagged as stating one effect when it states two in one clause.
 - A suggested reason that is plausible but not in the source. Never take a reason from a reviewer.
 
-A flag can also hide a factual error, not a wording one (a heading whose number disagrees with its beat's;
-two sentences that contradict each other). Settle those from the lab's code, the package's
-`story/research.md`, or the engine's source before rewording anything.
+A flag can also hide a factual error, not a wording one (a heading whose number disagrees with its beat's; two
+sentences that contradict each other): settle it from the lab's code, `story/research.md`, or the source first.
 
 ## 3. Edit sentences that carry cues
 

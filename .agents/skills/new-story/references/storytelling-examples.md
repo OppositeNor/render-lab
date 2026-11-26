@@ -149,11 +149,3 @@ luminance". A sum of nested terms becomes two sentences: one term's value, then 
 ambient light" and, three sentences later, "Without SDFGI, ... the shadows are black." Read the code before
 rewording: the lab's port adds no sky ambient, so the second sentence becomes a stated lab difference ("The lab's
 port leaves the sky's ambient light out, so without SDFGI ...").
-
-## 4. Compressing, then using the noun
-
-After a process has been told in verbs, the noun can carry it. A later chapter says "the thickness check skips this
-wall" and the listener unpacks it, because they heard sentences 3 to 5 above. The same sentence in the first chapter,
-before the process is told, would be a label with nothing inside. When a chapter uses a noun from an earlier one,
-recall it in a few words the first time ("the thickness check, the test that ignores surfaces far in front of the
-ray").
