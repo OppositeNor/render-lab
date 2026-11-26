@@ -4,6 +4,7 @@
     python3 tools/video/check.py --package godot_ssr --lang zh-CN --json
     python3 tools/video/check.py --package godot_ssr --explain c1-adds [--json]
     python3 tools/video/check.py --package godot_ssr --animations [--json]
+    python3 tools/video/check.py --package godot_ssr --notes [--json]
 """
 from __future__ import annotations
 
@@ -30,6 +31,7 @@ def main() -> None:
     parser.add_argument('--json', action='store_true', help='structured diagnostics on stdout, including on failure')
     parser.add_argument('--explain', metavar='BEAT', help='after the check, explain one beat: its sentences, its cues in source order, what each writes and names, takeovers (explain.py); frames and seconds if the edition is prepared')
     parser.add_argument('--animations', action='store_true', help='after the check, verify each chapter\'s animations against its beats\' explanation densities and measured lengths (density.py; the prepared timeline); fails when a chapter plays too few or a beat waits too long')
+    parser.add_argument('--notes', action='store_true', help='after the check, check the review notes ledger, story/reviews/notes.md (notes.py); fails on a malformed row or an open P0')
     args = parser.parse_args()
     cfg = Config.load(args.package, args.lang, args.package_dir)
     lamlet.BINARY = args.binary.resolve()
@@ -69,6 +71,13 @@ def main() -> None:
         print(json.dumps(owed, ensure_ascii=False, indent=1) if args.json else density.text(owed))
         # A chapter that plays fewer animations than its beats owe, or a beat that waits too long, fails the check.
         if not owed['ok']:
+            raise SystemExit(1)
+    if args.notes:
+        import notes
+        ledger = notes.check(notes.ledger(cfg.package), board)
+        print(json.dumps(ledger, ensure_ascii=False, indent=1) if args.json else notes.text(ledger))
+        # An open P0, or a row the check cannot read, fails it; open P1 and P2 notes are only listed.
+        if not ledger['ok']:
             raise SystemExit(1)
 
 

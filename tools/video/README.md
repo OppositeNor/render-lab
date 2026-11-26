@@ -43,6 +43,7 @@ audio cache, FFmpeg, or GPU:
 ```sh
 python3 tools/video/check.py --package godot_ssr --binary target/release/render-lab
 python3 tools/video/check.py --package godot_ssr --lang zh-CN --json
+python3 tools/video/check.py --package godot_ssr --notes   # the review notes ledger, story/reviews/notes.md: fails on an open P0 (notes.py)
 ```
 
 The check reads the real Lamlet document and vocabulary, checks its sources,

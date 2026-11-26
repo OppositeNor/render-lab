@@ -50,7 +50,7 @@ these questions:
 
 Each review returns a table, `| Beat (or timestamp) | Issue | Severity | Why it matters | Specific correction |`,
 specific enough to act on ("add a sweep of `rayCount` 1 → 16 while the second sentence is said", never "improve
-clarity").
+clarity"), with each severity one of P0, P1, P2 ("The review notes" below).
 
 ## The interaction review (required)
 
@@ -88,6 +88,41 @@ re-check every edited sentence against those rules, and run it again. Judge by t
 passes when no flag of kinds 1, 2, 3, or 6 is left, and each flag of kinds 4 and 5 is either fixed or answered by the
 picture. Its summary of the chapter
 should match the outline's claims. The same review runs for the translation, with a listener who hears Chinese.
+
+## The cold-viewer review (required)
+
+The cold listener hears the words without the pictures; this review sees the pictures without the words. It checks
+that each still shows what its sentence is about, so that a viewer who looks away from the captions still sees the
+mechanism.
+
+It is a fresh agent (a cheaper model will do) given:
+- the chapter's stills (the contact sheet's, several per animated beat), in order, each labelled only with its beat id
+  and time;
+- the listener card.
+
+It gets no narration, no source, no outline, and no storyboard markup. Its prompt:
+
+> You are seeing stills from a technical explainer video about real-time rendering, with the sound off. You know only
+> what the listener card says. For each still, in order, write one sentence a stranger would say about it, naming
+> every object you can see (a teapot, a grid of coloured cells, a formula, a graph, an arrow from A to B). Then flag
+> every still where: (1) you cannot tell what the main subject is, or two things compete for it; (2) an object or
+> mark is there but you cannot say what it is; (3) the subject does not stand out from what is behind it, or is cut
+> off, hidden, or too small to read; (4) a label, number, or formula cannot be read at the size shown; (5) between
+> two stills of the same beat, you cannot tell what changed. Do not guess what the narration says, do not judge
+> correctness, and do not suggest designs. For each flag: the still's beat and time, the flag numbers, and one line on
+> what you could not see.
+
+The main agent then sets each still's description beside the sentence said at its time, and acts as a row of a
+review:
+- **The description misses the sentence's subject** (the sentence names the probe, the stranger saw only a teapot and
+  a grid): the picture does not show the sentence. Light it, frame it, or change the shot.
+- **A flag of kind 2** on an object no sentence near that still explains: explain it, or remove it from the shot. An
+  object the sentence names and explains when it appears (a view read as "Reading the views" asks) is answered.
+- **Flags of kinds 1, 3, and 4** are fixed: one subject per still, separated from its ground, in frame and readable.
+- **A flag of kind 5** on an animated beat: the animation does not show its change. Make the change visible, or say
+  why the beat holds still.
+
+The chapter passes when every description names its sentence's subject and no flag is left unfixed or unanswered.
 
 ## The native-language review (required)
 
@@ -132,13 +167,41 @@ the drafting does it. Without them, do it yourself from the source and the sourc
 claim's narration context. Uncertain claims are never rewritten as facts: they are verified, narrated as uncertain, or
 cut.
 
+## The review notes (required)
+
+Every review's findings go into one ledger, `story/reviews/notes.md`, so none is lost between rounds and none is
+closed without a word on how. Each review's own file stays as it was written; the ledger holds one row per finding:
+
+```markdown
+| Id | Sev | Beat | Where | Problem | Change | Keeps | Status |
+|---|---|---|---|---|---|---|---|
+| n1 | P0 | c2-probes | the probe grid, 0:41 | the probes are behind the wall when the sentence names them | move the camera past the wall before "Each probe" | the ray-count sweep | open |
+```
+
+- **Id**: `n1`, `n2`, …, never reused. **Beat**: a beat id, a chapter id, or `*` for the whole story.
+- **Sev**: **P0** breaks what the viewer understands or is wrong (an unverified fact, the sentence's subject not on
+  screen, an unreadable label, a cold listener's or cold viewer's flag of a kind that review requires fixed); **P1**
+  weakens it (a still idea that needs an animation, a dead stretch, a soft bridge, a view passed over); **P2** is
+  polish.
+- **Where / Problem / Change**: the place in the beat (a time, an object, a sentence's first words), what is wrong,
+  and the exact change, with an absolute target ("visible by the word *probe*", never "a bit earlier").
+- **Keeps**: what the change must leave as it is, so a fix does not undo what works.
+- **Status**: `open`, `fixed: <how>`, or `kept: <why>`. A note is kept only with a reason the source or the story
+  gives.
+
+Fix every P0 first, then the P1s, text before timing before detail; P2s as time allows. `python3
+tools/video/check.py --package <name> --notes` checks the ledger against the storyboard: it fails on a malformed row
+(a severity, beat, or status it does not know; an empty field; a `fixed` or `kept` with no reason) and on any open P0,
+and lists the open P1 and P2 notes.
+
 ## Acting on the reviews
 
-Save the reviews in `story/reviews/`. Then revise: more animation where the reviewers found a still idea, more
+Save the reviews in `story/reviews/` and their findings in the ledger. Then revise: more animation where the reviewers found a still idea, more
 explanation where they found a gap, and every fact that is not verified (or a stated simplification) fixed in the
 narration, the index, the README, and the translation. Report the corrections to the user with their evidence.
 
-Done when every row of every review (the interaction review's included) is fixed or answered with a reason, the fact check has no claim left that is
+Done when every row of every review (the interaction review's included) is in the ledger, fixed or kept with a
+reason, `check.py --notes` passes, the fact check has no claim left that is
 neither verified nor a stated simplification, and the revised chapters pass Phase 5's checks again.
 
 ## Revising a finished story

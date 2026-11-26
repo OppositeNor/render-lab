@@ -47,7 +47,8 @@ These do not relax for a small change:
   differs.
 - Every factual sentence is backed by a callout or its chapter's `sources`; numbers about the lab's scene come from the
   lab's code, never typed in.
-- Each sentence has a visual that shows it; a listing highlight changes the scene; a view is explained when it appears.
+- Each sentence has a visual that shows it, which a viewer sees without the words (the cold-viewer review,
+  `references/review.md`); a listing highlight changes the scene; a view is explained when it appears.
 - Every beat has an explanation density d, 0 to 1 (its heading's `density=`, 1 when left out): high where it
   explains a mechanism densely, low where it only narrates (a paper's title and authors, a credit, a hand-over). A
   beat of length T owes T · d / 6 s supporting animations, and a chapter plays at least ⌈the sum over its beats⌉,
@@ -139,7 +140,7 @@ code, say) is asked when the phase reaches it, not saved for a gate.
 | 4. The base | index entries, port, mirror, selftest, listings, formulas, step parameters | `new-investigation` (procedure steps 3 to 6) | below |
 | 5. Storyboard | `storyboard.lam`, chapter by chapter | `references/storyboard.md`, `references/storytelling.md` | each chapter's sentences mapped with no fault left, the chapter prepared, its stills looked at |
 | 6. Showing the data | animations, interactions, views | `references/storyboard.md`, Phase 6 | each beat's density set, each chapter's supporting animations at least what its beats owe (`check.py --animations`), no gap over about 12 s / d, every named mechanism shown (a replay only with a reason the narration gives), its per-beat checks passed |
-| 7. Review | `story/reviews/`, revisions | `references/review.md`, `references/storytelling.md`, the variant's fact check | every review row (the interaction review's included) fixed or answered, every fact verified or a stated simplification |
+| 7. Review | `story/reviews/`, revisions | `references/review.md`, `references/storytelling.md`, the variant's fact check | every review row (the interaction review's included) in `story/reviews/notes.md`, fixed or kept with a reason, no open P0 (`check.py --notes`), every fact verified or a stated simplification |
 | 8. Translate and build | `storyboard.zh-CN.lam`, both editions | below | the checks below pass, the user asked to watch |
 
 ### Phase 4: The base
@@ -169,6 +170,7 @@ parameter.
   - `--prepare-only` for both languages;
   - the selftest with `--timeline`;
   - the stills of every beat (`--snapshots-only`), looked at;
+  - the review notes with no open P0 (`tools/video/check.py --package <name> --notes`);
   - after a change to a storyboard's form or to `tools/video`, every edition's prepared outputs unchanged
     (`tools/video/compare.py`);
   - the full build in the background, English first, then `--lang zh-CN`, only when the user asks for it or the story
