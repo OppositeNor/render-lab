@@ -6,9 +6,8 @@
 //! few frames later without waiting (`submitted`), so the viewer never
 //! stalls; a research run waits for them (`finish`).
 
+use crate::gpu_read::{MapRead, MapState};
 use std::collections::{BTreeMap, VecDeque};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Pairs a frame can time.
 const PAIRS: u32 = 64;
@@ -54,8 +53,8 @@ impl Span {
 struct InFlight {
     buffer: wgpu::Buffer,
     labels: Vec<String>,
-    mapped: Arc<AtomicBool>,
-    waiting: bool,
+    /// Its map, while the frame's timestamps are on their way back.
+    map: Option<MapRead>,
 }
 
 pub struct Timing {
@@ -107,8 +106,7 @@ impl Timing {
                     mapped_at_creation: false,
                 }),
                 labels: Vec::new(),
-                mapped: Arc::new(AtomicBool::new(false)),
-                waiting: false,
+                map: None,
             })
             .collect();
         Some(Timing {
@@ -127,7 +125,7 @@ impl Timing {
     /// A pair for a pass labelled `label`; None once the frame's pairs are used,
     /// or while the slot this frame resolves into is still on its way back.
     fn pair(&mut self, label: &str) -> Option<Span> {
-        if self.labels.len() as u32 >= PAIRS || self.ring[self.next].waiting {
+        if self.labels.len() as u32 >= PAIRS || self.ring[self.next].map.is_some() {
             return None;
         }
         let begin = self.labels.len() as u32 * 2;
@@ -148,7 +146,7 @@ impl Timing {
 
     /// At the end of the frame's encoder: resolve its pairs for reading.
     pub fn resolve(&mut self, encoder: &mut wgpu::CommandEncoder) {
-        if self.labels.is_empty() || self.ring[self.next].waiting {
+        if self.labels.is_empty() || self.ring[self.next].map.is_some() {
             return;
         }
         let count = self.labels.len() as u32 * 2;
@@ -162,15 +160,8 @@ impl Timing {
     /// any earlier slot that has come back, without waiting.
     pub fn submitted(&mut self, device: &wgpu::Device) {
         let slot = &mut self.ring[self.next];
-        if !slot.labels.is_empty() && !slot.waiting {
-            slot.waiting = true;
-            slot.mapped.store(false, Ordering::Release);
-            let flag = slot.mapped.clone();
-            slot.buffer
-                .slice(..)
-                .map_async(wgpu::MapMode::Read, move |r| {
-                    flag.store(r.is_ok(), Ordering::Release)
-                });
+        if !slot.labels.is_empty() && slot.map.is_none() {
+            slot.map = Some(MapRead::start(slot.buffer.slice(..)));
             self.next = (self.next + 1) % RING;
         }
         self.labels.clear();
@@ -187,7 +178,7 @@ impl Timing {
     fn collect(&mut self) {
         for i in 0..RING {
             let slot = &mut self.ring[i];
-            if !slot.waiting || !slot.mapped.load(Ordering::Acquire) {
+            if slot.map.as_ref().map(MapRead::state) != Some(MapState::Mapped) {
                 continue;
             }
             let ticks: Vec<u64> = match slot.buffer.slice(..).get_mapped_range() {
@@ -201,7 +192,7 @@ impl Timing {
                 Err(_) => Vec::new(),
             };
             slot.buffer.unmap();
-            slot.waiting = false;
+            slot.map = None;
             let labels = std::mem::take(&mut slot.labels);
             if ticks.len() < labels.len() * 2 {
                 continue;

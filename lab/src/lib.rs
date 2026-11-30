@@ -45,6 +45,7 @@ pub mod free_view;
 pub mod frost;
 pub mod gizmo;
 pub mod gpu;
+pub mod gpu_read;
 pub mod graph;
 pub mod graph_view;
 pub mod home;

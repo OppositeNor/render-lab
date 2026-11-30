@@ -31,6 +31,26 @@ pub use show::*;
 /// `Composite`, and the scene pass of a frame without a shading).
 pub const LAB_NODES: [&str; 4] = ["depthViews", "overlay", "composite", "scene"];
 
+/// The lower-case prefix every camel-case name with one shares (`o3de` of
+/// `o3deMergeCS`, `o3dePrepassFS`); the lab's own names (`overlay`) have none.
+pub(crate) fn graph_prefix<'a>(names: impl Iterator<Item = &'a str>) -> &'a str {
+    let mut prefix: Option<&str> = None;
+    for name in names.filter(|n| !LAB_NODES.contains(n)) {
+        let head = name
+            .find(|c: char| c.is_ascii_uppercase())
+            .map_or(name, |i| &name[..i]);
+        if head == name {
+            continue;
+        }
+        match prefix {
+            None => prefix = Some(head),
+            Some(p) if p != head => return "",
+            _ => {}
+        }
+    }
+    prefix.unwrap_or("")
+}
+
 /// How long a resource lives.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Lifetime {

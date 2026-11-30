@@ -548,7 +548,7 @@ fn grid_rows(
 ) {
     let (painter, width, y, row) = (ink.painter, right - x, grid.y, grid.row);
     let name_width = width * 0.40;
-    let prefix = graph_prefix(view.nodes.iter().map(|n| n.name.as_str()));
+    let prefix = crate::graph::graph_prefix(view.nodes.iter().map(|n| n.name.as_str()));
     let any_lit = view.nodes.iter().any(|n| highlight.contains(&n.name));
     for (i, node) in view.nodes.iter().enumerate() {
         let top = y + i as f32 * row;
@@ -1012,26 +1012,6 @@ pub(super) fn graph_lifetime_color(lifetime: crate::graph::Lifetime) -> Color32 
         crate::graph::Lifetime::Persistent => palette::VIEW,
         crate::graph::Lifetime::History => palette::OBB,
     }
-}
-
-/// The lower-case prefix every camel-case name with one shares (`o3de` of
-/// `o3deMergeCS`, `o3dePrepassFS`); the lab's own names (`overlay`) have none.
-pub(crate) fn graph_prefix<'a>(names: impl Iterator<Item = &'a str>) -> &'a str {
-    let mut prefix: Option<&str> = None;
-    for name in names.filter(|n| !crate::graph::LAB_NODES.contains(n)) {
-        let head = name
-            .find(|c: char| c.is_ascii_uppercase())
-            .map_or(name, |i| &name[..i]);
-        if head == name {
-            continue;
-        }
-        match prefix {
-            None => prefix = Some(head),
-            Some(p) if p != head => return "",
-            _ => {}
-        }
-    }
-    prefix.unwrap_or("")
 }
 
 pub(super) fn graph_lifetime_label(lifetime: crate::graph::Lifetime) -> &'static str {

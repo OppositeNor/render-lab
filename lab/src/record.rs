@@ -4,6 +4,7 @@
 
 use crate::frame::Statics;
 use crate::gpu::{self, Gpu};
+use crate::gpu_read::MapRead;
 use crate::investigation;
 use crate::renderer::{self, FrameRequest, Renderer};
 use crate::shot::{SceneType, Timeline};
@@ -193,11 +194,7 @@ pub struct RecordSummary {
 }
 
 /// A frame in flight: its index, its read-back buffer's slot, and the buffer's mapping.
-type InFlight = (
-    u64,
-    usize,
-    mpsc::Receiver<Result<(), wgpu::BufferAsyncError>>,
-);
+type InFlight = (u64, usize, MapRead);
 
 /// A recording under way: what it renders and how, its read-back ring and the frames in it, where finished
 /// frames go (the FFmpeg writer's channel, when it writes a video), and its summary so far.
@@ -413,13 +410,8 @@ impl Recording<'_> {
         if !warming {
             track(&mut self.summary, f, &result.report, beat.kind);
         }
-        let (done_tx, done_rx) = mpsc::channel();
-        self.buffers[slot]
-            .slice(..)
-            .map_async(wgpu::MapMode::Read, move |r| {
-                let _ = done_tx.send(r);
-            });
-        self.pending.push_back((f, slot, done_rx));
+        let map = MapRead::start(self.buffers[slot].slice(..));
+        self.pending.push_back((f, slot, map));
         self.device.poll(wgpu::PollType::Poll).ok();
         if !warming {
             self.summary.frames += 1;
@@ -431,9 +423,8 @@ impl Recording<'_> {
     /// there is a video; a warm-up frame dropped.
     fn finish_oldest(&mut self) -> Result<()> {
         let (frame_index, slot, done) = self.pending.pop_front().expect("a frame in flight");
-        self.device.poll(wgpu::PollType::wait_indefinitely()).ok();
-        done.recv()
-            .context("map callback")?
+        done.wait(&self.device)
+            .map_err(anyhow::Error::msg)
             .context("map readback buffer")?;
         let buffer = &self.buffers[slot];
         let data = buffer

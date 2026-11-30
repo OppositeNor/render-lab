@@ -114,7 +114,7 @@ pub(crate) fn draw_dag_panel(panel: &GraphPanel) -> Option<GraphPick> {
 /// The DAG's graph: a card per node, its sections boxed around their passes (in the order they first run).
 fn dag_graph(view: &GraphView, card: (f32, f32)) -> crate::graph_view::Graph {
     use crate::graph_view;
-    let prefix = graph_prefix(view.nodes.iter().map(|n| n.name.as_str()));
+    let prefix = crate::graph::graph_prefix(view.nodes.iter().map(|n| n.name.as_str()));
     let entry = |name: &str| crate::graph::entry_of(name).to_string();
     let nodes: Vec<graph_view::Node> = view
         .nodes

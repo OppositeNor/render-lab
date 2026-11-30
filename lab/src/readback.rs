@@ -1,5 +1,6 @@
 //! Reading a rendered frame back from the GPU, and saving it as a PNG.
 
+use crate::gpu_read::MapRead;
 use anyhow::{Context, Result};
 use std::path::Path;
 
@@ -117,14 +118,13 @@ pub fn read_buffer(
         0..size
     };
     let slice = source.slice(range);
-    let (tx, rx) = std::sync::mpsc::channel();
-    slice.map_async(wgpu::MapMode::Read, move |r| {
-        let _ = tx.send(r);
-    });
+    let map = MapRead::start(slice);
     device
         .poll(wgpu::PollType::wait_indefinitely())
         .expect("device poll");
-    rx.recv().expect("map callback").expect("map buffer");
+    if let Err(failed) = map.result() {
+        panic!("{failed}");
+    }
     let data = slice.get_mapped_range().expect("mapped range").to_vec();
     source.unmap();
     data

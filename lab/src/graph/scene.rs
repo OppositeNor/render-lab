@@ -247,7 +247,7 @@ impl FrameGraph {
     /// resources adds its note), its passes (their names without the entries' shared prefix and stage suffix) and
     /// resources as rows, dashed when outside the frame.
     fn scene_nodes(&self, scene: &GraphScene) -> Vec<crate::graph_view::Node> {
-        let prefix = crate::ui::graph_prefix(self.nodes.iter().map(|n| n.name));
+        let prefix = super::graph_prefix(self.nodes.iter().map(|n| n.name));
         let label = |p: &str| {
             let name = p
                 .strip_prefix(prefix)

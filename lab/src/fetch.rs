@@ -22,10 +22,10 @@
 //!   reads the current view's; `get_in` another's, a view drawing what
 //!   another computed (a data link).
 
+use crate::gpu_read::{MapRead, MapState};
 use crate::view::ViewId;
 use glam::Vec4;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// The most bytes the viewer copies back in one frame.
@@ -415,8 +415,8 @@ struct Flight {
     tag: u64,
     frame: u64,
     staging: wgpu::Buffer,
-    /// 0 copied, not yet mapped; 1 mapping; 2 mapped; 3 failed.
-    state: Arc<AtomicU8>,
+    /// Its staging buffer's map; none until the copy into it is submitted.
+    map: Option<MapRead>,
 }
 
 /// The renderer's reads in flight and the staging buffers it reuses.
@@ -527,7 +527,7 @@ impl Queue {
                         tag,
                         frame: self.frame,
                         staging,
-                        state: Arc::new(AtomicU8::new(0)),
+                        map: None,
                     });
                 }
             }
@@ -617,31 +617,14 @@ impl Queue {
             tag,
             frame: self.frame,
             staging,
-            state: Arc::new(AtomicU8::new(0)),
+            map: None,
         });
     }
 
     /// Map the staging buffers copied into by the encoder just submitted.
     pub fn submitted(&mut self) {
-        for f in self
-            .flights
-            .iter()
-            .filter(|f| f.state.load(Ordering::Acquire) == 0)
-        {
-            f.state.store(1, Ordering::Release);
-            let state = f.state.clone();
-            f.staging
-                .slice(..)
-                .map_async(wgpu::MapMode::Read, move |r| {
-                    state.store(
-                        if r.is_ok() {
-                            2
-                        } else {
-                            3
-                        },
-                        Ordering::Release,
-                    )
-                });
+        for f in self.flights.iter_mut().filter(|f| f.map.is_none()) {
+            f.map = Some(MapRead::start(f.staging.slice(..)));
         }
     }
 
@@ -658,8 +641,8 @@ impl Queue {
         });
         let mut kept = Vec::new();
         for f in std::mem::take(&mut self.flights) {
-            match f.state.load(Ordering::Acquire) {
-                2 => {
+            match f.map.as_ref().map(MapRead::state) {
+                Some(MapState::Mapped) => {
                     let mut bytes = Vec::with_capacity((f.row * f.rows) as usize);
                     let read = match f.staging.slice(..).get_mapped_range() {
                         Ok(mapped) => {
@@ -701,7 +684,7 @@ impl Queue {
                         .insert((f.view, f.key), Arc::new(fetched));
                     self.pool.push(f.staging);
                 }
-                3 => {}
+                Some(MapState::Failed) => {}
                 _ => kept.push(f),
             }
         }
