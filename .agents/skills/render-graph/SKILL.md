@@ -83,7 +83,9 @@ sets `warmup`: a frame drawn alone (a recording's, a snapshot) first draws the s
 told it has no history. A program whose result is its history (a temporal denoiser) also sets `record-history =
 true`: a recording's frame then builds on the one before it, as a live view's does, the warm-up running only where a
 beat starts (or after a gap); each such frame shows the read-backs of the frame before it, waited for, so a recording
-stays the same each time. Godot's SDFGI (packages/godot_sdfgi, `gpu.rs`) and SSR (packages/godot_ssr, `gpu.rs`, mip
+stays the same each time. A pass chain whose frames build on its `history` sets the file's top-level `warmup`: a frame
+drawn alone first draws the shot that many times, the first alone and each after it with history (`viewParams.w`: the
+scene held still, the view counted as just arrived), and is then drawn with history itself. Godot's SDFGI (packages/godot_sdfgi, `gpu.rs`) and SSR (packages/godot_ssr, `gpu.rs`, mip
 chains, the frame's textures, a copy after the scene pass) are programs.
 
 ## 2. Declaring reads and writes
@@ -176,7 +178,8 @@ asks for it while it builds the frame, and reads it back without stalling (lab/s
 use lab::fetch::{Region, Source};
 // Just P's texel of the program image `hiz` at level 0; the latest result, if one has landed.
 let depth = content.fetch("my_pkg.depth", Source::image("hiz", 0), Region::around(p, 0)).and_then(|f| f.texel(p));
-// A whole level, a rectangle (`Region::rect`), a program buffer's bytes (`Source::buffer`, `Region::bytes`), a volume's mip (`Source::volume`).
+// A whole level, a rectangle (`Region::rect`), a program buffer's bytes (`Source::buffer`, `Region::bytes`; a pass
+// chain's buffer of that name when the program has none), a volume's mip (`Source::volume`).
 ```
 
 - The renderer copies each region after the frame's passes into a staging buffer and maps it; `get(key)` (or

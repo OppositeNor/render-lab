@@ -93,6 +93,7 @@ fn shading(early: &'static [ShadingPass], after: &'static [ShadingPass]) -> &'st
         resolution: None,
         history: &[],
         record_history: false,
+        warmup: 0,
         shows: &[],
         program: None,
         nodes: Box::leak(nodes.into_boxed_slice()),

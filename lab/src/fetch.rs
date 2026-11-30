@@ -40,7 +40,8 @@ pub enum Source {
         index: u32,
         level: u32,
     },
-    /// Program buffer `name`'s element `index`; the region is in bytes.
+    /// Program buffer `name`'s element `index` (or, when the program has none of that name, the pass chain's
+    /// buffer `name`, element 0); the region is in bytes.
     Buffer { name: String, index: u32 },
     /// Volume `name` at mip `level`.
     Volume { name: String, level: u32 },

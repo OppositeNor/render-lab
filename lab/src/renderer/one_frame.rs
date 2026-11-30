@@ -185,8 +185,11 @@ impl Renderer {
             self.prepare_views(request.state);
             self.prepare_inspections(request.state, &boxes);
         }
-        if let (false, true, Some(c)) = (request.history, gpu, content.as_ref()) {
-            // A frame that stands alone: its program warmed up, and the frame built again from its own reads.
+        if let (false, true, Some(c)) = (request.history, gpu, content.as_mut()) {
+            // A frame that stands alone: its chain or its program warmed up, and the frame built again from its own
+            // reads.
+            self.warm_up_chain(c, viewport_size);
+            let c = &*c;
             self.warm_up_program(scene_state, c, viewport_size);
             let time = request.time;
             if let Some(rebuilt) =
@@ -656,6 +659,42 @@ impl Renderer {
         }
         self.timing = timing;
         self.plan_program(scene_state, true, viewport_size);
+    }
+
+    /// A frame that stands alone, of a pass chain that builds on its history
+    /// (`SceneShading::warmup`): the same shot drawn first, the first frame
+    /// alone, each one after it with history, the scene held still since the
+    /// first and the view counted as just arrived (so a filter that stops once
+    /// the view holds still keeps going); then `content` has history too, the
+    /// next of those frames. Untimed.
+    fn warm_up_chain(&mut self, content: &mut FrameContent, viewport_size: [u32; 2]) {
+        let warmup = investigation::current()
+            .scene_shading()
+            .map_or(0, |s| s.warmup);
+        if warmup == 0 {
+            return;
+        }
+        let timing = self.timing.take();
+        for k in 0..warmup {
+            // Frame k after the first: its scene held still k frames.
+            if k > 0 {
+                content.uniforms.view_params[3] = (1 + 256 * k.min(32767)) as f32;
+                self.upload(content);
+            }
+            let mut encoder =
+                self.gpu
+                    .device
+                    .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                        label: Some("chain warm-up"),
+                    });
+            self.encode_scene(&mut encoder, content, true);
+            self.gpu.queue.submit([encoder.finish()]);
+        }
+        self.timing = timing;
+        content.uniforms.view_params[3] = (1 + 256 * warmup.min(32767)) as f32;
+        self.upload(content);
+        self.still = (Some(still_key(content, viewport_size, true)), 0);
+        self.still_scene = (Some(still_key(content, viewport_size, false)), warmup);
     }
 
     /// A frame that stands alone shows its own frame's reads (src/fetch.rs):

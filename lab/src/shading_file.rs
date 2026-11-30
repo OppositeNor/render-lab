@@ -34,7 +34,8 @@
 //! The rest is what the nodes use, in kebab case of `SceneShading`'s fields:
 //!
 //! - `module` (required); `data` (a `Data` hook; none: no data), `verify`,
-//!   `history` (lists, empty when left out); `record-history` (false; needs `history`);
+//!   `history` (lists, empty when left out); `record-history` (false; needs `history`); `warmup` (0; needs
+//!   `history`: the frames with history a frame that stands alone is drawn after);
 //! - `[[target]]` `name`, `format`, `divisor` (1); `[[buffer]]` `name`,
 //!   `words-per-tile`, `tile`; `[[volume]]` `name`, `format`, `size`, `mips` (1);
 //! - `[resolution]` `targets`, `divisor` (a `Divisor` hook);
@@ -737,6 +738,7 @@ pub fn parse(text: &str, hooks: &Hooks) -> Result<SceneShading, String> {
             "verify",
             "history",
             "record-history",
+            "warmup",
             "target",
             "buffer",
             "volume",
@@ -784,6 +786,10 @@ pub fn parse(text: &str, hooks: &Hooks) -> Result<SceneShading, String> {
     if record_history(t, "the file")? && strings(t, "history", "the file")?.is_empty() {
         return Err("`record-history` needs `history` (the resources a frame builds on)".into());
     }
+    let warmup = u32_or(t, "warmup", "the file", Some(0))?;
+    if warmup > 0 && strings(t, "history", "the file")?.is_empty() {
+        return Err("`warmup` needs `history` (the resources a frame builds on)".into());
+    }
     Ok(SceneShading {
         module: required(t, "module", "the file")?,
         data,
@@ -799,6 +805,7 @@ pub fn parse(text: &str, hooks: &Hooks) -> Result<SceneShading, String> {
         resolution,
         history: strings(t, "history", "the file")?,
         record_history: record_history(t, "the file")?,
+        warmup,
         shows,
         program,
         nodes: leak_slice(n.order),

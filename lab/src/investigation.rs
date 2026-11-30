@@ -122,6 +122,10 @@ pub struct SceneShading {
     /// `history` is its temporal filter's (a program says so with its own `record_history`): a beat's first
     /// frame, and a frame after a gap, stand alone. false: every recorded frame stands alone.
     pub record_history: bool,
+    /// Frames of the same shot a frame that stands alone is drawn after, for a pass chain whose `history` a frame
+    /// builds on (a program says so with its own `warmup`): the first stands alone, each one after it, and the frame
+    /// itself, has history, as a live view that held still does; untimed. 0: none.
+    pub warmup: u32,
     /// How the frame graph's views show a resource unless told otherwise
     /// (src/graph/): `(resource, "<show>[?<param>=<value>&…]")`, as the
     /// inspector's page takes it (`count?word=3&range=0,8`). The DAG's cards

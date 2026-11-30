@@ -124,11 +124,19 @@ impl Renderer {
                 }),
                 ProgramHandle::Buffer(_) => None,
             },
-            Source::Buffer { name, index } => match shading.program_handle(name)? {
-                ProgramHandle::Buffer(buffers) => {
+            Source::Buffer { name, index } => match shading.program_handle(name) {
+                Some(ProgramHandle::Buffer(buffers)) => {
                     Some(Target::Buffer(buffers.get(*index as usize)?.clone()))
                 }
-                ProgramHandle::Image { .. } => None,
+                Some(ProgramHandle::Image { .. }) => None,
+                // Else a buffer of the pass chain (its only element).
+                None => self
+                    .chain
+                    .as_ref()?
+                    .buffers
+                    .iter()
+                    .find(|(n, _)| *n == name && *index == 0)
+                    .map(|(_, b)| Target::Buffer(b.clone())),
             },
             Source::Volume { name, level } => {
                 let v = shading_source.volumes.iter().position(|v| v.name == name)?;
