@@ -101,3 +101,8 @@ Please investigate on <paper-title>. The paper is at <pdf-path>. Its source code
 
 Render Lab 以 [MIT 许可证](LICENSE) 发布，版权所有 © 2026 OppositeNor 和 Render Lab Contributors。
 随附的字体、茶壶模型、环境光、声音以及 vendor 的 crate 保留各自的条款；见 [`THIRD_PARTY.md`](THIRD_PARTY.md)。
+
+## 致谢
+
+感谢每一位帮助改进 Render Lab 的人。
+见[致谢](ACKNOWLEDGEMENTS.md)。

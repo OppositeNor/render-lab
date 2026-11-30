@@ -60,5 +60,5 @@ cargo run --release --locked --offline -- --package o3de_lighting selftest --rep
   在运行时首次需要时处理（格式见 `lab/src/packages.rs` 和 `lab/src/pipeline/mod.rs`）。研究在自己的包中声明自己的资源，用
   `Investigation::package` 指明它，并通过 `lab::resources` 读取。
 - **声音：** 主页显示时播放循环音乐，点击控件时播放点击音效（演示和视频中都没有），通过 FFplay 播放（视频环境中的 FFplay、`FFPLAY`
-  或 PATH 中的）；没有 FFplay 时实验室保持静音。[`packages/render_lab/assets/audio`](packages/render_lab/assets/audio) 中的声音由 soundza 授权，不适用 MIT 许可证：
+  或 PATH 中的）；没有 FFplay 时实验室保持静音。音乐与旁白按设置页设定的音量播放（[`lab/src/volume.rs`](lab/src/volume.rs)）。[`packages/render_lab/assets/audio`](packages/render_lab/assets/audio) 中的声音由 soundza 授权，不适用 MIT 许可证：
   它们仅供本实验室使用（见 [`THIRD_PARTY.md`](THIRD_PARTY.md)）。
