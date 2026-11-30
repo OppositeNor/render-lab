@@ -14,14 +14,17 @@ packages/<package>/Cargo.toml       a cdylib (crate-type = ["cdylib"]) that depe
                  src/lib.rs         `mod <engine>;`, investigations(), and lab::negotiate!(<package>_negotiate, …)
                  src/<engine>/mod.rs              pub static ENGINE: Engine { id, name, summary }; pub mod <feature>;
                  src/<engine>/<feature>/mod.rs    the Investigation impl, Wording, `package()` → "<package>"
-                       shot.rs      Demo enum, demos() (Demos::load("<package>")), for_demo (Play animations: script/animations.lam)
+                       shot.rs      lab::demo_enum! { pub enum Demo of "the … investigation" { Room => "room", … } },
+                                    demos() (Demos::load("<package>")), for_demo (Play animations: script/animations.lam)
                        demos.rs     build_frame: what each shot shows
                        controls.rs  the dock's sliders and toggles
                        selftest.rs  the verification suite (lab::utility::selftest: Report, still_timeline,
                                     request, Rng)
                        text.rs      lab::text_table!("<package>.text") → tr, tr_with, tr_key
                        sources.rs   pub static INDEX: PackageIndex = PackageIndex::new("<package>.source-index")
-                       pseudocode.rs (NAMES; each the resource "<package>.listing/<name>")
+                       pseudocode.rs static LISTINGS: PackageListings = PackageListings::new("<package>", &[names]);
+                                    each the resource "<package>.listing/<name>"; the selftest checks them with
+                                    lab::utility::listings::{unsourced, without_listing}
                        formulas.rs (optional readout formulas: tags in text/*.json)
                        values.rs    every value: a #[derive(lab::Values)] struct (or params.toml: name, default, doc)
                        a script that writes source-index.json from the checkout

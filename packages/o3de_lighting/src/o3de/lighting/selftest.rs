@@ -841,16 +841,8 @@ fn check_listings(report: &mut Report) {
     let index = super::sources::INDEX.get();
     let listings = super::pseudocode::all();
     // A listing must cite an indexed source and a demonstration that exists.
-    let listing_problems: Vec<String> = listings
-        .iter()
-        .filter(|l| {
-            !index.entries.contains_key(&l.source)
-                || l.demo
-                    .as_deref()
-                    .is_none_or(|d| Demo::ALL.iter().all(|x| x.key() != d))
-        })
-        .map(|l| l.name.to_string())
-        .collect();
+    let listing_problems =
+        lab::utility::listings::unsourced(listings, index, &Demo::ALL.map(Demo::key));
     let demo_problems: Vec<&str> = Demo::ALL
         .iter()
         .filter(|d| {

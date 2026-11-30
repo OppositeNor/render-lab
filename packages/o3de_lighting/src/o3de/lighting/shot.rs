@@ -5,80 +5,25 @@
 
 use lab::animation::{Clip, Ease, Motion, Orbit, Repeat, Wave};
 use lab::demo::Demos;
-use lab::shot::{DemoId, ShotState};
+use lab::shot::ShotState;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Demo {
-    Room,
-    Culling,
-    Surface,
-    Decals,
-    Specular,
-    ClearCoat,
-    Diffuse,
-    Transmission,
-    Multiscatter,
-    PointLight,
-    Ibl,
-    Reflections,
-    Ssao,
-    Cascades,
-    Terrain,
-}
-
-impl Demo {
-    pub const ALL: [Demo; 15] = [
-        Demo::Room,
-        Demo::Culling,
-        Demo::Surface,
-        Demo::Decals,
-        Demo::Specular,
-        Demo::ClearCoat,
-        Demo::Diffuse,
-        Demo::Transmission,
-        Demo::Multiscatter,
-        Demo::PointLight,
-        Demo::Cascades,
-        Demo::Ibl,
-        Demo::Reflections,
-        Demo::Ssao,
-        Demo::Terrain,
-    ];
-
-    pub fn key(self) -> &'static str {
-        match self {
-            Demo::Room => "room",
-            Demo::Culling => "culling",
-            Demo::Surface => "surface",
-            Demo::Decals => "decals",
-            Demo::Specular => "specular",
-            Demo::ClearCoat => "clearcoat",
-            Demo::Diffuse => "diffuse",
-            Demo::Transmission => "transmission",
-            Demo::Multiscatter => "multiscatter",
-            Demo::PointLight => "pointlight",
-            Demo::Ibl => "ibl",
-            Demo::Reflections => "reflections",
-            Demo::Ssao => "ssao",
-            Demo::Cascades => "cascades",
-            Demo::Terrain => "terrain",
-        }
-    }
-
-    pub fn of(id: DemoId) -> Demo {
-        Demo::ALL
-            .into_iter()
-            .find(|d| d.key() == id.key())
-            .unwrap_or_else(|| {
-                panic!(
-                    "{} is not a demonstration of the O3DE lighting investigation",
-                    id.key()
-                )
-            })
-    }
-
-    pub fn id(self) -> DemoId {
-        DemoId::new(self.key())
+lab::demo_enum! {
+    pub enum Demo of "the O3DE lighting investigation" {
+        Room => "room",
+        Culling => "culling",
+        Surface => "surface",
+        Decals => "decals",
+        Specular => "specular",
+        ClearCoat => "clearcoat",
+        Diffuse => "diffuse",
+        Transmission => "transmission",
+        Multiscatter => "multiscatter",
+        PointLight => "pointlight",
+        Cascades => "cascades",
+        Ibl => "ibl",
+        Reflections => "reflections",
+        Ssao => "ssao",
+        Terrain => "terrain",
     }
 }
 

@@ -3,56 +3,17 @@
 //! lab/src/demo.rs reads them); the viewer's Play animations are script/animations.lam.
 
 use lab::demo::Demos;
-use lab::shot::{DemoId, ShotState};
+use lab::shot::ShotState;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Demo {
-    Room,
-    Inputs,
-    Pyramid,
-    Trace,
-    Hit,
-    Blur,
-    Compose,
-}
-
-impl Demo {
-    pub const ALL: [Demo; 7] = [
-        Demo::Room,
-        Demo::Inputs,
-        Demo::Pyramid,
-        Demo::Trace,
-        Demo::Hit,
-        Demo::Blur,
-        Demo::Compose,
-    ];
-
-    pub fn key(self) -> &'static str {
-        match self {
-            Demo::Room => "room",
-            Demo::Inputs => "inputs",
-            Demo::Pyramid => "pyramid",
-            Demo::Trace => "trace",
-            Demo::Hit => "hit",
-            Demo::Blur => "blur",
-            Demo::Compose => "compose",
-        }
-    }
-
-    pub fn of(id: DemoId) -> Demo {
-        Demo::ALL
-            .into_iter()
-            .find(|d| d.key() == id.key())
-            .unwrap_or_else(|| {
-                panic!(
-                    "{} is not a demonstration of the Godot SSR investigation",
-                    id.key()
-                )
-            })
-    }
-
-    pub fn id(self) -> DemoId {
-        DemoId::new(self.key())
+lab::demo_enum! {
+    pub enum Demo of "the Godot SSR investigation" {
+        Room => "room",
+        Inputs => "inputs",
+        Pyramid => "pyramid",
+        Trace => "trace",
+        Hit => "hit",
+        Blur => "blur",
+        Compose => "compose",
     }
 }
 

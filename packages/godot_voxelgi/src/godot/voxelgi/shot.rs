@@ -3,71 +3,22 @@
 //! values.rs; lab/src/demo.rs reads them); the viewer's Play animations are script/animations.lam.
 
 use lab::demo::Demos;
-use lab::shot::{DemoId, ShotState};
+use lab::shot::ShotState;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Demo {
-    Room,
-    Bounds,
-    Octree,
-    Cells,
-    Field,
-    Light,
-    Bounce,
-    Mips,
-    Dynamic,
-    Pixel,
-    Cost,
-    Compose,
-}
-
-impl Demo {
-    pub const ALL: [Demo; 12] = [
-        Demo::Room,
-        Demo::Bounds,
-        Demo::Octree,
-        Demo::Cells,
-        Demo::Field,
-        Demo::Light,
-        Demo::Bounce,
-        Demo::Mips,
-        Demo::Dynamic,
-        Demo::Pixel,
-        Demo::Cost,
-        Demo::Compose,
-    ];
-
-    pub fn key(self) -> &'static str {
-        match self {
-            Demo::Room => "room",
-            Demo::Bounds => "bounds",
-            Demo::Octree => "octree",
-            Demo::Cells => "cells",
-            Demo::Field => "field",
-            Demo::Light => "light",
-            Demo::Bounce => "bounce",
-            Demo::Mips => "mips",
-            Demo::Dynamic => "dynamic",
-            Demo::Pixel => "pixel",
-            Demo::Cost => "cost",
-            Demo::Compose => "compose",
-        }
-    }
-
-    pub fn of(id: DemoId) -> Demo {
-        Demo::ALL
-            .into_iter()
-            .find(|d| d.key() == id.key())
-            .unwrap_or_else(|| {
-                panic!(
-                    "{} is not a demonstration of the Godot VoxelGI investigation",
-                    id.key()
-                )
-            })
-    }
-
-    pub fn id(self) -> DemoId {
-        DemoId::new(self.key())
+lab::demo_enum! {
+    pub enum Demo of "the Godot VoxelGI investigation" {
+        Room => "room",
+        Bounds => "bounds",
+        Octree => "octree",
+        Cells => "cells",
+        Field => "field",
+        Light => "light",
+        Bounce => "bounce",
+        Mips => "mips",
+        Dynamic => "dynamic",
+        Pixel => "pixel",
+        Cost => "cost",
+        Compose => "compose",
     }
 }
 

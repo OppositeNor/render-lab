@@ -3,65 +3,20 @@
 //! lab/src/demo.rs reads them); the viewer's Play animations are script/animations.lam.
 
 use lab::demo::Demos;
-use lab::shot::{DemoId, ShotState};
+use lab::shot::ShotState;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Demo {
-    Room,
-    Cascades,
-    Regions,
-    Voxels,
-    Field,
-    Occlusion,
-    Light,
-    Probes,
-    Maps,
-    Pixel,
-}
-
-impl Demo {
-    pub const ALL: [Demo; 10] = [
-        Demo::Room,
-        Demo::Cascades,
-        Demo::Regions,
-        Demo::Voxels,
-        Demo::Field,
-        Demo::Occlusion,
-        Demo::Light,
-        Demo::Probes,
-        Demo::Maps,
-        Demo::Pixel,
-    ];
-
-    pub fn key(self) -> &'static str {
-        match self {
-            Demo::Room => "room",
-            Demo::Cascades => "cascades",
-            Demo::Regions => "regions",
-            Demo::Voxels => "voxels",
-            Demo::Field => "field",
-            Demo::Occlusion => "occlusion",
-            Demo::Light => "light",
-            Demo::Probes => "probes",
-            Demo::Maps => "maps",
-            Demo::Pixel => "pixel",
-        }
-    }
-
-    pub fn of(id: DemoId) -> Demo {
-        Demo::ALL
-            .into_iter()
-            .find(|d| d.key() == id.key())
-            .unwrap_or_else(|| {
-                panic!(
-                    "{} is not a demonstration of the Godot SDFGI investigation",
-                    id.key()
-                )
-            })
-    }
-
-    pub fn id(self) -> DemoId {
-        DemoId::new(self.key())
+lab::demo_enum! {
+    pub enum Demo of "the Godot SDFGI investigation" {
+        Room => "room",
+        Cascades => "cascades",
+        Regions => "regions",
+        Voxels => "voxels",
+        Field => "field",
+        Occlusion => "occlusion",
+        Light => "light",
+        Probes => "probes",
+        Maps => "maps",
+        Pixel => "pixel",
     }
 }
 

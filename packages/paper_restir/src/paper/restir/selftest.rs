@@ -629,16 +629,7 @@ fn similar(state: &ShotState, s: &Surface, n: &Surface) -> bool {
 fn check_listings(report: &mut Report) {
     let index = super::sources::INDEX.get();
     let listings = super::pseudocode::all();
-    let bad: Vec<&str> = listings
-        .iter()
-        .filter(|l| {
-            !index.entries.contains_key(&l.source)
-                || l.demo
-                    .as_deref()
-                    .is_none_or(|d| Demo::ALL.iter().all(|x| x.key() != d))
-        })
-        .map(|l| l.name)
-        .collect();
+    let bad = lab::utility::listings::unsourced(listings, index, &Demo::ALL.map(Demo::key));
     report.check(
         "every listing cites an index entry and a demonstration",
         bad.is_empty(),

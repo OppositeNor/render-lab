@@ -3,86 +3,27 @@
 //! the shaders' tags; lab/src/demo.rs reads them).
 
 use lab::demo::Demos;
-use lab::shot::{DemoId, ShotState};
+use lab::shot::ShotState;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Demo {
-    Room,
-    Ris,
-    Reservoirs,
-    Reference,
-    Spatial,
-    Bias,
-    Reuse,
-    Methods,
-    Toy,
-    Wrs,
-    Lights,
-    Weights,
-    Params,
-    Combine,
-    Rounds,
-    History,
-    Source,
-}
-
-impl Demo {
-    pub const ALL: [Demo; 17] = [
-        Demo::Room,
-        Demo::Ris,
-        Demo::Reservoirs,
-        Demo::Reference,
-        Demo::Spatial,
-        Demo::Bias,
-        Demo::Reuse,
-        Demo::Methods,
-        Demo::Toy,
-        Demo::Wrs,
-        Demo::Lights,
-        Demo::Weights,
-        Demo::Params,
-        Demo::Combine,
-        Demo::Rounds,
-        Demo::History,
-        Demo::Source,
-    ];
-
-    pub fn key(self) -> &'static str {
-        match self {
-            Demo::Room => "room",
-            Demo::Ris => "ris",
-            Demo::Reservoirs => "reservoirs",
-            Demo::Reference => "reference",
-            Demo::Methods => "methods",
-            Demo::Reuse => "reuse",
-            Demo::Bias => "bias",
-            Demo::Spatial => "spatial",
-            Demo::Toy => "toy",
-            Demo::Wrs => "wrs",
-            Demo::Lights => "lights",
-            Demo::Weights => "weights",
-            Demo::Params => "params",
-            Demo::Combine => "combine",
-            Demo::Rounds => "rounds",
-            Demo::History => "history",
-            Demo::Source => "source",
-        }
-    }
-
-    pub fn of(id: DemoId) -> Demo {
-        Demo::ALL
-            .into_iter()
-            .find(|d| d.key() == id.key())
-            .unwrap_or_else(|| {
-                panic!(
-                    "{} is not a demonstration of the ReSTIR investigation",
-                    id.key()
-                )
-            })
-    }
-
-    pub fn id(self) -> DemoId {
-        DemoId::new(self.key())
+lab::demo_enum! {
+    pub enum Demo of "the ReSTIR investigation" {
+        Room => "room",
+        Ris => "ris",
+        Reservoirs => "reservoirs",
+        Reference => "reference",
+        Spatial => "spatial",
+        Bias => "bias",
+        Reuse => "reuse",
+        Methods => "methods",
+        Toy => "toy",
+        Wrs => "wrs",
+        Lights => "lights",
+        Weights => "weights",
+        Params => "params",
+        Combine => "combine",
+        Rounds => "rounds",
+        History => "history",
+        Source => "source",
     }
 }
 
