@@ -193,7 +193,7 @@ the motion that counts is the motion that explains.
   | 0.3 to 0.4 | Orients: says what is there, not how it works | where a pass runs in the frame; the list of a paper's contributions; the related work, one method a sentence; the recap's three takeaways | 1.5 to 2 |
   | 0.5 to 0.6 | Explains over a picture already built | what a debug view shows; a cause read off a result (the feature off and on); a measured comparison read off its plot | 2.5 to 3 |
   | 0.7 to 0.8 | Explains a mechanism, partly step by step | what a texel of a probe's map holds and how its channels decode; a formula's terms named over a worked case; why a bias term removes a leak | 3.5 to 4 |
-  | 0.9 to 1.0 | Works a mechanism through, step by step | how Lumen's global distance field is built from the objects' fields; a reservoir streaming its candidates one by one; a ray marching a cascade to its hit; a voxel grid filled and its light injected | 4.5 to 5 |
+  | 0.9 to 1.0 | Works a mechanism through, step by step | how a global distance field is built from the objects' fields; a reservoir streaming its candidates one by one; a ray marching a cascade to its hit; a voxel grid filled and its light injected | 4.5 to 5 |
 
   Between two rows, choose by how much of the beat's narration says how something works: a beat half credit and
   half step-by-step mechanism is better split than given 0.5. A beat that only orients (a frame map's stop, a
