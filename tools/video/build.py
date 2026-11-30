@@ -40,7 +40,7 @@ from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from config import LANGS, Config, Environment, log, parse_resolution, run  # noqa: E402
+from config import LAB, LANGS, Config, Environment, log, parse_resolution, run  # noqa: E402
 from storyboard import load_board, validate  # noqa: E402
 from locations import describe  # noqa: E402
 
@@ -71,7 +71,7 @@ def videos() -> list[tuple[str, list[str]]]:
     """Every video the packages define: its package's name, and its languages
     (English first, then each translation its video.json names)."""
     out = []
-    for path in sorted((Path(__file__).resolve().parents[2] / 'packages').glob('*/video/video.json')):
+    for path in sorted((LAB / 'packages').glob('*/video/video.json')):
         spec = json.loads(path.read_text())
         out.append((path.parent.parent.name, ['en', *[lang for lang in LANGS if lang != 'en' and lang in spec.get('translations', {})]]))
     return out

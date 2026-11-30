@@ -10,31 +10,14 @@ anywhere after changing an entry or moving to another O3DE commit:
 
 The O3DE source is O3DE_SOURCE_DIR, or where the user says when asked.
 """
-import hashlib
-import json
-import os
-import subprocess
+import sys
 from pathlib import Path
 
 LAB = Path(__file__).resolve().parents[5]
+sys.path.insert(0, str(LAB / "packages/render_lab/tools"))
+import engine_index  # noqa: E402 (found through the path above)
 
-
-def ask_checkout() -> Path:
-    """The O3DE source: O3DE_SOURCE_DIR, else where the user says."""
-    given = os.environ.get("O3DE_SOURCE_DIR", "")
-    if not given:
-        # No variable: ask, and stop when there is no one to answer.
-        try:
-            given = input("Where is the O3DE source (the checkout's root)? ").strip()
-        except EOFError:
-            raise SystemExit("set O3DE_SOURCE_DIR to the O3DE source (the checkout's root)") from None
-    path = Path(given).expanduser().resolve()
-    if not (path / "engine.json").is_file():
-        raise SystemExit(f"{path}: not the O3DE source (no engine.json)")
-    return path
-
-
-CHECKOUT = ask_checkout()
+CHECKOUT = engine_index.ask_checkout("O3DE", "O3DE_SOURCE_DIR", "engine.json")
 
 A = "Gems/Atom/Feature/Common/Assets/"
 LIB = A + "ShaderLib/Atom/Features/"
@@ -45,7 +28,7 @@ IMG = "Gems/Atom/Asset/ImageProcessingAtom/"
 CMG = IMG + "External/CubeMapGen/"
 CC = "Gems/Atom/Feature/Common/Code/"
 
-Entry = tuple[str, str, str, str, str, list[tuple[str, str]]]
+Entry = engine_index.Entry
 
 ENTRIES: list[Entry] = [
     ("engine-version", "engine.json", '"version": "2.6.0"', "engine.json version",
@@ -1083,75 +1066,16 @@ MAPPINGS = [
 ]
 
 
-def line_hash(text: str) -> str:
-    return hashlib.sha256(text.strip().encode()).hexdigest()[:16]
-
-
-def find(path: str, token: str) -> int:
-    lines = (CHECKOUT / path).read_text(encoding="utf-8", errors="replace").splitlines()
-    if " >>> " in token:
-        # `anchor >>> text`: the first line holding `text` after the anchor's own line.
-        anchor, text = token.split(" >>> ", 1)
-        start = find(path, anchor)
-        after = [i + 1 for i, l in enumerate(lines) if i + 1 > start and text in l]
-        if not after:
-            raise SystemExit(f"{path}: `{text}` not found after `{anchor}`")
-        return after[0]
-    # A plain token must occur exactly once, so its line is never a guess.
-    hits = [i + 1 for i, l in enumerate(lines) if token in l]
-    if not hits:
-        raise SystemExit(f"{path}: `{token}` not found")
-    if len(hits) > 1:
-        raise SystemExit(f"{path}: `{token}` is ambiguous (lines {hits})")
-    return hits[0]
-
-
-def line_text(path: str, line: int) -> str:
-    return (CHECKOUT / path).read_text(encoding="utf-8", errors="replace").splitlines()[line - 1]
+ENGINE = {
+    "name": "Open 3D Engine",
+    "version": "26.05 (2.6.0)",
+    "license": "Apache-2.0 OR MIT",
+    "note": "Paths are relative to the O3DE checkout (o3de/). lineHash is the first 16 hex digits of the SHA-256 of the cited line with surrounding whitespace removed.",
+}
 
 
 def main() -> None:
-    commit = subprocess.run(["git", "-C", str(CHECKOUT), "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
-    entries: dict[str, dict[str, object]] = {}
-    for key, path, token, symbol, inspect, details in ENTRIES:
-        # Each entry's line and its hash (to notice a drifted checkout), with its details' lines.
-        line = find(path, token)
-        detail_list: list[dict[str, object]] = []
-        for d_token, note in details:
-            d_line = find(path, d_token)
-            detail_list.append({"line": d_line, "lineHash": line_hash(line_text(path, d_line)), "note": note})
-        entries[key] = {"path": path, "line": line, "symbol": symbol, "lineHash": line_hash(line_text(path, line)), "inspect": inspect, "details": detail_list}
-    # Every key a chapter, a demonstration, a mapping, or a pass cites must be an entry.
-    for _, _, keys in CHAPTERS:
-        for k in keys:
-            assert k in entries, k
-    for keys in DEMOS.values():
-        for k in keys:
-            assert k in entries, k
-    for m in MAPPINGS:
-        for k in m["sources"]:
-            assert k in entries, k
-    for p in PASSES:
-        for k in p["sources"]:
-            assert k in entries, k
-    index = {
-        "schema": 1,
-        "engine": {
-            "name": "Open 3D Engine",
-            "version": "26.05 (2.6.0)",
-            "commit": commit,
-            "license": "Apache-2.0 OR MIT",
-            "note": "Paths are relative to the O3DE checkout (o3de/). lineHash is the first 16 hex digits of the SHA-256 of the cited line with surrounding whitespace removed.",
-        },
-        "entries": entries,
-        "chapters": [{"number": n, "title": title, "reading": keys} for n, title, keys in CHAPTERS],
-        "demos": DEMOS,
-        "mappings": MAPPINGS,
-        "passes": PASSES,
-    }
-    out = LAB / "packages/o3de_lighting/source-index.json"
-    out.write_text(json.dumps(index, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    print(f"wrote {out}: {len(entries)} entries at {commit}")
+    engine_index.write(LAB / "packages/o3de_lighting/source-index.json", CHECKOUT, ENGINE, ENTRIES, CHAPTERS, DEMOS, PASSES, MAPPINGS)
 
 
 if __name__ == '__main__':

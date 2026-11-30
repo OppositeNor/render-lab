@@ -22,7 +22,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import lamlet  # noqa: E402
-from config import LANGS, Config  # noqa: E402
+from config import LAB, LANGS, Config  # noqa: E402
 from outputs import script_text  # noqa: E402
 from storyboard import load_board  # noqa: E402
 
@@ -182,7 +182,7 @@ def main() -> None:
     args = parser.parse_args()
     cfg = Config.load(args.package, args.lang, args.package_dir)
     lamlet.BINARY = args.binary.resolve()
-    root = Path(__file__).resolve().parents[2]
+    root = LAB
     measures = measures_of(cfg, load_board(cfg), root)
     totals = summary(measures, cfg.zh())
     if args.json:

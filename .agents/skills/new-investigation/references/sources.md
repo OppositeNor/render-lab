@@ -17,8 +17,9 @@ establish is SKILL.md's "Precision"; this file is their formats and checks.
   stands for, whether the relationship is exact or conceptual, the engine's exact layout (`exact`), and the lab's
   (`labLayout`); `passes`: the engine pass each render-graph node mirrors (the `render-graph` skill).
 - Write the index with a script that reads the checkout (O3DE: `source_index.py`; it reads the engine's variable, e.g.
-  `O3DE_SOURCE_DIR`, or asks where the source is), so lines and hashes never drift by hand (required). Even for a
-  published engine, keep quotes short.
+  `O3DE_SOURCE_DIR`, or asks where the source is), so lines and hashes never drift by hand (required). The script
+  holds only its tables and its engine; `packages/render_lab/tools/engine_index.py` finds the checkout, each line by
+  its token, and writes the JSON (copy O3DE's script). Even for a published engine, keep quotes short.
 
 ### A paper's entries
 

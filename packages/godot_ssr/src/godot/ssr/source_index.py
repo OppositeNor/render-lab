@@ -10,31 +10,14 @@ moving to another Godot commit:
 
 The Godot source is GODOT_SOURCE_DIR, or where the user says when asked.
 """
-import hashlib
-import json
-import os
-import subprocess
+import sys
 from pathlib import Path
 
 LAB = Path(__file__).resolve().parents[5]
+sys.path.insert(0, str(LAB / "packages/render_lab/tools"))
+import engine_index  # noqa: E402 (found through the path above)
 
-
-def ask_checkout() -> Path:
-    """The Godot source: GODOT_SOURCE_DIR, else where the user says."""
-    given = os.environ.get("GODOT_SOURCE_DIR", "")
-    if not given:
-        # No variable: ask, and stop when there is no one to answer.
-        try:
-            given = input("Where is the Godot source (the checkout's root)? ").strip()
-        except EOFError:
-            raise SystemExit("set GODOT_SOURCE_DIR to the Godot source (the checkout's root)") from None
-    path = Path(given).expanduser().resolve()
-    if not (path / "version.py").is_file():
-        raise SystemExit(f"{path}: not the Godot source (no version.py)")
-    return path
-
-
-CHECKOUT = ask_checkout()
+CHECKOUT = engine_index.ask_checkout("Godot", "GODOT_SOURCE_DIR", "version.py")
 
 RD = "servers/rendering/renderer_rd/"
 RFC = RD + "forward_clustered/render_forward_clustered.cpp"
@@ -52,7 +35,7 @@ RS = "servers/rendering/rendering_server.cpp"
 SDATA = RD + "storage_rd/render_scene_data_rd.cpp"
 LIGHTS = RD + "shaders/scene_forward_lights_inc.glsl"
 
-Entry = tuple[str, str, str, str, str, list[tuple[str, str]]]
+Entry = engine_index.Entry
 
 ENTRIES: list[Entry] = [
     # ---- Where it runs ----
@@ -237,76 +220,16 @@ MAPPINGS: list[dict[str, object]] = [
 ]
 
 
-def line_hash(text: str) -> str:
-    return hashlib.sha256(text.strip().encode()).hexdigest()[:16]
-
-
-def find(path: str, token: str) -> int:
-    lines = (CHECKOUT / path).read_text(encoding="utf-8", errors="replace").splitlines()
-    if " >>> " in token:
-        # `anchor >>> text`: the first line holding `text` after the anchor's own line.
-        anchor, text = token.split(" >>> ", 1)
-        start = find(path, anchor)
-        after = [i + 1 for i, l in enumerate(lines) if i + 1 > start and text in l]
-        if not after:
-            raise SystemExit(f"{path}: `{text}` not found after `{anchor}`")
-        return after[0]
-    # A plain token must occur exactly once, so its line is never a guess.
-    hits = [i + 1 for i, l in enumerate(lines) if token in l]
-    if not hits:
-        raise SystemExit(f"{path}: `{token}` not found")
-    if len(hits) > 1:
-        raise SystemExit(f"{path}: `{token}` is ambiguous (lines {hits})")
-    return hits[0]
-
-
-def line_text(path: str, line: int) -> str:
-    return (CHECKOUT / path).read_text(encoding="utf-8", errors="replace").splitlines()[line - 1]
+ENGINE = {
+    "name": "Godot Engine",
+    "version": "4.7.2-stable",
+    "license": "MIT",
+    "note": "Paths are relative to the Godot checkout (godot/). lineHash is the first 16 hex digits of the SHA-256 of the cited line with surrounding whitespace removed.",
+}
 
 
 def main() -> None:
-    commit = subprocess.run(["git", "-C", str(CHECKOUT), "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
-    entries: dict[str, dict[str, object]] = {}
-    for key, path, token, symbol, inspect, details in ENTRIES:
-        # Each entry's line and its hash (to notice a drifted checkout), with its details' lines.
-        if key in entries:
-            raise SystemExit(f"duplicate key {key}")
-        if not inspect:
-            raise SystemExit(f"{key}: empty text")
-        line = find(path, token)
-        detail_list: list[dict[str, object]] = []
-        for d_token, note in details:
-            d_line = find(path, d_token)
-            detail_list.append({"line": d_line, "lineHash": line_hash(line_text(path, d_line)), "note": note})
-        entries[key] = {"path": path, "line": line, "symbol": symbol, "lineHash": line_hash(line_text(path, line)), "inspect": inspect, "details": detail_list}
-    # Every key a chapter, a demonstration, a mapping, or a pass cites must be an entry.
-    for _, _, keys in CHAPTERS:
-        for k in keys:
-            assert k in entries, k
-    for keys in DEMOS.values():
-        for k in keys:
-            assert k in entries, k
-    for m in MAPPINGS + PASSES:
-        for k in m["sources"]:
-            assert k in entries, k
-    index = {
-        "schema": 1,
-        "engine": {
-            "name": "Godot Engine",
-            "version": "4.7.2-stable",
-            "commit": commit,
-            "license": "MIT",
-            "note": "Paths are relative to the Godot checkout (godot/). lineHash is the first 16 hex digits of the SHA-256 of the cited line with surrounding whitespace removed.",
-        },
-        "entries": entries,
-        "chapters": [{"number": n, "title": title, "reading": keys} for n, title, keys in CHAPTERS],
-        "demos": DEMOS,
-        "mappings": MAPPINGS,
-        "passes": PASSES,
-    }
-    out = LAB / "packages/godot_ssr/source-index.json"
-    out.write_text(json.dumps(index, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    print(f"wrote {out}: {len(entries)} entries at {commit}")
+    engine_index.write(LAB / "packages/godot_ssr/source-index.json", CHECKOUT, ENGINE, ENTRIES, CHAPTERS, DEMOS, PASSES, MAPPINGS)
 
 
 main()
