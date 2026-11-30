@@ -1146,13 +1146,39 @@ impl Session {
 mod tests {
     #[test]
     fn an_experiment_in_lamlet_reads_as_its_toml() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../packages/o3de_lighting/experiments");
-        let lam = super::file_toml(&dir.join("ssao.lam")).unwrap();
-        let toml = r#"name = "ssao"
-description = "O3DE's SSAO sampling radius swept, with and without its blur, against no SSAO."
-investigation = "o3de/lighting"
-demo = "ssao"
+        // The Lamlet file goes to a fresh directory, named as file_toml reads its binding (`bias-sweep` binds `biasSweep`).
+        let dir =
+            std::env::temp_dir().join(format!("render-lab-experiment-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("bias-sweep.lam");
+        let lam = r#"A bias swept, with and without its filter, against no bias.
+
+$[Import* std]
+
+$[# _biases [% {' 0.02 0.05 0.1 0.2}]]
+
+$[# biasSweep {.
+    name "bias-sweep"
+    description "A bias swept, with and without its filter, against no bias."
+    investigation "example/feature"
+    demo "room"
+    resolution {' 1280 720}
+    frames 2
+    warmup 30
+    repeats 30
+    metrics {' "gpu_ms" "mse" "psnr" "ssim" "flip" "luminance"}
+    base {. values {. viewMode "final"}}
+    reference {. values {. bias false}}
+    sweep {' {. values {. biasAmount _biases}}}
+    variant {' {. name "no-filter" values {. biasFilter false}}}}]
+"#;
+        std::fs::write(&path, lam).unwrap();
+        let read = super::file_toml(&path);
+        std::fs::remove_dir_all(&dir).unwrap();
+        let toml = r#"name = "bias-sweep"
+description = "A bias swept, with and without its filter, against no bias."
+investigation = "example/feature"
+demo = "room"
 resolution = [1280, 720]
 frames = 2
 warmup = 30
@@ -1161,15 +1187,15 @@ metrics = ["gpu_ms", "mse", "psnr", "ssim", "flip", "luminance"]
 [base.values]
 viewMode = "final"
 [reference.values]
-ssao = false
+bias = false
 [[sweep]]
-values = { ssaoRadius = [0.02, 0.05, 0.1, 0.2] }
+values = { biasAmount = [0.02, 0.05, 0.1, 0.2] }
 [[variant]]
-name = "no-blur"
-values = { ssaoBlur = false }
+name = "no-filter"
+values = { biasFilter = false }
 "#;
         assert_eq!(
-            Experiment::parse(&lam).unwrap(),
+            Experiment::parse(&read.unwrap()).unwrap(),
             Experiment::parse(toml).unwrap()
         );
     }

@@ -1257,15 +1257,19 @@ mod tests {
         assert!(v.laid.rects[1].center().x < v.laid.rects[2].center().x);
     }
 
-    /// The public packages' graphs merge, and their audiences check, from the
+    /// Every package's graph merges, and its audience checks, from the
     /// checkout's sources (the run time reads the built copies).
     #[test]
-    fn public_graphs_check() {
+    fn package_graphs_check() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .parent()
             .unwrap();
         let all = packages::scan(root, &root.join("packages")).unwrap();
-        for package in ["o3de_lighting", "godot_sdfgi", "godot_voxelgi"] {
+        let graphs = all
+            .iter()
+            .filter(|p| p.name != "render_lab" && p.dir.join("knowledge.toml").is_file())
+            .map(|p| p.name.as_str());
+        for package in graphs {
             let mut files = Vec::new();
             for p in all
                 .iter()

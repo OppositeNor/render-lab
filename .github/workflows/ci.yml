@@ -68,7 +68,7 @@ jobs:
             python3 -m unittest "$test"
           done
       - name: Clippy
-        run: cargo clippy --release --locked --workspace
+        run: cargo clippy --release --locked --workspace --all-targets
       - name: Unit tests
         run: cargo test --release --locked --workspace
 
