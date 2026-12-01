@@ -200,6 +200,15 @@ class Output(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 prepare(Path(root), [Path(root) / "target/release/render-lab"])
 
+    def test_a_directory_inside_a_binarys_directory_is_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as root:
+            release = Path(root) / "target/release"
+            with self.assertRaises(SystemExit):
+                prepare(release / "packages/foo", [], (release,))
+            with self.assertRaises(SystemExit):
+                prepare(release, [], (release,))
+            prepare(Path(root) / "out", [], (release,))
+
     def test_a_directory_that_holds_a_timeline_is_refused(self) -> None:
         with tempfile.TemporaryDirectory() as root:
             out = Path(root) / "out"

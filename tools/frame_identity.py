@@ -398,11 +398,13 @@ def outside(stills: list[Still]) -> list[str]:
             or any(part in ("", ".", "..") for part in s.id.split("/"))]
 
 
-def prepare(out: Path, inputs: list[Path]) -> None:
-    """Empty the output directory, only if it is this tool's (its marker file) or empty, and holds no input (a binary
-    the check runs, a timeline it draws)."""
+def prepare(out: Path, inputs: list[Path], homes: tuple[Path, ...] = ()) -> None:
+    """Empty the output directory, only if it is this tool's (its marker file) or empty, holds no input (a binary the
+    check runs, a timeline it draws), and lies in no home (a binary's directory, with its built packages)."""
     if any(out == i or out in i.parents for i in inputs):
         sys.exit(f"--out {out}: it holds an input of the check (a binary or a timeline)")
+    if any(out == h or h in out.parents for h in homes):
+        sys.exit(f"--out {out}: it lies in a binary's directory, beside the packages it reads")
     if out.exists() and any(out.iterdir()) and not (out / MARKER).is_file():
         sys.exit(f"--out {out}: not empty, and not an output of this tool (no {MARKER}); name another directory")
     if out.exists():
@@ -498,7 +500,7 @@ def main(argv: list[str] | None = None) -> int:
     if escaping := outside(stills):
         sys.exit(f"stills whose id leaves the output directory (a name with `..` or `/`): {', '.join(escaping[:5])}")
     timelines = {s.timeline for s in stills if s.timeline is not None}
-    prepare(out, [options.base, options.head, *timelines])
+    prepare(out, [options.base, options.head, *timelines], (options.base.parent, options.head.parent))
     print(f"frame identity: {len(stills)} stills", file=sys.stderr)
     results = check(options, stills)
     for still, result in zip(stills, results):
@@ -506,11 +508,12 @@ def main(argv: list[str] | None = None) -> int:
     seconds = time.monotonic() - start
     if args.prune:
         prune(out, results)
-    markdown = report_markdown(results, args.frames_changed, seconds)
-    (out / "report.md").write_text(markdown, encoding="utf-8")
     report = {"seconds": seconds, "framesChanged": args.frames_changed, "size": list(options.size),
               "results": [asdict(r) for r in results], "commands": options.log}
     (out / "report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    # report.md last: its presence says the comparison finished (the CI's summary reads it).
+    markdown = report_markdown(results, args.frames_changed, seconds)
+    (out / "report.md").write_text(markdown, encoding="utf-8")
     print(markdown)
     return 1 if failed(results, args.frames_changed) else 0
 

@@ -238,9 +238,15 @@ jobs:
             --head target/release/render-lab --out frame-identity --prune $FRAMES_CHANGED \
             --page-package godot_ssr --report-only godot_sdfgi \
             --ignore demo/godot_voxelgi/bounds@1180,222,1270,246
+      # report.md is written last, when the comparison finished; without it, the artifact holds only what was drawn.
       - name: Summary
         if: always()
-        run: if [ -f frame-identity/report.md ]; then cat frame-identity/report.md >> "$GITHUB_STEP_SUMMARY"; fi
+        run: |
+          if [ -f frame-identity/report.md ]; then
+            cat frame-identity/report.md >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "The frame identity comparison did not finish (see the Compare step's log)." >> "$GITHUB_STEP_SUMMARY"
+          fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
