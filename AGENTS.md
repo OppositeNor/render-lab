@@ -190,16 +190,16 @@ To check the public build, copy the files `git ls-files --cached --others --excl
 links stay links) into an empty directory, link `vendor/` into it, and build there.
 
 The frame identity check, after any change to `lab/` or `packages/render_lab` (or a restructuring that must not change
-what a frame shows): build the change's parent commit as the baseline in a `git worktree` on disk beside the checkout
-(`git worktree add --detach ../render-lab-baseline HEAD`, `vendor/` linked into it, a local package's pre-change sources
-copied in), then run `tools/frame_identity.py` with both binaries. It draws the homepage's and the viewer's pages and
-every demonstration (`--pages`, `--demos`; `--package` narrows them) and, with `--timeline <path>`, a built timeline's
-beat midpoints (a dozen or more per investigation; the baseline needs the same timeline), and compares the decoded
-pixels, not the PNG files. Some frames vary from run to run (a measured CPU-time readout, viewport noise): it draws a
-mismatch again alone with both binaries and leaves out the box where the baseline disagrees with itself; look at
-`diff/` and `report.md` before calling what remains a regression. The CI runs it on every pull request and push to
-`main` (public packages, pages and demonstrations, report-only for now); a commit that means to change frames says so
-with a `Frames: changed` trailer.
+what a frame shows): build the commit before the change as the baseline in a `git worktree` on disk beside the checkout
+(`git worktree add --detach ../render-lab-baseline <commit>`: `HEAD` for uncommitted edits, `HEAD^` for one committed
+change; `vendor/` linked into it, a local package's pre-change sources copied in), then run `tools/frame_identity.py`
+with both binaries. It draws the homepage's and the viewer's pages and every demonstration (`--pages`, `--demos`;
+`--package` narrows them) and, with `--timeline <path>`, a built timeline's beat midpoints (a dozen or more per
+investigation; the baseline needs the same timeline), and compares the decoded pixels, not the PNG files. Some frames
+vary from run to run (a measured CPU-time readout, viewport noise): it draws a mismatch again alone with both binaries
+and leaves out the box where the baseline disagrees with itself; look at `diff/` and `report.md` before calling what
+remains a regression. The CI runs it on every pull request and push to `main` (public packages, pages and
+demonstrations, report-only for now); a commit that means to change frames says so with a `Frames: changed` trailer.
 
 ## Skills
 

@@ -6,7 +6,7 @@ The base binary is a build of the change's parent commit (a `git worktree` of it
 "Validation"), the head binary a build of the change. Each draws the same stills offscreen, one process per still:
 
 - `--pages`: the homepage's pages and the viewer's (`home --snapshot … --page <page>`; `--page` names others), with
-  the investigation `--page-package` names (default: the first installed one);
+  the investigation `--page-package` names (default: the base's first, given to both binaries);
 - `--demos`: every demonstration of every package that holds an investigation (`home --snapshot … --page
   viewer:<demo>`), or of the packages `--package` names;
 - `--timeline [PACKAGE=]PATH`: a built timeline's beat midpoints (`render --timeline … --snapshot …`, eight a batch).
@@ -16,11 +16,14 @@ the same. A still that differs is drawn again alone with both binaries (the base
 that holds every pixel where the base disagrees with itself, padded by `--pad` pixels, is its noise and left out, as
 the manual check masked it (a few renders do not find every pixel a noisy viewport can change), with the boxes of known
 noise `--ignore` names (a measured time on screen); the still differs only if the head differs from the base outside
-them, in both of its renders. The output directory holds `base/` and
-`head/` (with `--prune`, only the stills that do not match), `diff/` (the head dimmed, its differing pixels red, the
-noise blue), `report.json`, and `report.md` (a table for a CI job's summary). The exit status is 1 when a still
-differs or the head fails to draw one the base draws, unless `--frames-changed` says the change means to change frames
-(a commit's `Frames: changed` trailer); the stills of a package `--report-only` names are reported, never failed.
+them, in both of its renders.
+
+The output directory holds `base/` and `head/` (with `--prune`, only the stills that do not match), `diff/` (the head
+dimmed, its differing pixels red, the noise blue), `report.json`, and `report.md` (a table for a CI job's summary). The
+tool empties it first only if it is empty or an earlier output (its `.frame-identity` marker). The exit status is 1
+when a still differs or the head fails to draw one the base draws, unless `--frames-changed` says the change means to
+change frames (a commit's `Frames: changed` trailer); the stills of a package `--report-only` names are reported,
+never failed.
 """
 
 from __future__ import annotations
@@ -35,6 +38,7 @@ import sys
 import tempfile
 import time
 import tomllib
+from collections import Counter
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -68,6 +72,7 @@ DEFAULT_PAGES: tuple[str, ...] = (
     "viewer-help",
 )
 TIMELINE_BATCH = 8
+MARKER = ".frame-identity"
 STATUSES = ("differs", "head-failed", "failed", "new", "noise", "match")
 
 
@@ -254,8 +259,9 @@ def draw(options: Options, binary: Path, stills: list[Still], side: str) -> dict
     errors: dict[str, str | None] = {}
     batch: list[Still] = []
     for still in stills + [Still("")]:
-        # Frames of one timeline gather into a batch; any other still, or the end, draws the batch first.
-        if batch and (still.timeline != batch[0].timeline or len(batch) == TIMELINE_BATCH):
+        # Frames of one timeline and package gather into a batch; any other still, or the end, draws the batch first.
+        key = (still.timeline, still.package)
+        if batch and (key != (batch[0].timeline, batch[0].package) or len(batch) == TIMELINE_BATCH):
             pngs = [options.out / side / f"{s.id}.png" for s in batch]
             errors.update(zip((s.id for s in batch), draw_frames(options, binary, batch, pngs)))
             batch = []
@@ -355,14 +361,14 @@ def timeline_stills(spec: str) -> list[Still]:
             for f in beat_midpoints(path)]
 
 
-def choose(args: argparse.Namespace, options: Options) -> list[Still]:
-    """The stills the command line asks for: pages, demonstrations, and timelines' beat midpoints."""
+def choose(args: argparse.Namespace, options: Options, page_package: str) -> list[Still]:
+    """The stills the command line asks for: pages (showing `page_package`), demonstrations, timelines' midpoints."""
     everything = not (args.pages or args.page or args.demos or args.timeline)
     stills: list[Still] = []
     if everything or args.pages or args.page:
         for page in args.page or DEFAULT_PAGES:
             name = page.replace(":", "-").replace("@", "-")
-            stills.append(Still(f"page/{name}", page=page, package=args.page_package))
+            stills.append(Still(f"page/{name}", page=page, package=page_package))
     if everything or args.demos:
         for package in args.package or investigations(options.head, options):
             for demo in demos(options.head, package):
@@ -370,6 +376,24 @@ def choose(args: argparse.Namespace, options: Options) -> list[Still]:
     for spec in args.timeline:
         stills += timeline_stills(spec)
     return stills
+
+
+def duplicates(stills: list[Still]) -> list[str]:
+    """The ids more than one still has (two timelines of one package and edition): their PNGs would overwrite."""
+    counts = Counter(s.id for s in stills)
+    return sorted(still_id for still_id, n in counts.items() if n > 1)
+
+
+def prepare(out: Path, binaries: list[Path]) -> None:
+    """Empty the output directory, only if it is this tool's (its marker file) or empty, and holds no binary."""
+    if any(out == b or out in b.parents for b in binaries):
+        sys.exit(f"--out {out}: it holds a binary the check runs")
+    if out.exists() and any(out.iterdir()) and not (out / MARKER).is_file():
+        sys.exit(f"--out {out}: not empty, and not an output of this tool (no {MARKER}); name another directory")
+    if out.exists():
+        shutil.rmtree(out)
+    out.mkdir(parents=True)
+    (out / MARKER).write_text("frame_identity.py output; deleted and rewritten by each run\n", encoding="utf-8")
 
 
 def prune(out: Path, results: list[Result]) -> None:
@@ -424,10 +448,11 @@ def arguments(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--base", type=Path, required=True, help="the base build's render-lab binary")
     parser.add_argument("--head", type=Path, required=True, help="the changed build's render-lab binary")
-    parser.add_argument("--out", type=Path, required=True, help="where the stills and the report go")
+    parser.add_argument("--out", type=Path, required=True,
+                        help="where the stills and the report go; emptied first if it is empty or an earlier output")
     parser.add_argument("--pages", action="store_true", help="the homepage's and the viewer's pages")
     parser.add_argument("--page", action="append", default=[], help="a page instead of the default ones (repeatable)")
-    parser.add_argument("--page-package", help="the investigation the viewer's pages show (default: the first)")
+    parser.add_argument("--page-package", help="the investigation the viewer's pages show (default: the base's first)")
     parser.add_argument("--demos", action="store_true", help="every demonstration of the packages")
     parser.add_argument("--package", action="append", default=[], help="a package whose demonstrations (repeatable)")
     parser.add_argument("--timeline", action="append", default=[], help="[PACKAGE=]PATH: a timeline's beat midpoints")
@@ -446,14 +471,16 @@ def arguments(argv: list[str] | None) -> argparse.Namespace:
 def main(argv: list[str] | None = None) -> int:
     args = arguments(argv)
     out: Path = args.out.resolve()
-    if out.exists():
-        shutil.rmtree(out)
-    out.mkdir(parents=True)
     options = Options(args.base.resolve(), args.head.resolve(), out, args.resolution, args.repeat_base, args.pad,
                       args.timeout, args.ignore)
     start = time.monotonic()
-    investigations(options.base, options)
-    stills = choose(args, options)
+    # Both binaries list their investigations first: the pages show the base's first unless --page-package names one.
+    base_investigations = investigations(options.base, options)
+    investigations(options.head, options)
+    stills = choose(args, options, args.page_package or base_investigations[0])
+    if clashes := duplicates(stills):
+        sys.exit(f"stills with the same id (their PNGs would overwrite): {', '.join(clashes[:5])}")
+    prepare(out, [options.base, options.head])
     print(f"frame identity: {len(stills)} stills", file=sys.stderr)
     results = check(options, stills)
     for still, result in zip(stills, results):

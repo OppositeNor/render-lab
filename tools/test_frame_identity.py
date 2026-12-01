@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import sys
+from unittest import mock
 import tempfile
 import unittest
 from pathlib import Path
@@ -11,6 +12,12 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from frame_identity import (  # noqa: E402
+    MARKER,
+    Options,
+    Still,
+    draw,
+    duplicates,
+    prepare,
     Result,
     beat_midpoints,
     bounding_box,
@@ -168,6 +175,47 @@ class Inputs(unittest.TestCase):
             self.assertEqual([s.id for s in stills], ["timeline/foo/en/frame-000050", "timeline/foo/en/frame-000125"])
             self.assertEqual(stills[0].package, "foo")
             self.assertEqual(timeline_stills(f"bar={path}")[0].package, "bar")
+
+
+class Output(unittest.TestCase):
+    def test_an_earlier_output_is_emptied(self) -> None:
+        with tempfile.TemporaryDirectory() as root:
+            out = Path(root) / "out"
+            prepare(out, [])
+            (out / "old.png").write_bytes(b"")
+            prepare(out, [])
+            self.assertEqual(sorted(p.name for p in out.iterdir()), [MARKER])
+
+    def test_a_directory_the_tool_does_not_own_is_kept(self) -> None:
+        with tempfile.TemporaryDirectory() as root:
+            (Path(root) / "source.rs").write_text("fn main() {}")
+            with self.assertRaises(SystemExit):
+                prepare(Path(root), [])
+            self.assertTrue((Path(root) / "source.rs").is_file())
+
+    def test_a_directory_that_holds_a_binary_is_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as root:
+            with self.assertRaises(SystemExit):
+                prepare(Path(root), [Path(root) / "target/release/render-lab"])
+
+    def test_stills_with_one_id_are_found(self) -> None:
+        stills = [Still("timeline/foo/en/frame-000050"), Still("page/title"), Still("timeline/foo/en/frame-000050")]
+        self.assertEqual(duplicates(stills), ["timeline/foo/en/frame-000050"])
+
+    def test_a_batch_holds_frames_of_one_timeline_and_package(self) -> None:
+        path = Path("/a/en/timeline.json")
+        stills = [Still("a", package="foo", timeline=path, frame=1), Still("b", package="foo", timeline=path, frame=2),
+                  Still("c", package="bar", timeline=path, frame=1)]
+        batches: list[list[str]] = []
+
+        def fake(options: Options, binary: Path, batch: list[Still], pngs: list[Path]) -> list[str | None]:
+            batches.append([s.id for s in batch])
+            return [None for _ in batch]
+
+        options = Options(Path("b"), Path("h"), Path("/out"), (64, 64), 2, 16, 1.0)
+        with mock.patch("frame_identity.draw_frames", fake):
+            draw(options, Path("b"), stills, "base")
+        self.assertEqual(batches, [["a", "b"], ["c"]])
 
 
 if __name__ == "__main__":

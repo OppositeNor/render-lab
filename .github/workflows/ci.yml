@@ -194,6 +194,16 @@ jobs:
         with:
           fetch-depth: 0
       - uses: dtolnay/rust-toolchain@stable
+      # The base's worktree first: the cache restores its target/ into it, and `git worktree add` refuses a
+      # directory that is not empty.
+      - name: Check out the base
+        run: |
+          git worktree add --detach ../base HEAD^1
+          git -C ../base log -1 --format='base: %h %s'
+          # The range's commits (a pull request's, or the push's) say whether they mean to change frames.
+          if git log --format='%(trailers:key=Frames,valueonly)' HEAD^1..HEAD | grep -qix 'changed'; then
+            echo "FRAMES_CHANGED=--frames-changed" >> "$GITHUB_ENV"
+          fi
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: |
@@ -206,14 +216,6 @@ jobs:
         run: |
           sudo apt-get update && sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1
           pip install numpy pillow
-      - name: Check out the base
-        run: |
-          git worktree add --detach ../base HEAD^1
-          git -C ../base log -1 --format='base: %h %s'
-          # The range's commits (a pull request's, or the push's) say whether they mean to change frames.
-          if git log --format='%(trailers:key=Frames,valueonly)' HEAD^1..HEAD | grep -qix 'changed'; then
-            echo "FRAMES_CHANGED=--frames-changed" >> "$GITHUB_ENV"
-          fi
       - name: Build the base
         working-directory: ../base
         run: cargo build --release --locked
