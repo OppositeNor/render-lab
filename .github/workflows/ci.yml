@@ -180,8 +180,8 @@ jobs:
 
   # The frame identity check (tools/frame_identity.py, AGENTS.md): the change's base, built beside it, and the change
   # draw the same stills on lavapipe (the homepage's and the viewer's pages, every public demonstration), compared by
-  # their decoded pixels. The base is the first parent: on a pull request, the base branch the merge commit joins; on a
-  # push, the commit before it. A commit in the range with a `Frames: changed` trailer makes the differences a report.
+  # their decoded pixels. The base is, on a pull request, the base branch the merge commit joins (its first parent); on
+  # a push, the commit before the push (`github.event.before`; the first parent for a new branch). A commit in the range with a `Frames: changed` trailer makes the differences a report.
   # Not yet proven on lavapipe: it reports, but does not block, until its runs show which stills vary.
   frame-identity:
     name: Frame identity (software Vulkan)
@@ -197,11 +197,18 @@ jobs:
       # The base's worktree first: the cache restores its target/ into it, and `git worktree add` refuses a
       # directory that is not empty.
       - name: Check out the base
+        env:
+          BEFORE: ${{ github.event_name == 'push' && github.event.before || '' }}
         run: |
-          git worktree add --detach ../base HEAD^1
+          # A push's base is the commit before it, all its commits compared at once; otherwise the first parent.
+          base=HEAD^1
+          if [ -n "$BEFORE" ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            base=$BEFORE
+          fi
+          git worktree add --detach ../base "$base"
           git -C ../base log -1 --format='base: %h %s'
           # The range's commits (a pull request's, or the push's) say whether they mean to change frames.
-          if git log --format='%(trailers:key=Frames,valueonly)' HEAD^1..HEAD | grep -qix 'changed'; then
+          if git log --format='%(trailers:key=Frames,valueonly)' "$base..HEAD" | grep -qix 'changed'; then
             echo "FRAMES_CHANGED=--frames-changed" >> "$GITHUB_ENV"
           fi
       # Saved when a still differs too (the Compare step fails), so the next run's builds start warm.

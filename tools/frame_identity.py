@@ -384,6 +384,11 @@ def duplicates(stills: list[Still]) -> list[str]:
     return sorted(still_id for still_id, n in counts.items() if n > 1)
 
 
+def outside(stills: list[Still]) -> list[str]:
+    """The ids that would write outside the output directory: absolute, or with an empty, `.`, or `..` part."""
+    return [s.id for s in stills if s.id.startswith("/") or any(part in ("", ".", "..") for part in s.id.split("/"))]
+
+
 def prepare(out: Path, binaries: list[Path]) -> None:
     """Empty the output directory, only if it is this tool's (its marker file) or empty, and holds no binary."""
     if any(out == b or out in b.parents for b in binaries):
@@ -480,6 +485,8 @@ def main(argv: list[str] | None = None) -> int:
     stills = choose(args, options, args.page_package or base_investigations[0])
     if clashes := duplicates(stills):
         sys.exit(f"stills with the same id (their PNGs would overwrite): {', '.join(clashes[:5])}")
+    if escaping := outside(stills):
+        sys.exit(f"stills whose id leaves the output directory (a name with `..` or `/`): {', '.join(escaping[:5])}")
     prepare(out, [options.base, options.head])
     print(f"frame identity: {len(stills)} stills", file=sys.stderr)
     results = check(options, stills)

@@ -17,6 +17,7 @@ from frame_identity import (  # noqa: E402
     Still,
     draw,
     duplicates,
+    outside,
     prepare,
     Result,
     beat_midpoints,
@@ -201,6 +202,10 @@ class Output(unittest.TestCase):
     def test_stills_with_one_id_are_found(self) -> None:
         stills = [Still("timeline/foo/en/frame-000050"), Still("page/title"), Still("timeline/foo/en/frame-000050")]
         self.assertEqual(duplicates(stills), ["timeline/foo/en/frame-000050"])
+
+    def test_ids_that_leave_the_output_are_found(self) -> None:
+        stills = [Still("demo/x/room"), Still("demo/x/../../etc"), Still("/abs"), Still("demo//room")]
+        self.assertEqual(outside(stills), ["demo/x/../../etc", "/abs", "demo//room"])
 
     def test_a_batch_holds_frames_of_one_timeline_and_package(self) -> None:
         path = Path("/a/en/timeline.json")
