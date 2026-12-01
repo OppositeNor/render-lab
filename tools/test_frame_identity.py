@@ -26,6 +26,7 @@ from frame_identity import (  # noqa: E402
     compare,
     difference_image,
     failed,
+    homes,
     ignored,
     listed_packages,
     noise_mask,
@@ -35,6 +36,7 @@ from frame_identity import (  # noqa: E402
     report_markdown,
     timeline_stills,
     union,
+    write_whole,
 )
 
 
@@ -177,8 +179,14 @@ class Report(unittest.TestCase):
         self.assertFalse(failed([r for r in self.RESULTS if r.status != "differs"], False))
 
     def test_a_head_that_cannot_draw_fails(self) -> None:
-        self.assertTrue(failed([Result("page/a", "head-failed")], False))
-        self.assertFalse(failed([Result("page/a", "failed")], False))
+        self.assertTrue(failed([Result("page/a", "head-failed"), Result("page/b", "match")], False))
+        self.assertFalse(failed([Result("page/a", "failed"), Result("page/b", "match")], False))
+
+    def test_nothing_compared_fails_even_with_frames_changed(self) -> None:
+        for results in ([Result("page/a", "failed"), Result("page/b", "new")], []):
+            self.assertTrue(failed(results, False))
+            self.assertTrue(failed(results, True))
+        self.assertIn("No still was compared", report_markdown([Result("page/a", "failed")], False, 1.0))
 
     def test_a_report_only_difference_does_not_fail(self) -> None:
         results = [Result("demo/x/room", "differs", pixels=1, report_only=True)]
@@ -248,6 +256,24 @@ class Output(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 prepare(release, [], (release,))
             prepare(Path(root) / "out", [], (release,))
+
+    def test_a_checkouts_package_sources_are_a_home(self) -> None:
+        with tempfile.TemporaryDirectory() as root:
+            checkout = Path(root)
+            (checkout / "Cargo.toml").write_text("")
+            (checkout / "packages").mkdir()
+            binary = checkout / "target/release/render-lab"
+            self.assertEqual(homes(binary), (binary.parent, checkout / "packages"))
+            with self.assertRaises(SystemExit):
+                prepare(checkout / "packages/out", [], homes(binary))
+            self.assertEqual(homes(Path(root) / "elsewhere/render-lab"), (Path(root) / "elsewhere",))
+
+    def test_a_report_is_written_whole(self) -> None:
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "report.md"
+            write_whole(path, "text")
+            self.assertEqual(path.read_text(), "text")
+            self.assertEqual([p.name for p in Path(root).iterdir()], ["report.md"])
 
     def test_a_directory_that_holds_a_timeline_is_refused(self) -> None:
         with tempfile.TemporaryDirectory() as root:

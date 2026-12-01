@@ -23,7 +23,7 @@ dimmed, its differing pixels red, the noise blue), `report.json`, and `report.md
 tool empties it first only if it is empty or an earlier output (its `.frame-identity` marker). The exit status is 1
 when a still differs or the head fails to draw one the base draws, unless `--frames-changed` says the change means to
 change frames (a commit's `Frames: changed` trailer); the stills of a package `--report-only` names are reported,
-never failed.
+never failed. It is 1 too when no still was compared at all (both binaries failed every one, or none was chosen).
 """
 
 from __future__ import annotations
@@ -77,6 +77,7 @@ NONE_INSTALLED = "no investigation is installed"
 STATUSES = ("differs", "head-failed", "failed", "new", "unverified", "noise", "match")
 # A still whose noise covers more than this share of the frame is unverified, not noise: too little of it was compared.
 MAX_NOISE = 0.5
+COMPARED = ("differs", "unverified", "noise", "match")
 
 
 @dataclass
@@ -460,13 +461,29 @@ def outside(stills: list[Still]) -> list[str]:
             or any(part in ("", ".", "..") for part in s.id.split("/"))]
 
 
+def homes(binary: Path) -> tuple[Path, ...]:
+    """The directories a binary reads its packages from: its own (the built packages beside it) and, for a build in a
+    checkout (`<checkout>/target/release/render-lab`), the checkout's package sources."""
+    checkout = binary.parents[2] if len(binary.parents) > 2 else None
+    if checkout is not None and (checkout / "Cargo.toml").is_file() and (checkout / "packages").is_dir():
+        return (binary.parent, checkout / "packages")
+    return (binary.parent,)
+
+
+def write_whole(path: Path, text: str) -> None:
+    """Write a file under another name and rename it into place, so a file that exists was written whole."""
+    partial = path.with_name(f"{path.name}.partial")
+    partial.write_text(text, encoding="utf-8")
+    os.replace(partial, path)
+
+
 def prepare(out: Path, inputs: list[Path], homes: tuple[Path, ...] = ()) -> None:
     """Empty the output directory, only if it is this tool's (its marker file) or empty, holds no input (a binary the
-    check runs, a timeline it draws), and lies in no home (a binary's directory, with its built packages)."""
+    check runs, a timeline it draws), and lies in no home (where a binary reads its packages: `homes`)."""
     if any(out == i or out in i.parents for i in inputs):
         sys.exit(f"--out {out}: it holds an input of the check (a binary or a timeline)")
     if any(out == h or h in out.parents for h in homes):
-        sys.exit(f"--out {out}: it lies in a binary's directory, beside the packages it reads")
+        sys.exit(f"--out {out}: it lies where a binary reads its packages (beside it, or its checkout's packages/)")
     if out.exists() and any(out.iterdir()) and not (out / MARKER).is_file():
         sys.exit(f"--out {out}: not empty, and not an output of this tool (no {MARKER}); name another directory")
     if out.exists():
@@ -488,6 +505,8 @@ def report_markdown(results: list[Result], frames_changed: bool, seconds: float)
     counts = {s: sum(r.status == s for r in results) for s in STATUSES}
     summary = ", ".join(f"{n} {s}" for s, n in counts.items() if n)
     lines = ["## Frame identity", "", f"{len(results)} stills in {seconds / 60:.1f} min: {summary}."]
+    if not compared(results):
+        lines.append("No still was compared: every one failed to draw, or none was chosen. The check fails.")
     if frames_changed and (counts["differs"] or counts["head-failed"]):
         lines.append("The change says it changes frames (`Frames: changed`): the differences are reported, not failed.")
     shown = [r for r in results if r.status != "match"]
@@ -501,8 +520,16 @@ def report_markdown(results: list[Result], frames_changed: bool, seconds: float)
     return "\n".join(lines) + "\n"
 
 
+def compared(results: list[Result]) -> bool:
+    """Whether any still was drawn by both binaries and compared (not every one failed, or none was chosen)."""
+    return any(r.status in COMPARED for r in results)
+
+
 def failed(results: list[Result], frames_changed: bool) -> bool:
-    """Whether the check fails: a still differs, or the head fails one the base draws, and no change is intended."""
+    """Whether the check fails: no still was compared at all; or a still differs, or the head fails one the base
+    draws, and no change is intended."""
+    if not compared(results):
+        return True
     return not frames_changed and any(r.status in ("differs", "head-failed") and not r.report_only for r in results)
 
 
@@ -574,7 +601,7 @@ def main(argv: list[str] | None = None) -> int:
     if escaping := outside(stills):
         sys.exit(f"stills whose id leaves the output directory (a name with `..` or `/`): {', '.join(escaping[:5])}")
     timelines = {s.timeline for s in stills if s.timeline is not None}
-    prepare(out, [options.base, options.head, *timelines], (options.base.parent, options.head.parent))
+    prepare(out, [options.base, options.head, *timelines], homes(options.base) + homes(options.head))
     print(f"frame identity: {len(stills)} stills", file=sys.stderr)
     results = check(options, stills)
     for still, result in zip(stills, results):
@@ -584,10 +611,10 @@ def main(argv: list[str] | None = None) -> int:
         prune(out, results)
     report = {"seconds": seconds, "framesChanged": args.frames_changed, "size": list(options.size),
               "results": [asdict(r) for r in results], "commands": options.log}
-    (out / "report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    # report.md last: its presence says the comparison finished (the CI's summary reads it).
+    write_whole(out / "report.json", json.dumps(report, indent=2) + "\n")
+    # report.md last, each written whole: its presence says the comparison finished (the CI's summary reads it).
     markdown = report_markdown(results, args.frames_changed, seconds)
-    (out / "report.md").write_text(markdown, encoding="utf-8")
+    write_whole(out / "report.md", markdown)
     print(markdown)
     return 1 if failed(results, args.frames_changed) else 0
 
