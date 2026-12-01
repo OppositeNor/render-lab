@@ -32,6 +32,7 @@ from frame_identity import (  # noqa: E402
     pixel_hash,
     report_markdown,
     timeline_stills,
+    union,
 )
 
 
@@ -199,13 +200,25 @@ class Output(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 prepare(Path(root), [Path(root) / "target/release/render-lab"])
 
+    def test_a_directory_that_holds_a_timeline_is_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as root:
+            out = Path(root) / "out"
+            prepare(out, [])
+            with self.assertRaises(SystemExit):
+                prepare(out, [out / "timelines/en/timeline.json"])
+            self.assertTrue((out / MARKER).is_file())
+
+    def test_the_union_keeps_the_first_order(self) -> None:
+        self.assertEqual(union(["room", "bounds"], ["room", "cells", "bounds"]), ["room", "bounds", "cells"])
+
     def test_stills_with_one_id_are_found(self) -> None:
         stills = [Still("timeline/foo/en/frame-000050"), Still("page/title"), Still("timeline/foo/en/frame-000050")]
         self.assertEqual(duplicates(stills), ["timeline/foo/en/frame-000050"])
 
     def test_ids_that_leave_the_output_are_found(self) -> None:
-        stills = [Still("demo/x/room"), Still("demo/x/../../etc"), Still("/abs"), Still("demo//room")]
-        self.assertEqual(outside(stills), ["demo/x/../../etc", "/abs", "demo//room"])
+        stills = [Still("demo/x/room"), Still("demo/x/../../etc"), Still("/abs"), Still("demo//room"),
+                  Still("demo/x/..\\..\\etc"), Still("demo/C:/room")]
+        self.assertEqual([s.id for s in stills if s.id in outside(stills)], [s.id for s in stills[1:]])
 
     def test_a_batch_holds_frames_of_one_timeline_and_package(self) -> None:
         path = Path("/a/en/timeline.json")

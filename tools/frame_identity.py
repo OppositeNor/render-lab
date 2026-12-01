@@ -361,8 +361,14 @@ def timeline_stills(spec: str) -> list[Still]:
             for f in beat_midpoints(path)]
 
 
-def choose(args: argparse.Namespace, options: Options, page_package: str) -> list[Still]:
-    """The stills the command line asks for: pages (showing `page_package`), demonstrations, timelines' midpoints."""
+def union(first: list[str], second: list[str]) -> list[str]:
+    """The names in either list, in the first's order and then the second's."""
+    return list(dict.fromkeys(first + second))
+
+
+def choose(args: argparse.Namespace, options: Options, page_package: str, packages: list[str]) -> list[Still]:
+    """The stills the command line asks for: pages (showing `page_package`), the demonstrations of `packages` (unless
+    `--package` names them) as either binary lists them, and timelines' midpoints."""
     everything = not (args.pages or args.page or args.demos or args.timeline)
     stills: list[Still] = []
     if everything or args.pages or args.page:
@@ -370,8 +376,9 @@ def choose(args: argparse.Namespace, options: Options, page_package: str) -> lis
             name = page.replace(":", "-").replace("@", "-")
             stills.append(Still(f"page/{name}", page=page, package=page_package))
     if everything or args.demos:
-        for package in args.package or investigations(options.head, options):
-            for demo in demos(options.head, package):
+        for package in args.package or packages:
+            for demo in union(demos(options.base, package), demos(options.head, package)):
+                # One only the base has (removed, or its package failed to load) is drawn too, and the head fails it.
                 stills.append(Still(f"demo/{package}/{demo}", page=f"viewer:{demo}", package=package))
     for spec in args.timeline:
         stills += timeline_stills(spec)
@@ -385,14 +392,17 @@ def duplicates(stills: list[Still]) -> list[str]:
 
 
 def outside(stills: list[Still]) -> list[str]:
-    """The ids that would write outside the output directory: absolute, or with an empty, `.`, or `..` part."""
-    return [s.id for s in stills if s.id.startswith("/") or any(part in ("", ".", "..") for part in s.id.split("/"))]
+    """The ids that would write outside the output directory: absolute, with an empty, `.`, or `..` part, or with a
+    character Windows reads as a separator or a drive (`\\`, `:`)."""
+    return [s.id for s in stills if s.id.startswith("/") or "\\" in s.id or ":" in s.id
+            or any(part in ("", ".", "..") for part in s.id.split("/"))]
 
 
-def prepare(out: Path, binaries: list[Path]) -> None:
-    """Empty the output directory, only if it is this tool's (its marker file) or empty, and holds no binary."""
-    if any(out == b or out in b.parents for b in binaries):
-        sys.exit(f"--out {out}: it holds a binary the check runs")
+def prepare(out: Path, inputs: list[Path]) -> None:
+    """Empty the output directory, only if it is this tool's (its marker file) or empty, and holds no input (a binary
+    the check runs, a timeline it draws)."""
+    if any(out == i or out in i.parents for i in inputs):
+        sys.exit(f"--out {out}: it holds an input of the check (a binary or a timeline)")
     if out.exists() and any(out.iterdir()) and not (out / MARKER).is_file():
         sys.exit(f"--out {out}: not empty, and not an output of this tool (no {MARKER}); name another directory")
     if out.exists():
@@ -481,13 +491,14 @@ def main(argv: list[str] | None = None) -> int:
     start = time.monotonic()
     # Both binaries list their investigations first: the pages show the base's first unless --page-package names one.
     base_investigations = investigations(options.base, options)
-    investigations(options.head, options)
-    stills = choose(args, options, args.page_package or base_investigations[0])
+    packages = union(base_investigations, investigations(options.head, options))
+    stills = choose(args, options, args.page_package or base_investigations[0], packages)
     if clashes := duplicates(stills):
         sys.exit(f"stills with the same id (their PNGs would overwrite): {', '.join(clashes[:5])}")
     if escaping := outside(stills):
         sys.exit(f"stills whose id leaves the output directory (a name with `..` or `/`): {', '.join(escaping[:5])}")
-    prepare(out, [options.base, options.head])
+    timelines = {s.timeline for s in stills if s.timeline is not None}
+    prepare(out, [options.base, options.head, *timelines])
     print(f"frame identity: {len(stills)} stills", file=sys.stderr)
     results = check(options, stills)
     for still, result in zip(stills, results):
