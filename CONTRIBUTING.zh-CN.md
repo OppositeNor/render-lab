@@ -56,7 +56,8 @@ issue 按 `bug`、`enhancement`、`documentation`、`question` 等标签分类�
    ```
 
    构建和 clippy 不能有任何警告。如果改动影响画面，请在改动前后各看一张离屏截图。对 `lab/` 或 `packages/render_lab`
-   的改动会影响每个研究的画面，所以还要检查其他研究的渲染结果是否不变（`AGENTS.md` 中的帧一致性检查）。
+   的改动会影响每个研究的画面，所以还要检查其他研究的渲染结果是否不变（`AGENTS.md` 中的帧一致性检查，
+   `tools/frame_identity.py`；CI 也会运行它）。有意改变画面的提交，请用 `Frames: changed` trailer 说明。
 4. **提交**时，用提交信息说明改动做了什么，例如 `SDFGI: a still drawn alone no longer depends on the stills before it`。
 5. 向 `main` **发起 pull request**。在描述中说明它改了什么、为什么改，链接它解决的 issue（`Fixes #4`），并列出你是
    怎样检查的。画面上的改动请附上改动前后的截图。还没准备好接受审查时，把 pull request 标为草稿。
@@ -67,7 +68,8 @@ issue 按 `bug`、`enhancement`、`documentation`、`question` 等标签分类�
 ## 审查
 
 每个 pull request 都由 [CI](.github/workflows/ci.yml) 检查：格式、无警告的构建、clippy、单元测试、内容和 Python
-检查，以及软件渲染器上的离屏渲染。检查失败时，必须先修复，pull request 才能合并。
+检查，软件渲染器上的离屏渲染，以及与基础分支对比的帧一致性检查（目前只报告）。检查失败时，必须先修复，
+pull request 才能合并。
 
 **每个 pull request 还会由一个自动智能体审查。** [CodeRabbit](https://www.coderabbit.ai/)（`coderabbitai`）在 pull
 request 打开时阅读改动，发布一份摘要和对所改文件的逐一说明，并在它发现问题的代码行上留下审查评论。你推送新的提交后，它
