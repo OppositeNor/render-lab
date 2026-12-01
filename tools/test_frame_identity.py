@@ -1,6 +1,7 @@
 """Tests of the frame identity check (frame_identity.py): `python3 -m unittest tools/test_frame_identity.py`."""
 from __future__ import annotations
 
+import argparse
 import json
 import sys
 from unittest import mock
@@ -26,6 +27,7 @@ from frame_identity import (  # noqa: E402
     difference_image,
     failed,
     ignored,
+    listed_packages,
     noise_mask,
     parse_ignore,
     parse_size,
@@ -52,13 +54,36 @@ class Masking(unittest.TestCase):
         self.assertEqual(bounding_box(noise), (6, 4, 9, 7))
         self.assertEqual(int(noise.sum()), 9)
 
-    def test_noise_is_the_padded_box_of_every_disagreement(self) -> None:
+    def test_far_spots_of_noise_get_a_box_each(self) -> None:
         first, second, third = image(), image(), image()
         second[2, 3] = 0
         third[20, 30] = 0
         noise = noise_mask([first, second, third], 2)
-        self.assertEqual(bounding_box(noise), (1, 0, 33, 23))
-        self.assertTrue(noise[10, 10])
+        self.assertEqual(int(noise.sum()), 25 + 25)
+        self.assertFalse(noise[10, 10])
+        self.assertTrue(noise[2, 3] and noise[20, 30])
+
+    def test_near_spots_of_noise_share_a_box(self) -> None:
+        first, second = image(60, 60), image(60, 60)
+        second[10, 10] = 0
+        second[10, 14] = 0
+        second[40, 50] = 0
+        noise = noise_mask([first, second], 4)
+        self.assertTrue(noise[10, 12])
+        self.assertEqual(bounding_box(noise[:30]), (6, 6, 19, 15))
+        self.assertEqual(bounding_box(noise[30:]), (46, 6, 55, 15))
+
+    def test_noise_over_most_of_the_frame_is_unverified(self) -> None:
+        base1, base2, head = image(), image(), image()
+        base2[:, :] = 50
+        head[15, 20] = 60
+        result = compare("a", [base1, base2], [head], noise_mask([base1, base2], 4))
+        self.assertEqual(result.status, "unverified")
+        self.assertIn("100%", result.note)
+
+    def test_a_head_rerender_of_another_size_is_named(self) -> None:
+        result = compare("a", [image(40, 30)], [image(40, 30, 9), image(20, 10)], np.zeros((30, 40), dtype=bool))
+        self.assertEqual((result.status, result.note), ("differs", "size 20x10, base 40x30"))
 
     def test_one_base_render_has_no_noise(self) -> None:
         self.assertFalse(noise_mask([image()], 16).any())
@@ -162,6 +187,16 @@ class Report(unittest.TestCase):
 
 
 class Inputs(unittest.TestCase):
+    def test_an_ignore_needs_a_prefix_and_a_box(self) -> None:
+        for bad in ("1180,222,1270,246", "@1,2,3,4", "demo/x@-10,0,5,5", "demo/x@5,0,4,5", "demo/x@1,2,3"):
+            with self.assertRaises(argparse.ArgumentTypeError, msg=bad):
+                parse_ignore(bad)
+
+    def test_a_listing_gives_its_packages(self) -> None:
+        listing = "godot_ssr   godot/ssr   SSR (Godot Engine)\n\nfoo   x/y   Foo\n"
+        self.assertEqual(listed_packages(listing), ["godot_ssr", "foo"])
+        self.assertEqual(listed_packages("no investigation is installed\n"), [])
+
     def test_sizes(self) -> None:
         self.assertEqual(parse_size("720p"), (1280, 720))
         self.assertEqual(parse_size("640x360"), (640, 360))
@@ -177,6 +212,11 @@ class Inputs(unittest.TestCase):
             self.assertEqual([s.id for s in stills], ["timeline/foo/en/frame-000050", "timeline/foo/en/frame-000125"])
             self.assertEqual(stills[0].package, "foo")
             self.assertEqual(timeline_stills(f"bar={path}")[0].package, "bar")
+            odd = Path(root) / "run=2/packages/baz_narration/build/timelines/en/timeline.json"
+            odd.parent.mkdir(parents=True)
+            odd.write_text(json.dumps({"beats": beats}))
+            self.assertEqual(timeline_stills(str(odd))[0].package, "baz")
+            self.assertEqual(timeline_stills(f"qux={odd}")[0].timeline, odd.resolve())
 
 
 class Output(unittest.TestCase):

@@ -194,12 +194,13 @@ what a frame shows): build the commit before the change as the baseline in a `gi
 (`git worktree add --detach ../render-lab-baseline <commit>`: `HEAD` for uncommitted edits, `HEAD^` for one committed
 change; `vendor/` linked into it, a local package's pre-change sources copied in), then run `tools/frame_identity.py`
 with both binaries. It draws the homepage's and the viewer's pages and every demonstration (`--pages`, `--demos`;
-`--package` narrows them) and, with `--timeline <path>`, a built timeline's beat midpoints (a dozen or more per
-investigation; the baseline needs the same timeline), and compares the decoded pixels, not the PNG files. Some frames
-vary from run to run (a measured CPU-time readout, viewport noise): it draws a mismatch again alone with both binaries
-and leaves out the box where the baseline disagrees with itself; look at `diff/` and `report.md` before calling what
-remains a regression. The CI runs it on every pull request and push to `main` (public packages, pages and
-demonstrations, report-only for now); a commit that means to change frames says so with a `Frames: changed` trailer.
+`--package` narrows the demonstrations, `--page-package` picks the investigation the pages show) and, with `--timeline
+<path>`, a built timeline's beat midpoints (a dozen or more per investigation; the baseline needs the same timeline),
+and compares the decoded pixels, not the PNG files. Some frames vary from run to run (a measured CPU-time readout,
+viewport noise): it draws a mismatch again alone with both binaries and leaves out the box where the baseline disagrees
+with itself; look at `diff/` and `report.md` before calling what remains a regression. The CI runs it on every pull
+request and push to `main` (public packages, pages and demonstrations, report-only for now); a commit that means to
+change frames says so with a `Frames: changed` trailer.
 
 ## Skills
 

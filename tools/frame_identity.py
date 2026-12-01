@@ -32,6 +32,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -47,16 +48,15 @@ from PIL import Image
 
 # The homepage's pages and the viewer's that draw the same frame every run. Left out: `config` (it prints the themes
 # path of the checkout), `select` (it prints the checkout's path to a narration's timeline not built yet),
-# `viewer-performance` (measured GPU times), the pages that need a built timeline
-# (`viewer-timeline`, `viewer-diagram`, `viewer-sources`, `select-download`), and those that need arguments.
+# `viewer-performance` (measured GPU times), `viewer-graph` (its inspector opens on the pass measured costliest),
+# `loading` and `starting` (they show how far a loading thread got when the page is drawn), the pages that need a
+# built timeline (`viewer-timeline`, `viewer-diagram`, `viewer-sources`, `select-download`), and those that need
+# arguments.
 DEFAULT_PAGES: tuple[str, ...] = (
     "title",
     "fields",
     "select-knowledge",
-    "starting",
-    "loading",
     "viewer",
-    "viewer-graph",
     "viewer-dag",
     "viewer-resources",
     "viewer-prerequisites",
@@ -73,7 +73,10 @@ DEFAULT_PAGES: tuple[str, ...] = (
 )
 TIMELINE_BATCH = 8
 MARKER = ".frame-identity"
-STATUSES = ("differs", "head-failed", "failed", "new", "noise", "match")
+NONE_INSTALLED = "no investigation is installed"
+STATUSES = ("differs", "head-failed", "failed", "new", "unverified", "noise", "match")
+# A still whose noise covers more than this share of the frame is unverified, not noise: too little of it was compared.
+MAX_NOISE = 0.5
 
 
 @dataclass
@@ -141,19 +144,59 @@ def bounding_box(mask: np.ndarray) -> tuple[int, int, int, int] | None:
     return (int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1)
 
 
-def noise_mask(bases: list[np.ndarray], pad: int) -> np.ndarray:
-    """The box that holds every pixel where the base's renders of one still disagree, padded by `pad` each way.
+def regions(cells: np.ndarray) -> list[np.ndarray]:
+    """The connected regions of a grid's set cells (4-neighbours), each as a mask of the grid."""
+    seen = np.zeros_like(cells)
+    found = []
+    for start in zip(*np.nonzero(cells)):
+        if seen[start]:
+            continue
+        region = np.zeros_like(cells)
+        stack = [start]
+        seen[start] = True
+        while stack:
+            # Each cell of the region adds its set neighbours not yet seen.
+            y, x = stack.pop()
+            region[y, x] = True
+            for ny, nx in ((y - 1, x), (y + 1, x), (y, x - 1), (y, x + 1)):
+                if 0 <= ny < cells.shape[0] and 0 <= nx < cells.shape[1] and cells[ny, nx] and not seen[ny, nx]:
+                    seen[ny, nx] = True
+                    stack.append((ny, nx))
+        found.append(region)
+    return found
 
-    A box, not the pixels themselves: a few renders do not find every pixel a noisy viewport can change.
+
+def noise_mask(bases: list[np.ndarray], pad: int) -> np.ndarray:
+    """The boxes around the places where the base's renders of one still disagree, each padded by `pad` each way.
+
+    Boxes, not the pixels themselves: a few renders do not find every pixel a noisy viewport can change. One box per
+    region (disagreeing pixels within about `pad` of each other), so two noisy spots far apart do not mask the frame
+    between them.
     """
     disagree = np.zeros(bases[0].shape[:2], dtype=bool)
     for other in bases[1:]:
         disagree |= differing(bases[0], other)
     noise = np.zeros_like(disagree)
-    box = bounding_box(disagree)
-    if box is not None:
-        x0, y0, x1, y1 = box
-        noise[max(y0 - pad, 0) : y1 + pad, max(x0 - pad, 0) : x1 + pad] = True
+    if not disagree.any():
+        return noise
+    # The pixels gather into cells of `pad` pixels; a cell's neighbours join its region, so near spots merge.
+    cell = max(pad, 1)
+    height, width = disagree.shape
+    rows, cols = -(-height // cell), -(-width // cell)
+    padded = np.zeros((rows * cell, cols * cell), dtype=bool)
+    padded[:height, :width] = disagree
+    cells = padded.reshape(rows, cell, cols, cell).any(axis=(1, 3))
+    grown = cells.copy()
+    grown[1:] |= cells[:-1]
+    grown[:-1] |= cells[1:]
+    grown[:, 1:] |= cells[:, :-1]
+    grown[:, :-1] |= cells[:, 1:]
+    for region in regions(grown):
+        pixels = np.kron(region, np.ones((cell, cell), dtype=bool))[:height, :width] & disagree
+        box = bounding_box(pixels)
+        if box is not None:
+            x0, y0, x1, y1 = box
+            noise[max(y0 - pad, 0) : y1 + pad, max(x0 - pad, 0) : x1 + pad] = True
     return noise
 
 
@@ -170,10 +213,11 @@ def compare(still_id: str, bases: list[np.ndarray], heads: list[np.ndarray], noi
     """Compare a still's head renders with its base renders, outside the noise (a mask of the pixels left out).
 
     A pixel differs when it differs from the first base render in every head render; the still differs when such a
-    pixel lies outside the noise. The result's `noise` counts the pixels the noise mask leaves out.
+    pixel lies outside the noise, and is unverified when none does but the noise covers more than MAX_NOISE of the
+    frame. The result's `noise` counts the pixels the noise mask leaves out.
     """
-    if any(h.shape != bases[0].shape for h in heads):
-        note = f"size {heads[0].shape[1]}x{heads[0].shape[0]}, base {bases[0].shape[1]}x{bases[0].shape[0]}"
+    if (odd := next((h for h in heads if h.shape != bases[0].shape), None)) is not None:
+        note = f"size {odd.shape[1]}x{odd.shape[0]}, base {bases[0].shape[1]}x{bases[0].shape[0]}"
         return Result(still_id, "differs", note=note)
     if pixel_hash(heads[0]) == pixel_hash(bases[0]):
         return Result(still_id, "match")
@@ -183,6 +227,9 @@ def compare(still_id: str, bases: list[np.ndarray], heads: list[np.ndarray], noi
     for head in heads:
         changed &= differing(bases[0], head)
     outside = changed & ~noise
+    if not outside.any() and noise.mean() > MAX_NOISE:
+        note = f"the noise covers {noise.mean():.0%} of the frame"
+        return Result(still_id, "unverified", noise=int(noise.sum()), note=note)
     if not outside.any():
         return Result(still_id, "noise", noise=int(noise.sum()))
     return Result(still_id, "differs", pixels=int(outside.sum()), box=bounding_box(outside), noise=int(noise.sum()))
@@ -326,10 +373,22 @@ def check(options: Options, stills: list[Still]) -> list[Result]:
 def investigations(binary: Path, options: Options) -> list[str]:
     """The packages that hold investigations, as the binary lists them (`--list`, which also brings them up to date)."""
     options.log.append(f"{binary} --list")
-    done = subprocess.run(
-        [str(binary), "--list"], env=environment(), capture_output=True, text=True, timeout=options.timeout, check=True
-    )
-    return [line.split()[0] for line in done.stdout.splitlines() if line.strip()]
+    try:
+        done = subprocess.run(
+            [str(binary), "--list"], env=environment(), capture_output=True, text=True, timeout=options.timeout,
+            check=True,
+        )
+    except subprocess.TimeoutExpired:
+        sys.exit(f"{binary} --list: timed out after {options.timeout:.0f} s")
+    except subprocess.CalledProcessError as error:
+        lines = (error.stderr or error.stdout or "").strip().splitlines()
+        sys.exit(f"{binary} --list: exit status {error.returncode}: {' / '.join(lines[-3:])}")
+    return listed_packages(done.stdout)
+
+
+def listed_packages(listing: str) -> list[str]:
+    """The package names a `--list` printed: each line's first word, but none from its line for an empty list."""
+    return [line.split()[0] for line in listing.splitlines() if line.strip() and line != NONE_INSTALLED]
 
 
 def demos(binary: Path, package: str) -> list[str]:
@@ -348,7 +407,10 @@ def beat_midpoints(path: Path) -> list[int]:
 
 def timeline_stills(spec: str) -> list[Still]:
     """The beat midpoints of a timeline given as `[PACKAGE=]PATH`; a narration package's timeline names its package."""
-    package, _, path_text = spec.rpartition("=")
+    # A package name before the first `=` (no `/` in it); otherwise the whole of it is the path, `=` and all.
+    package, _, path_text = spec.partition("=")
+    if not path_text or not re.fullmatch(r"[A-Za-z0-9_-]+", package):
+        package, path_text = "", spec
     path = Path(path_text).resolve()
     if not package:
         # packages/<package>_narration/build/timelines/<lang>/timeline.json is the narration of <package>.
@@ -446,8 +508,15 @@ def failed(results: list[Result], frames_changed: bool) -> bool:
 
 def parse_ignore(text: str) -> tuple[str, tuple[int, int, int, int]]:
     """PREFIX@x0,y0,x1,y1: a box (exclusive ends) of known noise in the stills whose id starts with PREFIX."""
-    prefix, _, box = text.rpartition("@")
-    x0, y0, x1, y1 = (int(v) for v in box.split(","))
+    prefix, at, box = text.rpartition("@")
+    if not at or not prefix:
+        raise argparse.ArgumentTypeError(f"`{text}`: PREFIX@x0,y0,x1,y1, with a prefix (`page/`, `demo/<package>/`)")
+    try:
+        x0, y0, x1, y1 = (int(v) for v in box.split(","))
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"`{text}`: the box is four integers, x0,y0,x1,y1") from None
+    if not (0 <= x0 < x1 and 0 <= y0 < y1):
+        raise argparse.ArgumentTypeError(f"`{text}`: the box needs 0 <= x0 < x1 and 0 <= y0 < y1")
     return (prefix, (x0, y0, x1, y1))
 
 
@@ -494,6 +563,11 @@ def main(argv: list[str] | None = None) -> int:
     # Both binaries list their investigations first: the pages show the base's first unless --page-package names one.
     base_investigations = investigations(options.base, options)
     packages = union(base_investigations, investigations(options.head, options))
+    if not base_investigations:
+        sys.exit(f"{options.base} lists no investigation (--list)")
+    named = [*args.package, *args.report_only, *([args.page_package] if args.page_package else [])]
+    if unknown := [name for name in named if name not in packages]:
+        sys.exit(f"no investigation in package {', '.join(unknown)}; the binaries list {', '.join(packages)}")
     stills = choose(args, options, args.page_package or base_investigations[0], packages)
     if clashes := duplicates(stills):
         sys.exit(f"stills with the same id (their PNGs would overwrite): {', '.join(clashes[:5])}")
