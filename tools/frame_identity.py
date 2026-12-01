@@ -51,7 +51,7 @@ from PIL import Image
 # `viewer-performance` (measured GPU times), `viewer-graph` (its inspector opens on the pass measured costliest),
 # `loading` and `starting` (they show how far a loading thread got when the page is drawn), the pages that need a
 # built timeline (`viewer-timeline`, `viewer-diagram`, `viewer-sources`, `select-download`), and those that need
-# arguments.
+# arguments. The pages in TIMED_PAGES are drawn but reported only.
 DEFAULT_PAGES: tuple[str, ...] = (
     "title",
     "fields",
@@ -71,6 +71,9 @@ DEFAULT_PAGES: tuple[str, ...] = (
     "viewer-free",
     "viewer-help",
 )
+# The default pages that also print measured times (the DAG's cards, the Experiments tab's Performance group): drawn so
+# their layout is seen, but reported only, since the numbers differ from run to run.
+TIMED_PAGES: tuple[str, ...] = ("viewer-dag", "viewer-experiments", "viewer-compare")
 TIMELINE_BATCH = 8
 MARKER = ".frame-identity"
 NONE_INSTALLED = "no investigation is installed"
@@ -605,7 +608,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"frame identity: {len(stills)} stills", file=sys.stderr)
     results = check(options, stills)
     for still, result in zip(stills, results):
-        result.report_only = still.package in args.report_only
+        result.report_only = still.package in args.report_only or still.page in TIMED_PAGES
     seconds = time.monotonic() - start
     if args.prune:
         prune(out, results)
