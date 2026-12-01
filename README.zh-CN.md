@@ -96,6 +96,7 @@ Please investigate on <paper-title>. The paper is at <pdf-path>. Its source code
 | [添加研究](docs/adding-investigations.zh-CN.md) | Investigation 库、协商、着色和 pass 链 |
 | [视频构建器](tools/video/README.md) | 分镜、检查、旁白、时间线、字幕和录制 |
 | [实验报告](tools/experiments/README.md) | 结果表格、图表和图像网格 |
+| [贡献指南](CONTRIBUTING.zh-CN.md) | issue、pull request、检查和自动审查 |
 
 ## 许可证
 

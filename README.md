@@ -113,6 +113,7 @@ the references.
 | [Adding an investigation](docs/adding-investigations.md) | Investigation libraries, negotiation, shading, and pass chains |
 | [Video builder](tools/video/README.md) | Storyboards, checks, narration, timelines, captions, and recording |
 | [Experiment reports](tools/experiments/README.md) | Result tables, plots, and image grids |
+| [Contributing](CONTRIBUTING.md) | Issues, pull requests, checks, and the automatic review |
 
 ## License
 
