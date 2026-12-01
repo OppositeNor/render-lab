@@ -204,8 +204,10 @@ jobs:
           if git log --format='%(trailers:key=Frames,valueonly)' HEAD^1..HEAD | grep -qix 'changed'; then
             echo "FRAMES_CHANGED=--frames-changed" >> "$GITHUB_ENV"
           fi
+      # Saved when a still differs too (the Compare step fails), so the next run's builds start warm.
       - uses: Swatinem/rust-cache@v2
         with:
+          cache-on-failure: true
           workspaces: |
             . -> target
             ../base -> target

@@ -46,12 +46,12 @@ import numpy as np
 from PIL import Image
 
 # The homepage's pages and the viewer's that draw the same frame every run. Left out: `config` (it prints the themes
-# path of the checkout), `viewer-performance` (measured GPU times), the pages that need a built timeline
+# path of the checkout), `select` (it prints the checkout's path to a narration's timeline not built yet),
+# `viewer-performance` (measured GPU times), the pages that need a built timeline
 # (`viewer-timeline`, `viewer-diagram`, `viewer-sources`, `select-download`), and those that need arguments.
 DEFAULT_PAGES: tuple[str, ...] = (
     "title",
     "fields",
-    "select",
     "select-knowledge",
     "starting",
     "loading",
