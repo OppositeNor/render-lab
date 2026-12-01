@@ -17,8 +17,9 @@
 //! (and the eight occlusion octants) that Godot runs without barriers run
 //! one after another; the room has no static lights, so the static light
 //! pass never runs; and a frame that does not follow the one before it (a
-//! snapshot, the first frame, a jump of the camera) is first converged for
-//! `CONVERGED_FRAMES` frames, so a still shows what a running game shows.
+//! snapshot, the first frame, a recorded beat's first frame) is first
+//! converged for `CONVERGED_FRAMES` frames, so a still shows what a running
+//! game shows.
 //!
 //! Ported from Godot Engine (MIT; Copyright (c) 2014-present Godot Engine
 //! contributors, Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur).
@@ -61,8 +62,8 @@ pub struct Plan {
     render_pass: u32,
     /// `all_dynamic_lights_dirty`, per cascade.
     lights_dirty: Vec<bool>,
-    /// The camera of the last frame planned, and the shading values then (a jump converges again).
-    last: Option<(Vec3, u64)>,
+    /// The shading values of the last frame planned (a change converges again).
+    last: Option<u64>,
 }
 
 fn f(v: f32) -> u32 {
@@ -108,15 +109,15 @@ impl Plan {
             h.finish()
         };
         let mut out = Vec::new();
-        // A frame that does not follow the last starts again and converges first.
-        let jumped = self
-            .last
-            .is_none_or(|(eye, k)| k != key || (!frame.history && eye.distance(camera) > 0.5));
+        // A frame that does not follow the last, or new settings, starts again and converges first.
+        let jumped = !frame.history || self.last.is_none_or(|k| k != key);
         if jumped {
-            // Starting over: no cascades, so they are created around the camera below.
+            // Starting over: no cascades (created around the camera below), and the frame count from 0, so a frame
+            // drawn alone does not depend on the frames drawn before it.
             self.cascades = None;
+            self.frame = 0;
         }
-        self.last = Some((camera, key));
+        self.last = Some(key);
         // RenderForwardClustered::sdfgi_update: create, or follow the camera.
         let created = self.cascades.is_none();
         let cascades = self

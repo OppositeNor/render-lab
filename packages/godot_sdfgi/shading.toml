@@ -323,6 +323,9 @@ lightprobeData = "color?encoding=3&exposure=1"
 # `history_size` at `frames_to_converge`'s default (30, gpu.rs `HISTORY`).
 [program]
 plan = "plan"
+# A recording builds each frame of a beat on the one before it, as the live view does; only a beat's first frame
+# (or a frame after a gap) is drawn alone.
+record-history = true
 scene-uses = [
     { binding = 1, resource = "lightprobeData", access = "load" },
     { binding = 2, resource = "screenData", access = "read" },
