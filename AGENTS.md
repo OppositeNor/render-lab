@@ -119,6 +119,7 @@ cargo build --release --locked --offline                    # the binary, the la
 cargo test --release --locked --offline --workspace         # the unit tests (the loader, its negotiation, text, formulas)
 cargo clippy --release --locked --offline --workspace --all-targets   # clippy, functions of at most 100 lines among its lints; a local package: --manifest-path packages/<name>/Cargo.toml
 python3 tools/check_sizes.py                                # files of at most 1400 lines, Python functions of at most 100
+python3 tools/frame_identity.py --base <baseline>/target/release/render-lab --head target/release/render-lab --out /path/to/dir   # the frame identity check (below)
 cargo run --release -- home --autotest /path/to/home.json   # the homepage's controls, offscreen (its own settings file)
 cargo run --release -- home --snapshot /path/to/home.png    # the title screen as a PNG, offscreen; look at it
 cargo run --release -- home --snapshot /path/to/fields.png --page fields   # the fields page: a folder per field of study (a package's `type = "field"`)
@@ -189,10 +190,16 @@ To check the public build, copy the files `git ls-files --cached --others --excl
 links stay links) into an empty directory, link `vendor/` into it, and build there.
 
 The frame identity check, after any change to `lab/` or `packages/render_lab` (or a restructuring that must not change
-what a frame shows): build the change's parent commit in a `git worktree` as the baseline, render the same stills with
-both binaries (the timelines' beat midpoints, a dozen or more per investigation), and compare hashes of their decoded
-pixels, not of the PNG files. Some frames vary from run to run (a measured CPU-time readout, viewport noise):
-re-render a mismatch alone with both binaries before calling it a regression.
+what a frame shows): build the change's parent commit as the baseline in a `git worktree` on disk beside the checkout
+(`git worktree add --detach ../render-lab-baseline HEAD`, `vendor/` linked into it, a local package's pre-change sources
+copied in), then run `tools/frame_identity.py` with both binaries. It draws the homepage's and the viewer's pages and
+every demonstration (`--pages`, `--demos`; `--package` narrows them) and, with `--timeline <path>`, a built timeline's
+beat midpoints (a dozen or more per investigation; the baseline needs the same timeline), and compares the decoded
+pixels, not the PNG files. Some frames vary from run to run (a measured CPU-time readout, viewport noise): it draws a
+mismatch again alone with both binaries and leaves out the box where the baseline disagrees with itself; look at
+`diff/` and `report.md` before calling what remains a regression. The CI runs it on every pull request and push to
+`main` (public packages, pages and demonstrations, report-only for now); a commit that means to change frames says so
+with a `Frames: changed` trailer.
 
 ## Skills
 

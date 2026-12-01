@@ -1,0 +1,474 @@
+"""The frame identity check: two builds of the lab draw the same stills, compared by their decoded pixels.
+
+    python3 tools/frame_identity.py --base <base>/target/release/render-lab --head target/release/render-lab --out <dir>
+
+The base binary is a build of the change's parent commit (a `git worktree` of it, built beside the checkout; AGENTS.md,
+"Validation"), the head binary a build of the change. Each draws the same stills offscreen, one process per still:
+
+- `--pages`: the homepage's pages and the viewer's (`home --snapshot … --page <page>`; `--page` names others), with
+  the investigation `--page-package` names (default: the first installed one);
+- `--demos`: every demonstration of every package that holds an investigation (`home --snapshot … --page
+  viewer:<demo>`), or of the packages `--package` names;
+- `--timeline [PACKAGE=]PATH`: a built timeline's beat midpoints (`render --timeline … --snapshot …`, eight a batch).
+
+Without any of them it draws the pages and the demonstrations. Two stills match when their decoded RGBA pixels hash
+the same. A still that differs is drawn again alone with both binaries (the base `--repeat-base` times in all). The box
+that holds every pixel where the base disagrees with itself, padded by `--pad` pixels, is its noise and left out, as
+the manual check masked it (a few renders do not find every pixel a noisy viewport can change), with the boxes of known
+noise `--ignore` names (a measured time on screen); the still differs only if the head differs from the base outside
+them, in both of its renders. The output directory holds `base/` and
+`head/` (with `--prune`, only the stills that do not match), `diff/` (the head dimmed, its differing pixels red, the
+noise blue), `report.json`, and `report.md` (a table for a CI job's summary). The exit status is 1 when a still
+differs or the head fails to draw one the base draws, unless `--frames-changed` says the change means to change frames
+(a commit's `Frames: changed` trailer); the stills of a package `--report-only` names are reported, never failed.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import tomllib
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+
+import numpy as np
+from PIL import Image
+
+# The homepage's pages and the viewer's that draw the same frame every run. Left out: `config` (it prints the themes
+# path of the checkout), `viewer-performance` (measured GPU times), the pages that need a built timeline
+# (`viewer-timeline`, `viewer-diagram`, `viewer-sources`, `select-download`), and those that need arguments.
+DEFAULT_PAGES: tuple[str, ...] = (
+    "title",
+    "fields",
+    "select",
+    "select-knowledge",
+    "starting",
+    "loading",
+    "viewer",
+    "viewer-graph",
+    "viewer-dag",
+    "viewer-resources",
+    "viewer-prerequisites",
+    "viewer-knowledge",
+    "viewer-knowledge-graph",
+    "viewer-experiments",
+    "viewer-compare",
+    "viewer-animation",
+    "viewer-layout",
+    "viewer-camera",
+    "viewer-scene",
+    "viewer-free",
+    "viewer-help",
+)
+TIMELINE_BATCH = 8
+STATUSES = ("differs", "head-failed", "failed", "new", "noise", "match")
+
+
+@dataclass
+class Still:
+    """One still both binaries draw: its id (a path under base/, head/, diff/) and how it is drawn."""
+
+    id: str
+    page: str | None = None
+    package: str | None = None
+    timeline: Path | None = None
+    frame: int | None = None
+
+
+@dataclass
+class Result:
+    """What the comparison of one still found."""
+
+    id: str
+    status: str
+    pixels: int = 0
+    box: tuple[int, int, int, int] | None = None
+    noise: int = 0
+    note: str = ""
+    report_only: bool = False
+
+
+@dataclass
+class Options:
+    """What the command line chose: the binaries, where the stills go, and how they are drawn and compared."""
+
+    base: Path
+    head: Path
+    out: Path
+    size: tuple[int, int]
+    repeat_base: int
+    pad: int
+    timeout: float
+    ignore: list[tuple[str, tuple[int, int, int, int]]] = field(default_factory=list)
+    log: list[str] = field(default_factory=list)
+
+
+def decode(png: Path) -> np.ndarray:
+    """A PNG's pixels as an RGBA array (height, width, 4)."""
+    with Image.open(png) as image:
+        return np.asarray(image.convert("RGBA"))
+
+
+def pixel_hash(pixels: np.ndarray) -> str:
+    """The SHA-256 of an image's size and decoded pixels, which a PNG's encoding does not change."""
+    digest = hashlib.sha256(f"{pixels.shape}".encode())
+    digest.update(np.ascontiguousarray(pixels).tobytes())
+    return digest.hexdigest()
+
+
+def differing(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    """The pixels where any channel of two images of one size differs, as a (height, width) mask."""
+    return np.any(a != b, axis=2)
+
+
+def bounding_box(mask: np.ndarray) -> tuple[int, int, int, int] | None:
+    """The smallest box (x0, y0, x1, y1, exclusive ends) that holds every pixel of the mask, or None if it is empty."""
+    ys, xs = np.nonzero(mask)
+    if len(xs) == 0:
+        return None
+    return (int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1)
+
+
+def noise_mask(bases: list[np.ndarray], pad: int) -> np.ndarray:
+    """The box that holds every pixel where the base's renders of one still disagree, padded by `pad` each way.
+
+    A box, not the pixels themselves: a few renders do not find every pixel a noisy viewport can change.
+    """
+    disagree = np.zeros(bases[0].shape[:2], dtype=bool)
+    for other in bases[1:]:
+        disagree |= differing(bases[0], other)
+    noise = np.zeros_like(disagree)
+    box = bounding_box(disagree)
+    if box is not None:
+        x0, y0, x1, y1 = box
+        noise[max(y0 - pad, 0) : y1 + pad, max(x0 - pad, 0) : x1 + pad] = True
+    return noise
+
+
+def ignored(still_id: str, shape: tuple[int, ...], ignore: list[tuple[str, tuple[int, int, int, int]]]) -> np.ndarray:
+    """The boxes `--ignore` names for a still (those whose prefix starts its id), as a mask of its size."""
+    mask = np.zeros(shape[:2], dtype=bool)
+    for prefix, (x0, y0, x1, y1) in ignore:
+        if still_id.startswith(prefix):
+            mask[y0:y1, x0:x1] = True
+    return mask
+
+
+def compare(still_id: str, bases: list[np.ndarray], heads: list[np.ndarray], noise: np.ndarray) -> Result:
+    """Compare a still's head renders with its base renders, outside the noise (a mask of the pixels left out).
+
+    A pixel differs when it differs from the first base render in every head render; the still differs when such a
+    pixel lies outside the noise. The result's `noise` counts the pixels the noise mask leaves out.
+    """
+    if any(h.shape != bases[0].shape for h in heads):
+        note = f"size {heads[0].shape[1]}x{heads[0].shape[0]}, base {bases[0].shape[1]}x{bases[0].shape[0]}"
+        return Result(still_id, "differs", note=note)
+    if pixel_hash(heads[0]) == pixel_hash(bases[0]):
+        return Result(still_id, "match")
+    if any(pixel_hash(h) == pixel_hash(b) for h in heads for b in bases):
+        return Result(still_id, "noise")
+    changed = np.ones(bases[0].shape[:2], dtype=bool)
+    for head in heads:
+        changed &= differing(bases[0], head)
+    outside = changed & ~noise
+    if not outside.any():
+        return Result(still_id, "noise", noise=int(noise.sum()))
+    return Result(still_id, "differs", pixels=int(outside.sum()), box=bounding_box(outside), noise=int(noise.sum()))
+
+
+def difference_image(base: np.ndarray, head: np.ndarray, noise: np.ndarray) -> np.ndarray:
+    """The head dimmed to grey, the base's noise tinted blue, and the pixels that differ outside it red."""
+    grey = (head[..., :3].astype(np.float32) @ np.array([0.299, 0.587, 0.114], dtype=np.float32)) * 0.35
+    out = np.repeat(grey[..., None], 3, axis=2)
+    out[noise] = out[noise] * 0.5 + np.array([0, 0, 160], dtype=np.float32)
+    out[differing(base, head) & ~noise] = (255, 0, 0)
+    return out.clip(0, 255).astype(np.uint8)
+
+
+def environment() -> dict[str, str]:
+    """The environment a binary runs in: its own root and built packages, not ones a variable names."""
+    env = dict(os.environ)
+    for name in ("RENDER_LAB_ROOT", "RENDER_LAB_PACKAGES"):
+        env.pop(name, None)
+    return env
+
+
+def run(options: Options, command: list[str]) -> str | None:
+    """Run one command of a binary; None if it succeeded, else the end of its output."""
+    options.log.append(" ".join(command))
+    try:
+        done = subprocess.run(
+            command, env=environment(), capture_output=True, text=True, timeout=options.timeout, check=False
+        )
+    except subprocess.TimeoutExpired:
+        return f"timed out after {options.timeout:.0f} s"
+    if done.returncode == 0:
+        return None
+    lines = (done.stderr or done.stdout).strip().splitlines()
+    return " / ".join(lines[-3:]) or f"exit status {done.returncode}"
+
+
+def draw_page(options: Options, binary: Path, still: Still, png: Path) -> str | None:
+    """Draw a page or a demonstration's viewer to `png`; None if it was drawn, else why not."""
+    png.parent.mkdir(parents=True, exist_ok=True)
+    command = [str(binary)]
+    if still.package:
+        command += ["--package", still.package]
+    width, height = options.size
+    command += ["home", "--width", str(width), "--height", str(height)]
+    command += ["--snapshot", str(png), "--page", still.page or ""]
+    error = run(options, command)
+    if error is None and not png.is_file():
+        return "no PNG written"
+    return error
+
+
+def draw_frames(options: Options, binary: Path, stills: list[Still], pngs: list[Path]) -> list[str | None]:
+    """Draw frames of one timeline in one `render` process, each to its PNG; for each, None or why not."""
+    with tempfile.TemporaryDirectory(dir=options.out) as scratch:
+        width, height = options.size
+        frames = ",".join(str(s.frame) for s in stills)
+        command = [str(binary), "--package", stills[0].package or "", "render", "--timeline", str(stills[0].timeline)]
+        command += ["--resolution", f"{width}x{height}", "--snapshot", frames, "--snapshot-dir", scratch]
+        error = run(options, command)
+        results: list[str | None] = []
+        for still, png in zip(stills, pngs):
+            # The renderer names each still by its frame; it moves to the still's place under base/ or head/.
+            written = Path(scratch) / f"frame-{still.frame:06d}.png"
+            if written.is_file():
+                png.parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(written, png)
+            results.append(None if png.is_file() else (error or "no PNG written"))
+        return results
+
+
+def draw(options: Options, binary: Path, stills: list[Still], side: str) -> dict[str, str | None]:
+    """Draw every still with one binary under `out/<side>/`: pages one a process, timeline frames in batches."""
+    errors: dict[str, str | None] = {}
+    batch: list[Still] = []
+    for still in stills + [Still("")]:
+        # Frames of one timeline gather into a batch; any other still, or the end, draws the batch first.
+        if batch and (still.timeline != batch[0].timeline or len(batch) == TIMELINE_BATCH):
+            pngs = [options.out / side / f"{s.id}.png" for s in batch]
+            errors.update(zip((s.id for s in batch), draw_frames(options, binary, batch, pngs)))
+            batch = []
+        if still.timeline is not None:
+            batch.append(still)
+        elif still.id:
+            errors[still.id] = draw_page(options, binary, still, options.out / side / f"{still.id}.png")
+    return errors
+
+
+def draw_alone(options: Options, binary: Path, still: Still, png: Path) -> str | None:
+    """Draw one still alone, a timeline's frame too."""
+    if still.timeline is not None:
+        return draw_frames(options, binary, [still], [png])[0]
+    return draw_page(options, binary, still, png)
+
+
+def recheck(options: Options, still: Still) -> Result:
+    """Draw a differing still again alone with both binaries and compare it outside the base's noise."""
+    bases = [decode(options.out / "base" / f"{still.id}.png")]
+    heads = [decode(options.out / "head" / f"{still.id}.png")]
+    again = options.out / "again" / still.id
+    for i in range(1, max(options.repeat_base, 1)):
+        # Each further base render shows where the base disagrees with itself.
+        png = again.with_name(f"{again.name}.base{i}.png")
+        if draw_alone(options, options.base, still, png) is None and decode(png).shape == bases[0].shape:
+            bases.append(decode(png))
+    png = again.with_name(f"{again.name}.head.png")
+    if draw_alone(options, options.head, still, png) is None:
+        heads.append(decode(png))
+    noise = noise_mask(bases, options.pad) | ignored(still.id, bases[0].shape, options.ignore)
+    result = compare(still.id, bases, heads, noise)
+    if result.status == "differs" and bases[0].shape == heads[0].shape:
+        diff = options.out / "diff" / f"{still.id}.png"
+        diff.parent.mkdir(parents=True, exist_ok=True)
+        Image.fromarray(difference_image(bases[0], heads[0], noise)).save(diff)
+    return result
+
+
+def check(options: Options, stills: list[Still]) -> list[Result]:
+    """Draw the stills with both binaries and compare each; a still that differs is drawn again alone."""
+    base_errors = draw(options, options.base, stills, "base")
+    head_errors = draw(options, options.head, stills, "head")
+    results = []
+    for still in stills:
+        base_error, head_error = base_errors.get(still.id), head_errors.get(still.id)
+        # A still the base cannot draw is new (a page or demonstration the change adds), or failed in both.
+        if base_error and head_error:
+            results.append(Result(still.id, "failed", note=f"head: {head_error}"))
+        elif base_error:
+            results.append(Result(still.id, "new", note=f"base: {base_error}"))
+        elif head_error:
+            results.append(Result(still.id, "head-failed", note=head_error))
+        else:
+            base = decode(options.out / "base" / f"{still.id}.png")
+            head = decode(options.out / "head" / f"{still.id}.png")
+            same = pixel_hash(base) == pixel_hash(head)
+            results.append(Result(still.id, "match") if same else recheck(options, still))
+    return results
+
+
+def investigations(binary: Path, options: Options) -> list[str]:
+    """The packages that hold investigations, as the binary lists them (`--list`, which also brings them up to date)."""
+    options.log.append(f"{binary} --list")
+    done = subprocess.run(
+        [str(binary), "--list"], env=environment(), capture_output=True, text=True, timeout=options.timeout, check=True
+    )
+    return [line.split()[0] for line in done.stdout.splitlines() if line.strip()]
+
+
+def demos(binary: Path, package: str) -> list[str]:
+    """A package's demonstrations, in order: its built `demos/index.toml` beside the binary."""
+    index = binary.parent / "packages" / package / "demos" / "index.toml"
+    if not index.is_file():
+        return []
+    return list(tomllib.loads(index.read_text(encoding="utf-8")).get("demos", []))
+
+
+def beat_midpoints(path: Path) -> list[int]:
+    """The middle frame of each beat of a built timeline (timeline.json)."""
+    timeline = json.loads(path.read_text(encoding="utf-8"))
+    return [beat["startFrame"] + beat["frames"] // 2 for beat in timeline["beats"]]
+
+
+def timeline_stills(spec: str) -> list[Still]:
+    """The beat midpoints of a timeline given as `[PACKAGE=]PATH`; a narration package's timeline names its package."""
+    package, _, path_text = spec.rpartition("=")
+    path = Path(path_text).resolve()
+    if not package:
+        # packages/<package>_narration/build/timelines/<lang>/timeline.json is the narration of <package>.
+        narration = next((p for p in path.parts if p.endswith("_narration")), None)
+        if narration is None:
+            sys.exit(f"{spec}: name its package (`<package>=<path>`)")
+        package = narration.removesuffix("_narration")
+    edition = path.parent.name
+    return [Still(f"timeline/{package}/{edition}/frame-{f:06d}", package=package, timeline=path, frame=f)
+            for f in beat_midpoints(path)]
+
+
+def choose(args: argparse.Namespace, options: Options) -> list[Still]:
+    """The stills the command line asks for: pages, demonstrations, and timelines' beat midpoints."""
+    everything = not (args.pages or args.page or args.demos or args.timeline)
+    stills: list[Still] = []
+    if everything or args.pages or args.page:
+        for page in args.page or DEFAULT_PAGES:
+            name = page.replace(":", "-").replace("@", "-")
+            stills.append(Still(f"page/{name}", page=page, package=args.page_package))
+    if everything or args.demos:
+        for package in args.package or investigations(options.head, options):
+            for demo in demos(options.head, package):
+                stills.append(Still(f"demo/{package}/{demo}", page=f"viewer:{demo}", package=package))
+    for spec in args.timeline:
+        stills += timeline_stills(spec)
+    return stills
+
+
+def prune(out: Path, results: list[Result]) -> None:
+    """Delete the PNGs of the stills that match, so the output holds only what differs (a CI artifact)."""
+    for result in results:
+        if result.status == "match":
+            for side in ("base", "head"):
+                (out / side / f"{result.id}.png").unlink(missing_ok=True)
+
+
+def report_markdown(results: list[Result], frames_changed: bool, seconds: float) -> str:
+    """The report as Markdown: a summary line, and a table of every still that does not simply match."""
+    counts = {s: sum(r.status == s for r in results) for s in STATUSES}
+    summary = ", ".join(f"{n} {s}" for s, n in counts.items() if n)
+    lines = ["## Frame identity", "", f"{len(results)} stills in {seconds / 60:.1f} min: {summary}."]
+    if frames_changed and (counts["differs"] or counts["head-failed"]):
+        lines.append("The change says it changes frames (`Frames: changed`): the differences are reported, not failed.")
+    shown = [r for r in results if r.status != "match"]
+    if shown:
+        lines += ["", "| Still | Result | Differing pixels | Box (x0, y0, x1, y1) | Noise pixels | Note |",
+                  "|---|---|---:|---|---:|---|"]
+        for r in sorted(shown, key=lambda r: (STATUSES.index(r.status), r.id)):
+            box = ", ".join(map(str, r.box)) if r.box else ""
+            note = " ".join(filter(None, [r.note.replace("|", "\\|"), "(report only)" if r.report_only else ""]))
+            lines.append(f"| `{r.id}` | {r.status} | {r.pixels or ''} | {box} | {r.noise or ''} | {note} |")
+    return "\n".join(lines) + "\n"
+
+
+def failed(results: list[Result], frames_changed: bool) -> bool:
+    """Whether the check fails: a still differs, or the head fails one the base draws, and no change is intended."""
+    return not frames_changed and any(r.status in ("differs", "head-failed") and not r.report_only for r in results)
+
+
+def parse_ignore(text: str) -> tuple[str, tuple[int, int, int, int]]:
+    """PREFIX@x0,y0,x1,y1: a box (exclusive ends) of known noise in the stills whose id starts with PREFIX."""
+    prefix, _, box = text.rpartition("@")
+    x0, y0, x1, y1 = (int(v) for v in box.split(","))
+    return (prefix, (x0, y0, x1, y1))
+
+
+def parse_size(text: str) -> tuple[int, int]:
+    """WIDTHxHEIGHT, or 720p and 1080p."""
+    presets = {"720p": (1280, 720), "1080p": (1920, 1080)}
+    if text in presets:
+        return presets[text]
+    width, _, height = text.partition("x")
+    return (int(width), int(height))
+
+
+def arguments(argv: list[str] | None) -> argparse.Namespace:
+    """The command line."""
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--base", type=Path, required=True, help="the base build's render-lab binary")
+    parser.add_argument("--head", type=Path, required=True, help="the changed build's render-lab binary")
+    parser.add_argument("--out", type=Path, required=True, help="where the stills and the report go")
+    parser.add_argument("--pages", action="store_true", help="the homepage's and the viewer's pages")
+    parser.add_argument("--page", action="append", default=[], help="a page instead of the default ones (repeatable)")
+    parser.add_argument("--page-package", help="the investigation the viewer's pages show (default: the first)")
+    parser.add_argument("--demos", action="store_true", help="every demonstration of the packages")
+    parser.add_argument("--package", action="append", default=[], help="a package whose demonstrations (repeatable)")
+    parser.add_argument("--timeline", action="append", default=[], help="[PACKAGE=]PATH: a timeline's beat midpoints")
+    parser.add_argument("--resolution", type=parse_size, default=(1280, 720), help="WIDTHxHEIGHT, 720p, 1080p")
+    parser.add_argument("--repeat-base", type=int, default=2, help="base renders of a differing still (default 2)")
+    parser.add_argument("--pad", type=int, default=16, help="pixels the base's noise is padded by (default 16)")
+    parser.add_argument("--timeout", type=float, default=900.0, help="seconds one render may take")
+    parser.add_argument("--report-only", action="append", default=[], help="a package whose stills never fail")
+    parser.add_argument("--ignore", action="append", default=[], type=parse_ignore,
+                        help="PREFIX@x0,y0,x1,y1: a box of known noise in the stills PREFIX starts (repeatable)")
+    parser.add_argument("--prune", action="store_true", help="delete the base's and head's PNGs of stills that match")
+    parser.add_argument("--frames-changed", action="store_true", help="the change means to change frames: report only")
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = arguments(argv)
+    out: Path = args.out.resolve()
+    if out.exists():
+        shutil.rmtree(out)
+    out.mkdir(parents=True)
+    options = Options(args.base.resolve(), args.head.resolve(), out, args.resolution, args.repeat_base, args.pad,
+                      args.timeout, args.ignore)
+    start = time.monotonic()
+    investigations(options.base, options)
+    stills = choose(args, options)
+    print(f"frame identity: {len(stills)} stills", file=sys.stderr)
+    results = check(options, stills)
+    for still, result in zip(stills, results):
+        result.report_only = still.package in args.report_only
+    seconds = time.monotonic() - start
+    if args.prune:
+        prune(out, results)
+    markdown = report_markdown(results, args.frames_changed, seconds)
+    (out / "report.md").write_text(markdown, encoding="utf-8")
+    report = {"seconds": seconds, "framesChanged": args.frames_changed, "size": list(options.size),
+              "results": [asdict(r) for r in results], "commands": options.log}
+    (out / "report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    print(markdown)
+    return 1 if failed(results, args.frames_changed) else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

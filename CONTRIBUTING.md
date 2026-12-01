@@ -64,7 +64,9 @@ keys, tokens, or other private data in logs.
 
    The build and clippy must give no warnings. If the change affects what a frame shows, look at an offscreen
    snapshot of it before and after. A change to `lab/` or `packages/render_lab` changes every investigation's frames,
-   so also check that other investigations still render the same (the frame identity check in `AGENTS.md`).
+   so also check that other investigations still render the same (the frame identity check in `AGENTS.md`,
+   `tools/frame_identity.py`; the CI runs it too). A commit that means to change what frames show says so with a
+   `Frames: changed` trailer.
 4. **Commit** with messages that say what the change does, for example
    `SDFGI: a still drawn alone no longer depends on the stills before it`.
 5. **Open the pull request** against `main`. In its description, say what it changes and why, link the issue it
@@ -77,8 +79,9 @@ following the [name list rules](docs/name-list-rules.md).
 ## Review
 
 Every pull request is checked by the [CI](.github/workflows/ci.yml): formatting, the build without warnings, clippy,
-the unit tests, the content and Python checks, and offscreen renders on a software renderer. A failed check must be
-fixed before the pull request can be merged.
+the unit tests, the content and Python checks, offscreen renders on a software renderer, and the frame identity
+check against the base branch (report-only for now). A failed check must be fixed before the pull request can be
+merged.
 
 **An automatic agent also reviews every pull request.** [CodeRabbit](https://www.coderabbit.ai/) (`coderabbitai`)
 reads the change when the pull request is opened, posts a summary and a walkthrough of the files it changes, and

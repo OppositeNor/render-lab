@@ -1,0 +1,174 @@
+"""Tests of the frame identity check (frame_identity.py): `python3 -m unittest tools/test_frame_identity.py`."""
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from frame_identity import (  # noqa: E402
+    Result,
+    beat_midpoints,
+    bounding_box,
+    compare,
+    difference_image,
+    failed,
+    ignored,
+    noise_mask,
+    parse_ignore,
+    parse_size,
+    pixel_hash,
+    report_markdown,
+    timeline_stills,
+)
+
+
+def image(width: int = 40, height: int = 30, value: int = 10) -> np.ndarray:
+    """A flat RGBA image."""
+    return np.full((height, width, 4), value, dtype=np.uint8)
+
+
+class Masking(unittest.TestCase):
+    def test_an_empty_mask_has_no_box(self) -> None:
+        self.assertIsNone(bounding_box(np.zeros((4, 4), dtype=bool)))
+
+    def test_noise_is_where_the_base_disagrees_with_itself(self) -> None:
+        first, second = image(), image()
+        second[5, 7, 1] = 11
+        noise = noise_mask([first, second], 1)
+        self.assertEqual(bounding_box(noise), (6, 4, 9, 7))
+        self.assertEqual(int(noise.sum()), 9)
+
+    def test_noise_is_the_padded_box_of_every_disagreement(self) -> None:
+        first, second, third = image(), image(), image()
+        second[2, 3] = 0
+        third[20, 30] = 0
+        noise = noise_mask([first, second, third], 2)
+        self.assertEqual(bounding_box(noise), (1, 0, 33, 23))
+        self.assertTrue(noise[10, 10])
+
+    def test_one_base_render_has_no_noise(self) -> None:
+        self.assertFalse(noise_mask([image()], 16).any())
+
+
+class Comparison(unittest.TestCase):
+    def test_the_hash_ignores_the_encoding_but_not_the_size(self) -> None:
+        self.assertEqual(pixel_hash(image()), pixel_hash(image().copy()))
+        self.assertNotEqual(pixel_hash(image(40, 30, 0)), pixel_hash(image(30, 40, 0)))
+
+    def test_identical_stills_match(self) -> None:
+        self.assertEqual(compare("a", [image()], [image()], noise_mask([image()], 16)).status, "match")
+
+    def test_a_head_render_equal_to_a_base_render_is_noise(self) -> None:
+        base1, base2, head1 = image(), image(), image()
+        base2[0, 0, 0] = 99
+        head1[0, 0, 0] = 98
+        result = compare("a", [base1, base2], [head1, base2.copy()], noise_mask([base1, base2], 16))
+        self.assertEqual(result.status, "noise")
+
+    def test_a_difference_inside_the_noise_is_noise(self) -> None:
+        base1, base2, head = image(), image(), image()
+        base2[10, 10] = 50
+        head[12, 14] = 60
+        result = compare("a", [base1, base2], [head], noise_mask([base1, base2], 4))
+        self.assertEqual(result.status, "noise")
+        self.assertEqual(result.noise, 81)
+
+    def test_a_difference_outside_the_noise_differs(self) -> None:
+        base1, base2, head = image(), image(), image()
+        base2[2, 2] = 50
+        head[20, 30:33] = 60
+        result = compare("a", [base1, base2], [head], noise_mask([base1, base2], 4))
+        self.assertEqual(result.status, "differs")
+        self.assertEqual(result.pixels, 3)
+        self.assertEqual(result.box, (30, 20, 33, 21))
+
+    def test_a_pixel_must_differ_in_every_head_render(self) -> None:
+        base, head1, head2 = image(), image(), image()
+        head1[20, 30] = 60
+        head1[5, 5] = 60
+        head2[5, 5] = 60
+        result = compare("a", [base], [head1, head2], noise_mask([base], 0))
+        self.assertEqual((result.pixels, result.box), (1, (5, 5, 6, 6)))
+
+    def test_an_ignored_box_is_noise(self) -> None:
+        base, head = image(), image()
+        head[5, 5] = 60
+        ignore = [parse_ignore("demo/x/@4,4,8,8")]
+        self.assertEqual(ignore, [("demo/x/", (4, 4, 8, 8))])
+        noise = ignored("demo/x/room", base.shape, ignore)
+        self.assertEqual(int(noise.sum()), 16)
+        self.assertEqual(compare("demo/x/room", [base], [head], noise).status, "noise")
+        self.assertFalse(ignored("demo/y/room", base.shape, ignore).any())
+
+    def test_a_different_size_differs(self) -> None:
+        result = compare("a", [image(40, 30)], [image(30, 40)], noise_mask([image(40, 30)], 16))
+        self.assertEqual(result.status, "differs")
+        self.assertIn("size 30x40", result.note)
+
+    def test_the_difference_image_marks_changes_red_and_noise_blue(self) -> None:
+        base, head = image(), image()
+        head[1, 1] = 200
+        noise = np.zeros((30, 40), dtype=bool)
+        noise[20, 20] = True
+        out = difference_image(base, head, noise)
+        self.assertEqual(out.shape, (30, 40, 3))
+        self.assertEqual(tuple(out[1, 1]), (255, 0, 0))
+        self.assertGreater(out[20, 20, 2], out[20, 20, 0])
+
+
+class Report(unittest.TestCase):
+    RESULTS = [
+        Result("page/title", "match"),
+        Result("demo/x/room", "differs", pixels=12, box=(1, 2, 3, 4), noise=5),
+        Result("page/viewer", "noise", noise=40),
+        Result("demo/x/new", "new", note="base: no demonstration `new`"),
+    ]
+
+    def test_the_table_lists_what_does_not_match_worst_first(self) -> None:
+        text = report_markdown(self.RESULTS, False, 90.0)
+        self.assertIn("4 stills in 1.5 min: 1 differs, 1 new, 1 noise, 1 match.", text)
+        rows = [line for line in text.splitlines() if line.startswith("| `")]
+        self.assertEqual([row.split("`")[1] for row in rows], ["demo/x/room", "demo/x/new", "page/viewer"])
+        self.assertIn("| 12 | 1, 2, 3, 4 | 5 |", rows[0])
+
+    def test_a_difference_fails_unless_frames_are_meant_to_change(self) -> None:
+        self.assertTrue(failed(self.RESULTS, False))
+        self.assertFalse(failed(self.RESULTS, True))
+        self.assertIn("Frames: changed", report_markdown(self.RESULTS, True, 1.0))
+        self.assertFalse(failed([r for r in self.RESULTS if r.status != "differs"], False))
+
+    def test_a_head_that_cannot_draw_fails(self) -> None:
+        self.assertTrue(failed([Result("page/a", "head-failed")], False))
+        self.assertFalse(failed([Result("page/a", "failed")], False))
+
+    def test_a_report_only_difference_does_not_fail(self) -> None:
+        results = [Result("demo/x/room", "differs", pixels=1, report_only=True)]
+        self.assertFalse(failed(results, False))
+        self.assertIn("(report only)", report_markdown(results, False, 1.0))
+
+
+class Inputs(unittest.TestCase):
+    def test_sizes(self) -> None:
+        self.assertEqual(parse_size("720p"), (1280, 720))
+        self.assertEqual(parse_size("640x360"), (640, 360))
+
+    def test_a_timeline_gives_its_beat_midpoints_and_its_package(self) -> None:
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "packages/foo_narration/build/timelines/en/timeline.json"
+            path.parent.mkdir(parents=True)
+            beats = [{"startFrame": 0, "frames": 100}, {"startFrame": 100, "frames": 51}]
+            path.write_text(json.dumps({"beats": beats}))
+            self.assertEqual(beat_midpoints(path), [50, 125])
+            stills = timeline_stills(str(path))
+            self.assertEqual([s.id for s in stills], ["timeline/foo/en/frame-000050", "timeline/foo/en/frame-000125"])
+            self.assertEqual(stills[0].package, "foo")
+            self.assertEqual(timeline_stills(f"bar={path}")[0].package, "bar")
+
+
+if __name__ == "__main__":
+    unittest.main()
