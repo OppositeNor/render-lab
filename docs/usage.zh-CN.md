@@ -59,7 +59,7 @@ cargo run --release -- --package o3de_lighting selftest --report o3de.json   # �
 
 ## 旁白视频
 
-研究的旁白视频由 [`tools/video`](../tools/video/README.md) 根据其分镜脚本构建：
+研究的旁白视频由 [`tools/video`](../tools/video/README.zh-CN.md) 根据其分镜脚本构建：
 
 ```bash
 bash tools/video/setup.sh --gpu                                     # 只需一次：在 .cache/ 下安装 Piper 和 FFmpeg

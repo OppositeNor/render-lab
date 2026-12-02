@@ -28,7 +28,7 @@
 - **计时：** 先预热，再重复计时，每帧按渲染阶段测量 GPU 耗时。
 - **输出：** 一个目录，包含 CSV 与 JSON 结果、PNG 与 PFM 图像、ꟻLIP 误差图，以及记录运行内容的清单（实验、提交、GPU 与驱动）。
 
-[`tools/experiments`](../tools/experiments/README.md) 把该目录整理成表格、图表和图像网格：
+[`tools/experiments`](../tools/experiments/README.zh-CN.md) 把该目录整理成表格、图表和图像网格：
 
 ```bash
 cargo run --release -- --package godot_voxelgi experiment godot_voxelgi.experiment/cones-and-bias --out runs/vgi

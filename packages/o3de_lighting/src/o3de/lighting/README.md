@@ -1,5 +1,7 @@
 # Open 3D Engine: the lighting model
 
+English | [简体中文](README.zh-CN.md)
+
 How O3DE's Atom renderer lights a frame, read from the O3DE source (26.05, engine version 2.6.0, the commit in
 [`source-index.json`](../../../source-index.json)) and rebuilt in the lab. The scene shading,
 [`shaders/standard_lighting.wgsl`](../../../shaders/standard_lighting.wgsl), is a WGSL port of O3DE's shader code that runs

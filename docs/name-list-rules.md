@@ -1,5 +1,7 @@
 # Name list rules
 
+[Render Lab](../README.md) · [简体中文](name-list-rules.zh-CN.md)
+
 Use these rules for name lists throughout Render Lab, including [Contributors](../CONTRIBUTORS.md) and
 [Acknowledgements](../ACKNOWLEDGEMENTS.md). Each list must state that names are listed in alphabetical order and link
 to this document. Apply the order within each section when a list has sections.

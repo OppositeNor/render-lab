@@ -1,5 +1,7 @@
 # Godot Engine: SDFGI
 
+English | [简体中文](README.zh-CN.md)
+
 How Godot's Forward+ renderer computes **signed distance field global illumination**, read from the Godot source
 (4.7.2-stable, the commit in [`source-index.json`](../../../source-index.json)) and followed in the lab at the engine's
 own sizes: four cascades of 128³ cells (0.2 m cells in the first), 17³ probes per cascade, eight rays per probe per

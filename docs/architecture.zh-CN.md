@@ -45,7 +45,7 @@
 
 | 路径 | 作用 |
 |---|---|
-| [`tools/video/`](../tools/video/README.md) | 旁白视频构建器：旁白、时间线、渲染、封装、字幕、文档和验证。 |
+| [`tools/video/`](../tools/video/README.zh-CN.md) | 旁白视频构建器：旁白、时间线、渲染、封装、字幕、文档和验证。 |
 | [`lab/build.rs`](../lab/build.rs)、[`lab/check/`](../lab/check/src/lib.rs) | 每个包的构建检查它自己的着色器（用 naga）和文本表（实验室的构建检查 render_lab）；实验室的构建还为协商计算实验室构建的指纹。它们不生成任何文件。 |
 
 添加新的包见[添加研究](adding-investigations.zh-CN.md)。

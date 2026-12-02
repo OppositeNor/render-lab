@@ -30,18 +30,18 @@
 
 共享的实验室（主页、设置，以及研究所依赖的代码），以及那些许可证允许发布其衍生代码的引擎的研究：
 
-- **Open 3D Engine：光照模型**（[`packages/o3de_lighting/src/o3de/lighting`](packages/o3de_lighting/src/o3de/lighting/README.md)）。O3DE 26.05 的 Atom 渲染器如何照亮
+- **Open 3D Engine：光照模型**（[`packages/o3de_lighting/src/o3de/lighting`](packages/o3de_lighting/src/o3de/lighting/README.zh-CN.md)）。O3DE 26.05 的 Atom 渲染器如何照亮
   一帧，其着色器代码已移植到 WGSL，并按默认管线的方式运行：depth pre-pass、分块光源剔除、太阳的级联阴影及其屏幕空间缓冲、forward pass
   及其五个 target、材质模型与各光照模型的 BRDF、BRDF 纹理与多重散射补偿、基于图像的光照与反射 probe、SSAO、透射，以及地形。
-- **Godot Engine：SDFGI**（[`packages/godot_sdfgi/src/godot/sdfgi`](packages/godot_sdfgi/src/godot/sdfgi/README.md)）。Godot 4.7 的 Forward+
+- **Godot Engine：SDFGI**（[`packages/godot_sdfgi/src/godot/sdfgi`](packages/godot_sdfgi/src/godot/sdfgi/README.zh-CN.md)）。Godot 4.7 的 Forward+
   渲染器如何计算有符号距离场全局光照：级联与滚动、体素化、jump-flood 距离场、遮挡、光照注入与反弹、probe 追踪及其历史、八面体 probe 贴图和屏幕 pass。
-- **Godot Engine：屏幕空间反射**（[`packages/godot_ssr/src/godot/ssr`](packages/godot_ssr/src/godot/ssr/README.md)）。Godot 4.7 的 Forward+ 渲染器如何反射屏幕上的内容：
+- **Godot Engine：屏幕空间反射**（[`packages/godot_ssr/src/godot/ssr`](packages/godot_ssr/src/godot/ssr/README.zh-CN.md)）。Godot 4.7 的 Forward+ 渲染器如何反射屏幕上的内容：
   法线与粗糙度 pre-pass、半分辨率降采样、Hi-Z 金字塔、追踪及其验证、上一帧颜色、粗糙度滤波、双边解析和 opaque pass 的混合。
-- **Godot Engine：VoxelGI**（[`packages/godot_voxelgi/src/godot/voxelgi`](packages/godot_voxelgi/src/godot/voxelgi/README.md)）。Godot 4.7 的 Forward+
+- **Godot Engine：VoxelGI**（[`packages/godot_voxelgi/src/godot/voxelgi`](packages/godot_voxelgi/src/godot/voxelgi/README.zh-CN.md)）。Godot 4.7 的 Forward+
   渲染器如何计算其烘焙体素全局光照，按引擎的默认细分在 CPU 上逐步复现：烘焙的 octree 与距离场、单元格的记录、光照、mip 与反弹 pass、
   动态物体路径，以及移植到 WGSL 的逐像素锥体追踪。
 
-- **论文：ReSTIR**（[`packages/paper_restir/src/paper/restir`](packages/paper_restir/src/paper/restir/README.md)）。按论文实现的
+- **论文：ReSTIR**（[`packages/paper_restir/src/paper/restir`](packages/paper_restir/src/paper/restir/README.zh-CN.md)）。按论文实现的
   Bitterli 等人 2020 年的时空 reservoir 重采样：对每个像素的光源候选做流式 RIS，再做可见性、时间和空间复用（有偏与无偏），
   以 WGSL 通道在有 64 盏移动灯的房间中运行，每个通道都与 CPU 镜像核对，并重画了论文关于偏差的一维例子。
 
@@ -94,8 +94,8 @@ Please investigate on <paper-title>. The paper is at <pdf-path>. Its source code
 | [前置知识与公式](docs/learning-content.zh-CN.md) | 知识图谱、观众层次和公式标签 |
 | [架构与代码导览](docs/architecture.zh-CN.md) | 共享实验室、包、资源、着色器和数值声明 |
 | [添加研究](docs/adding-investigations.zh-CN.md) | Investigation 库、协商、着色和 pass 链 |
-| [视频构建器](tools/video/README.md) | 分镜、检查、旁白、时间线、字幕和录制 |
-| [实验报告](tools/experiments/README.md) | 结果表格、图表和图像网格 |
+| [视频构建器](tools/video/README.zh-CN.md) | 分镜、检查、旁白、时间线、字幕和录制 |
+| [实验报告](tools/experiments/README.zh-CN.md) | 结果表格、图表和图像网格 |
 | [贡献指南](CONTRIBUTING.zh-CN.md) | issue、pull request、检查和自动审查 |
 
 ## 许可证
@@ -106,4 +106,4 @@ Render Lab 以 [MIT 许可证](LICENSE) 发布，版权所有 © 2026 OppositeNo
 ## 致谢
 
 感谢每一位帮助改进 Render Lab 的人。
-见[致谢](ACKNOWLEDGEMENTS.md)。
+见[致谢](ACKNOWLEDGEMENTS.zh-CN.md)。

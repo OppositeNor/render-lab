@@ -1,5 +1,7 @@
 # Narrated video builder
 
+English | [简体中文](README.zh-CN.md)
+
 Builds an investigation's narrated video from its storyboard: Piper narration measured sentence by sentence, a timeline
 that `render-lab render` records frame by frame, the muxed video with chapters, captions, a script, a source-reading
 guide, review stills, and a verification report.

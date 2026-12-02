@@ -47,7 +47,7 @@ cargo run --release --locked --offline -- --package o3de_lighting selftest --rep
 ```
 
 离屏检查需要这样的驱动。更多命令与快照入口见[使用 Render Lab](docs/usage.zh-CN.md#命令)。
-视频的环境与检查见[视频构建器](tools/video/README.md)，报告工具见[实验报告](tools/experiments/README.md)。
+视频的环境与检查见[视频构建器](tools/video/README.zh-CN.md)，报告工具见[实验报告](tools/experiments/README.zh-CN.md)。
 
 ## 运行时资源与声音
 

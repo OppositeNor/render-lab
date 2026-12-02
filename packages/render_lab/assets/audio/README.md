@@ -1,5 +1,7 @@
 # Sounds: not under the MIT License
 
+English | [简体中文](README.zh-CN.md)
+
 The files in this directory are licensed from soundza (Orange Lake, LLC) under the soundza Standard License
 ([`LICENSES/soundza-Standard-License.txt`](../../../../LICENSES/soundza-Standard-License.txt)). They are **not** covered by
 Render Lab's MIT License, and they are included only for Render Lab's own use:

@@ -1,5 +1,7 @@
 # Experiment reports
 
+English | [简体中文](README.zh-CN.md)
+
 `report.py` turns the output directory of a research run into tables, plots, and an image grid. A research run is an
 experiment file rendered headless; the format is in `lab/src/experiment.rs`, and the runner is in
 `lab/src/research.rs`.

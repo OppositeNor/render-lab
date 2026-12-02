@@ -62,7 +62,7 @@ issue 按 `bug`、`enhancement`、`documentation`、`question` 等标签分类�
 5. 向 `main` **发起 pull request**。在描述中说明它改了什么、为什么改，链接它解决的 issue（`Fixes #4`），并列出你是
    怎样检查的。画面上的改动请附上改动前后的截图。还没准备好接受审查时，把 pull request 标为草稿。
 
-如果你是第一次贡献，请在同一个 pull request 中按照[名单规则](docs/name-list-rules.md)把自己加入
+如果你是第一次贡献，请在同一个 pull request 中按照[名单规则](docs/name-list-rules.zh-CN.md)把自己加入
 [`CONTRIBUTORS.md`](CONTRIBUTORS.md)。
 
 ## 审查

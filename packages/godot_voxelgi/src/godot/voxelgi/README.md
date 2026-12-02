@@ -1,5 +1,7 @@
 # Godot Engine: VoxelGI
 
+English | [简体中文](README.zh-CN.md)
+
 How Godot's Forward+ renderer computes **VoxelGI**, its baked voxel global illumination, read from the Godot source
 (4.7.2-stable, the commit in [`source-index.json`](../../../source-index.json)) and followed in the lab at the engine's
 default subdivision: one VoxelGI around the study room, 6.4 x 3.2 x 6.4 m at subdivision 128, so an octree of

@@ -1,5 +1,7 @@
 # Godot SSR
 
+English | [简体中文](README.zh-CN.md)
+
 Screen-space reflections of Godot 4.7.2-stable's Forward+ renderer, ported to WGSL (`shaders/ssr_passes.wgsl`,
 `shaders/ssr_shading.wgsl`) and mirrored on the CPU (`trace.rs`). The research and the story's plan are in
 `../../../story/`; every claim cites the Godot source through `source-index.json` (written by `source_index.py`).

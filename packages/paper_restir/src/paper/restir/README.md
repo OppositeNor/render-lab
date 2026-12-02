@@ -1,5 +1,7 @@
 # ReSTIR (Bitterli et al. 2020)
 
+English | [简体中文](README.zh-CN.md)
+
 The method of "Spatiotemporal reservoir resampling for real-time ray tracing with dynamic direct lighting"
 (Bitterli, Wyman, Pharr, Shirley, Lefohn, and Jarosz, ACM TOG 39(4), Article 148, 2020), implemented from the
 paper's equations and algorithms as WGSL program passes (`shaders/restir_passes.wgsl`, `shaders/restir_shading.wgsl`)
