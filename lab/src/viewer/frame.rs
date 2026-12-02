@@ -121,7 +121,9 @@ impl App {
     /// renderer's target (and `readback`), applying what its controls did.
     pub(super) fn render(&mut self, readback: Option<&wgpu::Buffer>) -> Result<()> {
         let now = Instant::now();
-        let dt = (now - self.last_tick).as_secs_f32().min(0.1);
+        let dt = self
+            .fixed_dt
+            .unwrap_or_else(|| (now - self.last_tick).as_secs_f32().min(0.1));
         self.last_tick = now;
         self.fly_step(dt);
         self.reload_shaders(now);

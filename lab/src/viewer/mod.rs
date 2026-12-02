@@ -230,6 +230,9 @@ pub struct App {
     /// The bar's hover preview drawn last frame (for the autotest).
     pub bar_hover: Option<String>,
     last_tick: Instant,
+    /// The seconds every frame advances the clocks by, instead of the wall clock's (offscreen snapshots,
+    /// `snapshot::offscreen_app`), so a snapshot draws the same frame on every run.
+    fixed_dt: Option<f32>,
     frames: u64,
     autotest: Option<Box<dyn ViewerTest>>,
     /// A playing timeline moves on one frame per render, not by the wall clock (the autotest's, and a
@@ -334,6 +337,7 @@ impl App {
             focus: ViewId::MAIN,
             last_insets: Vec::new(),
             last_tick: Instant::now(),
+            fixed_dt: None,
             frames: 0,
             autotest,
             frame_by_frame: false,

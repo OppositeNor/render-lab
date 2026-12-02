@@ -43,6 +43,7 @@ pub(super) fn offscreen_app(
         ..options
     })?;
     app.intro = None;
+    app.fixed_dt = Some(1.0 / 60.0);
     if let Some(key) = demo {
         app.state.demo = *investigation::current()
             .demos()
