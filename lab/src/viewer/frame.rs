@@ -121,9 +121,9 @@ impl App {
     /// renderer's target (and `readback`), applying what its controls did.
     pub(super) fn render(&mut self, readback: Option<&wgpu::Buffer>) -> Result<()> {
         let now = Instant::now();
-        // The frame time is measured; the clocks advance by it, or by the fixed step a snapshot sets.
-        let elapsed = (now - self.last_tick).as_secs_f32().min(0.1);
-        let dt = self.fixed_dt.unwrap_or(elapsed);
+        // The frame time is measured whole; the clocks advance by it (at most 0.1 s), or by a snapshot's fixed step.
+        let elapsed = (now - self.last_tick).as_secs_f32();
+        let dt = self.fixed_dt.unwrap_or(elapsed.min(0.1));
         self.last_tick = now;
         self.fly_step(dt);
         self.reload_shaders(now);
