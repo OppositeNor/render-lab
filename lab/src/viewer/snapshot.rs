@@ -43,6 +43,7 @@ pub(super) fn offscreen_app(
         ..options
     })?;
     app.intro = None;
+    app.fixed_dt = Some(1.0 / 60.0);
     if let Some(key) = demo {
         app.state.demo = *investigation::current()
             .demos()
@@ -55,6 +56,8 @@ pub(super) fn offscreen_app(
     let mut renderer = Loading::start(investigation::current(), gpu.clone(), scene, size).wait()?;
     renderer.ui_scale = app.options.ui_scale;
     app.renderer = Some(renderer);
+    // The scene is loaded: the clocks start now, as the windowed viewer's do.
+    app.last_tick = std::time::Instant::now();
     Ok((app, gpu, size))
 }
 
