@@ -231,7 +231,8 @@ pub struct App {
     pub bar_hover: Option<String>,
     last_tick: Instant,
     /// The seconds every frame advances the clocks by, instead of the wall clock's (offscreen snapshots,
-    /// `snapshot::offscreen_app`), so a snapshot draws the same frame on every run.
+    /// `snapshot::offscreen_app`), so a snapshot draws the same frame on every run; the frame-time readout
+    /// still measures the wall clock.
     fixed_dt: Option<f32>,
     frames: u64,
     autotest: Option<Box<dyn ViewerTest>>,

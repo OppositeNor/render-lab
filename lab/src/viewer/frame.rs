@@ -121,9 +121,9 @@ impl App {
     /// renderer's target (and `readback`), applying what its controls did.
     pub(super) fn render(&mut self, readback: Option<&wgpu::Buffer>) -> Result<()> {
         let now = Instant::now();
-        let dt = self
-            .fixed_dt
-            .unwrap_or_else(|| (now - self.last_tick).as_secs_f32().min(0.1));
+        // The frame time is measured; the clocks advance by it, or by the fixed step a snapshot sets.
+        let elapsed = (now - self.last_tick).as_secs_f32().min(0.1);
+        let dt = self.fixed_dt.unwrap_or(elapsed);
         self.last_tick = now;
         self.fly_step(dt);
         self.reload_shaders(now);
@@ -148,7 +148,7 @@ impl App {
                     .map(|c| c.text.clone())
             });
         let mut chrome = self.chrome(now, caption);
-        self.frame_times.push_back(dt as f64 * 1000.0);
+        self.frame_times.push_back(elapsed as f64 * 1000.0);
         if self.frame_times.len() > 120 {
             self.frame_times.pop_front();
         }
