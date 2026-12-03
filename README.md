@@ -20,11 +20,11 @@ interactive viewer and in narrated videos that the lab records frame by frame.
 It uses **wgpu 30.0.1** on Vulkan (or, where wgpu picks them, Direct3D 12 on Windows and Metal on macOS), **winit 0.30.13**, **egui 0.37**, and **WGSL** shaders.
 
 <p align="center">
-  <img src="media/title-screen.jpg" alt="The title screen: Play, Config, and Quit on frosted glass over the study room" width="49%">
+  <img src="media/home-select.jpg" alt="The homepage's selection page: an engine and a feature, its description, its narrated video's chapters, and its demonstrations, on frosted glass over the study room" width="49%">
   <img src="media/o3de-point-light.jpg" alt="O3DE's forward pass at a point: the study room under one simple point light, with labelled objects, the lighting terms, and the sliders" width="49%">
 </p>
 <p align="center">
-  <img src="media/o3de-tiled-light-culling.jpg" alt="O3DE's tiled light culling: the number of lights in each screen tile, with the culling formulas and the inspected tile's depth bins" width="49%">
+  <img src="media/o3de-tiled-light-culling.jpg" alt="O3DE's tiled light culling: the number of lights in each screen tile beside the lit room, with the culling formulas and the inspected tile's depth bins" width="49%">
   <img src="media/o3de-ggx-specular.jpg" alt="O3DE's GGX specular: a metallic sphere with its N, L, V, and H vectors and specular lobe, beside the D, G, and F formulas and their values" width="49%">
 </p>
 

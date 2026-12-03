@@ -18,11 +18,11 @@
 它使用 Vulkan（或 wgpu 选用的 Windows 上的 Direct3D 12、macOS 上的 Metal）上的 **wgpu 30.0.1**、**winit 0.30.13**、**egui 0.37** 和 **WGSL** 着色器。
 
 <p align="center">
-  <img src="media/title-screen.jpg" alt="标题画面：书房之上的磨砂玻璃卡片，上有开始、设置和退出" width="49%">
+  <img src="media/home-select.jpg" alt="主页的选择页面：引擎与功能、功能简介、讲解视频的章节和演示，在书房之上的磨砂玻璃卡片上" width="49%">
   <img src="media/o3de-point-light.jpg" alt="O3DE 在一点上的 forward pass：一盏 simple point light 照亮的书房，带有物体标注、各项光照和滑块" width="49%">
 </p>
 <p align="center">
-  <img src="media/o3de-tiled-light-culling.jpg" alt="O3DE 的分块光源剔除：每个屏幕 tile 中的光源数量，旁边是剔除公式和所检查 tile 的深度分箱" width="49%">
+  <img src="media/o3de-tiled-light-culling.jpg" alt="O3DE 的分块光源剔除：每个屏幕 tile 中的光源数量与被照亮的书房并排，旁边是剔除公式和所检查 tile 的深度分箱" width="49%">
   <img src="media/o3de-ggx-specular.jpg" alt="O3DE 的 GGX 高光：一个金属球及其 N、L、V、H 向量和高光波瓣，旁边是 D、G、F 公式及其数值" width="49%">
 </p>
 
