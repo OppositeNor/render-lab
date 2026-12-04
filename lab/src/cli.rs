@@ -536,6 +536,7 @@ pub struct App {
 
 /// Runs the command line; the binary's `main`.
 pub fn main(app: App) -> Result<()> {
+    crate::logger::init();
     // `--page`'s help lists the lab's features' pages too (src/feature/).
     let pages = format!(
         "{}\n\nThe viewer's features' pages: {}; and the pages of the packages' features.",
