@@ -151,6 +151,8 @@ enum Command {
         /// Also check labels and text for every scene beat of this timeline.
         #[arg(long)]
         timeline: Option<PathBuf>,
+        /// Where its files go: target/selftest in a checkout, else render-lab-selftest in the system's temporary
+        /// directory.
         #[arg(long)]
         work_dir: Option<PathBuf>,
         #[arg(long)]

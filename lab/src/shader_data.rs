@@ -685,9 +685,9 @@ pub fn schema(id: &str) -> Result<Option<&'static Schema>> {
 
 /// Writes the WGSL constants of every choice the investigations declare
 /// with a prefix (`Choices::wgsl_source`) to the package resource whose
-/// source is its `wgsl_file`: in the built package the lab reads, and in the
-/// source package's `build/` (git-ignored), where the next build's shader
-/// check finds it. Runs when the investigations load, before any shader is
+/// source is its `wgsl_file`: in the built package the lab reads, and, from a
+/// checkout, in the source package's `build/` (git-ignored), where the next
+/// build's shader check finds it. Runs when the investigations load, before any shader is
 /// composed; a file already up to date is left alone.
 pub fn write_choices(investigations: &[&'static dyn crate::investigation::Investigation]) {
     for investigation in investigations {
@@ -709,10 +709,10 @@ pub fn write_choices(investigations: &[&'static dyn crate::investigation::Invest
                 );
                 continue;
             };
-            for path in [
-                resource.path(),
-                crate::resources::root().join(resource.source()),
-            ] {
+            // The built package's copy, and the source package's where the root is a checkout.
+            let source = crate::resources::sources_dir()
+                .map(|_| crate::resources::root().join(resource.source()));
+            for path in std::iter::once(resource.path()).chain(source) {
                 if std::fs::read_to_string(&path).ok().as_deref() == Some(text.as_str()) {
                     continue;
                 }

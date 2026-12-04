@@ -64,7 +64,11 @@ pub(super) fn run(
             ffmpeg,
         } => {
             crate::script::runtime::set_strict(true);
-            let work_dir = work_dir.unwrap_or_else(|| manifest_dir.join("target/selftest"));
+            // A checkout's target/selftest, or a folder of the system's temporary directory outside a checkout.
+            let work_dir = work_dir.unwrap_or_else(|| match crate::resources::sources_dir() {
+                Some(_) => manifest_dir.join("target/selftest"),
+                None => std::env::temp_dir().join("render-lab-selftest"),
+            });
             let passed = chosen.selftest(&investigation::SelftestOptions {
                 report: report.clone(),
                 timeline,
