@@ -687,7 +687,8 @@ impl ProgramRuntime {
         }
     }
 
-    /// The consecutive dispatches of compute pass `pass` from command `i` of the schedule, in one compute pass;
+    /// The consecutive dispatches of compute pass `pass` from command `i` of the schedule, in one compute pass, or
+    /// one compute pass each where the pass reads one mip level of an image and writes another (`chains_mips`);
     /// `after` called once they are recorded. Where the commands after them start.
     fn record_dispatches(
         &self,

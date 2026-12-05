@@ -2,10 +2,15 @@
 //! the `log` facade, written to stderr. Warnings and errors by default;
 //! `RENDER_LAB_LOG` (`off`, `error`, `warn`, `info`, `debug`, `trace`) sets
 //! the level. A warning or error repeated word for word (a per-frame one) is
-//! written once.
+//! written once, among the last `SEEN` distinct ones. A line stderr cannot take
+//! (a pipe closed early) is dropped, not a panic in the crate that logged it.
 
 use std::collections::HashSet;
+use std::io::Write;
 use std::sync::Mutex;
+
+/// How many distinct warnings and errors are remembered before the record starts again.
+const SEEN: usize = 4096;
 
 struct Stderr {
     seen: Mutex<Option<HashSet<String>>>,
@@ -28,11 +33,17 @@ impl log::Log for Stderr {
         if record.level() <= log::Level::Warn {
             // Keep the warnings and errors written so far, and skip one already written.
             let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
-            if !seen.get_or_insert_with(HashSet::new).insert(line.clone()) {
+            let seen = seen.get_or_insert_with(HashSet::new);
+            if seen.contains(&line) {
                 return;
             }
+            if seen.len() >= SEEN {
+                // A full record starts again, so lines that differ each time (a frame number) cannot grow it.
+                seen.clear();
+            }
+            seen.insert(line.clone());
         }
-        eprintln!("{line}");
+        let _ = writeln!(std::io::stderr().lock(), "{line}");
     }
 
     fn flush(&self) {}
