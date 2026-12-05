@@ -151,8 +151,8 @@ enum Command {
         /// Also check labels and text for every scene beat of this timeline.
         #[arg(long)]
         timeline: Option<PathBuf>,
-        /// Where its files go: target/selftest in a checkout, else a new render-lab-selftest-<pid>-<random>
-        /// folder in the system's temporary directory, kept once its report is written.
+        /// Where its files go: target/selftest in a checkout, else a folder beside the report named after it
+        /// (`--report out/o3de.json`: out/o3de-selftest), used again by the next run with that report.
         #[arg(long)]
         work_dir: Option<PathBuf>,
         #[arg(long)]

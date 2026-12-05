@@ -3,35 +3,13 @@
 
 use super::*;
 
-/// A new folder in the system's temporary directory, `<prefix>-<process id>-<random>`, made by this call: a name
-/// already taken (another run's, another user's) is passed over for a fresh random one, so no other process's files
-/// share it, and no one can make its names in advance. On Unix only its owner may open it (mode 0700); on Windows
-/// the temporary directory is already the user's own.
-fn own_temp_dir(prefix: &str) -> Result<PathBuf> {
-    use std::hash::{BuildHasher, Hasher};
-    let temp = std::env::temp_dir();
-    #[cfg(unix)]
-    let builder = {
-        use std::os::unix::fs::DirBuilderExt;
-        let mut builder = std::fs::DirBuilder::new();
-        builder.mode(0o700);
-        builder
-    };
-    #[cfg(not(unix))]
-    let builder = std::fs::DirBuilder::new();
-    for _ in 0..100 {
-        // std's RandomState is seeded at random, so each attempt's name is one no one can predict.
-        let random = std::collections::hash_map::RandomState::new()
-            .build_hasher()
-            .finish();
-        let dir = temp.join(format!("{prefix}-{}-{random:016x}", std::process::id()));
-        match builder.create(&dir) {
-            Ok(()) => return Ok(dir),
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(e).with_context(|| format!("create {}", dir.display())),
-        }
-    }
-    bail!("no free {prefix} folder in {}", temp.display())
+/// The folder beside `report` named after it (`out/o3de.json`: `out/o3de-selftest`), where a selftest outside a
+/// checkout works: in the place the caller chose for the report, and the same folder again for the same report.
+fn beside_report(report: &Path) -> PathBuf {
+    let stem = report
+        .file_stem()
+        .map_or("report".into(), |s| s.to_string_lossy());
+    report.with_file_name(format!("{stem}-selftest"))
 }
 
 /// Runs `command` for the investigation `chosen`; `manifest_dir` is the lab's root.
@@ -136,25 +114,18 @@ fn selftest(
         unreachable!("selftest runs Command::Selftest")
     };
     crate::script::runtime::set_strict(true);
-    // A checkout's target/selftest, or outside a checkout a folder of this run's own.
-    let (work_dir, own) = match (work_dir, crate::resources::sources_dir()) {
-        (Some(dir), _) => (dir, false),
-        (None, Some(_)) => (manifest_dir.join("target/selftest"), false),
-        (None, None) => (own_temp_dir("render-lab-selftest")?, true),
+    // A checkout's target/selftest, or outside a checkout a folder beside the report.
+    let work_dir = match (work_dir, crate::resources::sources_dir()) {
+        (Some(dir), _) => dir,
+        (None, Some(_)) => manifest_dir.join("target/selftest"),
+        (None, None) => beside_report(&report),
     };
-    let result = chosen.selftest(&investigation::SelftestOptions {
+    let passed = chosen.selftest(&investigation::SelftestOptions {
         report: report.clone(),
         timeline,
         ffmpeg: ffmpeg.unwrap_or_else(|| record::default_ffmpeg(manifest_dir)),
-        work_dir: work_dir.clone(),
-    });
-    if result.is_err() && own {
-        // Stopped before its report: no report names the folder this run made, so it goes.
-        if let Err(e) = std::fs::remove_dir_all(&work_dir) {
-            eprintln!("selftest: could not remove {}: {e}", work_dir.display());
-        }
-    }
-    let passed = result?;
+        work_dir,
+    })?;
     if !passed {
         bail!("selftest failed; see {}", report.display());
     }
@@ -312,23 +283,15 @@ fn home_snapshot(options: &home::HomeOptions, page: &str, png: &Path) -> Result<
 
 #[cfg(test)]
 mod tests {
-    use super::own_temp_dir;
+    use super::beside_report;
+    use std::path::Path;
 
     #[test]
-    fn own_temp_dir_makes_a_new_private_folder_each_call() {
-        let prefix = "render-lab-own-temp-test";
-        let first = own_temp_dir(prefix).unwrap();
-        let second = own_temp_dir(prefix).unwrap();
-        assert_ne!(first, second);
-        assert!(first.is_dir() && second.is_dir());
-        #[cfg(unix)]
-        {
-            // Only its owner may open it.
-            use std::os::unix::fs::PermissionsExt;
-            let mode = std::fs::metadata(&first).unwrap().permissions().mode();
-            assert_eq!(mode & 0o777, 0o700, "{mode:o}");
-        }
-        std::fs::remove_dir(&first).unwrap();
-        std::fs::remove_dir(&second).unwrap();
+    fn beside_report_names_a_folder_after_the_report() {
+        assert_eq!(
+            beside_report(Path::new("out/o3de.json")),
+            Path::new("out/o3de-selftest")
+        );
+        assert_eq!(beside_report(Path::new("r.json")), Path::new("r-selftest"));
     }
 }
