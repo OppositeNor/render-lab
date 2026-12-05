@@ -54,8 +54,12 @@ selftest reproduces F1, F2, F4, F26, and F27); all of them are listed with their
 
 - The voxels are rasterized as the engine rasterizes them, on the GPU and in the CPU mirror alike: the room's
   meshes, in the three orthographic views, double-sided, without a depth test. Where two objects' fragments land in
-  one cell, the GPU keeps the last one to arrive and the CPU mirror the last in its loop order (24 of cascade 0's
-  3,097 solid cells differ in albedo; none in position or facing, which the selftest checks).
+  one cell, Godot keeps the last one to arrive; the GPU port (an atomic max, so the albedo image is R32Uint) and the
+  CPU mirror both keep the largest packed albedo word, so a still does not depend on scheduling (the selftest checks
+  position, albedo, and facing).
+- When the dynamic light pass relights only every Nth cell, Godot takes every Nth entry of the solid-cell list, whose
+  order the GPU's atomics decide; the GPU port takes the cells whose phase, `(x + 3y + 5z) % N`, is this frame's, so
+  the same cells are relit whatever the order. The CPU mirror and the light demonstration keep Godot's list order.
 - SDFGI follows a camera that stays at the room's centre; the viewer's camera only looks. The world is run 60 frames
   from creation at the default settings; the screen pass reads its maps.
 - The screen pass is evaluated per fragment of the scene pass, without the specular march below roughness 0.2.

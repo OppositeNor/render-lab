@@ -231,13 +231,13 @@ jobs:
         run: cargo build --release --locked
       - name: Build the change
         run: cargo build --release --locked
-      # The viewer's pages show SSR. Keep SDFGI report-only until its timeline midpoints are verified; the
-      # offscreen job checks the SDFGI room still separately. VoxelGI's bounds shows its measured bake time.
+      # The viewer's pages show SSR (its frames do not vary); VoxelGI's bounds demonstration shows its measured bake
+      # time. SDFGI's stills no longer vary between runs (issue #4); the offscreen job checks its room still after a different one.
       - name: Compare
         run: |
           python3 tools/frame_identity.py --base ../base/target/release/render-lab \
             --head target/release/render-lab --out frame-identity --prune $FRAMES_CHANGED \
-            --page-package godot_ssr --report-only godot_sdfgi \
+            --page-package godot_ssr \
             --ignore demo/godot_voxelgi/bounds@1180,222,1270,246
       # report.md is written last, when the comparison finished; without it, the artifact holds only what was drawn.
       - name: Summary

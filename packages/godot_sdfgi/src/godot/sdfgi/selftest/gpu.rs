@@ -471,8 +471,8 @@ fn voxelizer_cells(
     let cells = differ(&|i| cpu.albedo[i] & 1 == 1);
     let [only0, albedo0, facing0] = cascade0_differ(gpu0, cpu0);
     report.check(
-        "GPU voxelizer: cascade 3's solid cells and facing bits as the CPU's rasterizer of the same meshes gives them, its albedo but where objects meet; cascade 0's solid cells, albedo, and facing too",
-        solid == 0 && facing == 0 && albedo * 100 <= cells && gpu0.len() == cpu0.len() && only0 == 0 && facing0 == 0 && albedo0 * 100 <= cpu0.len(),
+        "GPU voxelizer: cascade 3's solid cells, albedo, and facing bits as the CPU's rasterizer of the same meshes gives them (both keep the largest albedo word where objects meet); cascade 0's too",
+        solid == 0 && facing == 0 && albedo == 0 && gpu0.len() == cpu0.len() && only0 == 0 && facing0 == 0 && albedo0 == 0,
         json!({"solid_cells": cells, "solid_differ": solid, "facing_differ": facing, "albedo_differ": albedo,
                "cascade0_cells": [gpu0.len(), cpu0.len()], "cascade0_only_one": only0, "cascade0_albedo_differ": albedo0, "cascade0_facing_differ": facing0}),
     );
