@@ -3,6 +3,21 @@
 
 use super::*;
 
+/// A new folder in the system's temporary directory, `<prefix>-<process id>-<n>`, made by this call: a name already
+/// taken (another run's, another user's) is passed over, so no other process's files share it.
+fn own_temp_dir(prefix: &str) -> Result<PathBuf> {
+    let temp = std::env::temp_dir();
+    for n in 0..1000 {
+        let dir = temp.join(format!("{prefix}-{}-{n}", std::process::id()));
+        match std::fs::create_dir(&dir) {
+            Ok(()) => return Ok(dir),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e).with_context(|| format!("create {}", dir.display())),
+        }
+    }
+    bail!("no free {prefix} folder in {}", temp.display())
+}
+
 /// Runs `command` for the investigation `chosen`; `manifest_dir` is the lab's root.
 pub(super) fn run(
     command: Command,
@@ -64,7 +79,12 @@ pub(super) fn run(
             ffmpeg,
         } => {
             crate::script::runtime::set_strict(true);
-            let work_dir = work_dir.unwrap_or_else(|| manifest_dir.join("target/selftest"));
+            // A checkout's target/selftest, or outside a checkout a folder of this run's own.
+            let work_dir = match (work_dir, crate::resources::sources_dir()) {
+                (Some(dir), _) => dir,
+                (None, Some(_)) => manifest_dir.join("target/selftest"),
+                (None, None) => own_temp_dir("render-lab-selftest")?,
+            };
             let passed = chosen.selftest(&investigation::SelftestOptions {
                 report: report.clone(),
                 timeline,
@@ -253,5 +273,21 @@ fn home_snapshot(options: &home::HomeOptions, page: &str, png: &Path) -> Result<
                 png,
             )
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::own_temp_dir;
+
+    #[test]
+    fn own_temp_dir_passes_over_a_taken_name() {
+        let prefix = "render-lab-own-temp-test";
+        let first = own_temp_dir(prefix).unwrap();
+        let second = own_temp_dir(prefix).unwrap();
+        assert_ne!(first, second);
+        assert!(first.is_dir() && second.is_dir());
+        std::fs::remove_dir(&first).unwrap();
+        std::fs::remove_dir(&second).unwrap();
     }
 }

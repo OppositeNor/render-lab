@@ -80,6 +80,8 @@ pub fn instance(display: Option<Box<dyn wgpu::wgt::WgpuHasDisplayHandle>>) -> wg
         None => wgpu::InstanceDescriptor::new_without_display_handle(),
     };
     desc.backends = wgpu::Backends::PRIMARY.with_env();
+    // `WGPU_VALIDATION=1` and `WGPU_DEBUG=1` turn on the API's validation (its messages go to the log, src/logger.rs).
+    desc.flags = desc.flags.with_env();
     wgpu::Instance::new(desc)
 }
 

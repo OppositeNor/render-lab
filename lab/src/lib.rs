@@ -58,6 +58,7 @@ pub mod knowledge;
 pub mod layered;
 pub mod layout;
 pub mod loading;
+pub mod logger;
 pub mod math;
 pub mod mesh;
 pub mod metrics;

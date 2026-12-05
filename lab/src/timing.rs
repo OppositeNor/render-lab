@@ -40,6 +40,15 @@ impl Span {
         }
     }
 
+    /// For one compute pass of several the span covers: the start in the first, the end in the last.
+    pub fn compute_span(&self, first: bool, last: bool) -> wgpu::ComputePassTimestampWrites<'_> {
+        wgpu::ComputePassTimestampWrites {
+            query_set: &self.set,
+            beginning_of_pass_write_index: first.then_some(self.begin),
+            end_of_pass_write_index: last.then_some(self.begin + 1),
+        }
+    }
+
     pub fn compute(&self) -> wgpu::ComputePassTimestampWrites<'_> {
         wgpu::ComputePassTimestampWrites {
             query_set: &self.set,

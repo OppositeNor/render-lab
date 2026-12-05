@@ -7,8 +7,8 @@
 //! group 3 its uses; group 3 of the scene pass holds `scene_uses`.
 
 use crate::investigation::{
-    Access, Element, ImageKind, PassKind, ProgramCommand, ProgramFrame, ProgramImage, ProgramUse,
-    SceneShading, ShadingProgram, Which,
+    Access, Element, ImageKind, PassKind, ProgramCommand, ProgramFrame, ProgramImage, ProgramPass,
+    ProgramUse, SceneShading, ShadingProgram, Which,
 };
 use std::collections::HashMap;
 use std::num::NonZeroU32;
@@ -710,48 +710,68 @@ impl ProgramRuntime {
             end += 1;
         }
         let span = timing.as_mut().and_then(|t| t.compute_writes(pass));
-        let mut cp = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-            label: Some(pass),
-            timestamp_writes: span.as_ref().map(|t| t.compute()),
-        });
-        cp.set_pipeline(pipeline);
-        cp.set_bind_group(0, bindings.frame, &[]);
-        cp.set_bind_group(1, bindings.shading, &[]);
-        for k in i..end {
-            match &s.commands[k] {
-                ProgramCommand::Dispatch {
-                    groups, instance, ..
-                } => {
-                    cp.set_bind_group(
-                        2,
-                        &self.params_group,
-                        &[(s.slots[k] * PARAMS_STRIDE) as u32],
-                    );
-                    cp.set_bind_group(3, &self.groups[p][*instance as usize], &[]);
-                    if groups.iter().all(|g| *g > 0) {
-                        cp.dispatch_workgroups(groups[0], groups[1], groups[2]);
-                    }
-                }
-                ProgramCommand::DispatchIndirect {
-                    buffer,
-                    offset,
-                    instance,
-                    ..
-                } => {
-                    cp.set_bind_group(
-                        2,
-                        &self.params_group,
-                        &[(s.slots[k] * PARAMS_STRIDE) as u32],
-                    );
-                    cp.set_bind_group(3, &self.groups[p][*instance as usize], &[]);
-                    cp.dispatch_workgroups_indirect(self.buffer(*buffer), *offset);
-                }
-                _ => unreachable!(),
+        // A pass that reads one mip level of an image and writes another gets a compute pass per dispatch; the
+        // others record all their dispatches in one.
+        let width = if chains_mips(&self.source.passes[p]) {
+            1
+        } else {
+            (end - i).max(1)
+        };
+        for start in (i..end).step_by(width) {
+            let run = start..(start + width).min(end);
+            // The span's start goes in the first compute pass and its end in the last; a pass between has neither.
+            let (first, last) = (run.start == i, run.end == end);
+            let mut cp = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some(pass),
+                timestamp_writes: span
+                    .as_ref()
+                    .filter(|_| first || last)
+                    .map(|t| t.compute_span(first, last)),
+            });
+            cp.set_pipeline(pipeline);
+            cp.set_bind_group(0, bindings.frame, &[]);
+            cp.set_bind_group(1, bindings.shading, &[]);
+            for k in run {
+                self.record_dispatch(&mut cp, s, k, p);
             }
         }
-        drop(cp);
         after(encoder, pass);
         end
+    }
+
+    /// Command `k` of the schedule, a dispatch of compute pass `p`, into `cp`: its parameters, its instance's
+    /// group, and its workgroups.
+    fn record_dispatch(&self, cp: &mut wgpu::ComputePass<'_>, s: &Schedule, k: usize, p: usize) {
+        match &s.commands[k] {
+            ProgramCommand::Dispatch {
+                groups, instance, ..
+            } => {
+                cp.set_bind_group(
+                    2,
+                    &self.params_group,
+                    &[(s.slots[k] * PARAMS_STRIDE) as u32],
+                );
+                cp.set_bind_group(3, &self.groups[p][*instance as usize], &[]);
+                if groups.iter().all(|g| *g > 0) {
+                    cp.dispatch_workgroups(groups[0], groups[1], groups[2]);
+                }
+            }
+            ProgramCommand::DispatchIndirect {
+                buffer,
+                offset,
+                instance,
+                ..
+            } => {
+                cp.set_bind_group(
+                    2,
+                    &self.params_group,
+                    &[(s.slots[k] * PARAMS_STRIDE) as u32],
+                );
+                cp.set_bind_group(3, &self.groups[p][*instance as usize], &[]);
+                cp.dispatch_workgroups_indirect(self.buffer(*buffer), *offset);
+            }
+            _ => unreachable!(),
+        }
     }
 
     /// The consecutive draws of raster pass `pass` from command `i` of the schedule, each a render pass into its
@@ -972,4 +992,17 @@ impl<'a> Schedule<'a> {
             .position(|p| p.name == name)
             .unwrap_or_else(|| panic!("a program has no pass `{name}`"))
     }
+}
+
+/// Whether `pass` reads one mip level of an image and writes another (`Which::Mip` uses of one image at two
+/// offsets). Within one compute pass, wgpu 30 binds the level a dispatch writes while it is still in the layout a
+/// read left it in (the Vulkan validation layer's VUID-vkCmdDraw-None-09600); with a compute pass per dispatch, it
+/// does not.
+fn chains_mips(pass: &ProgramPass) -> bool {
+    pass.uses.iter().any(|a| {
+        pass.uses.iter().any(|b| {
+            a.resource == b.resource
+                && matches!((a.which, b.which), (Which::Mip(x), Which::Mip(y)) if x != y)
+        })
+    })
 }
