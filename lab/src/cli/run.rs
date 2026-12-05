@@ -3,12 +3,18 @@
 
 use super::*;
 
-/// A new folder in the system's temporary directory, `<prefix>-<process id>-<n>`, made by this call: a name already
-/// taken (another run's, another user's) is passed over, so no other process's files share it.
+/// A new folder in the system's temporary directory, `<prefix>-<process id>-<random>`, made by this call: a name
+/// already taken (another run's, another user's) is passed over for a fresh random one, so no other process's files
+/// share it, and no one can make its names in advance.
 fn own_temp_dir(prefix: &str) -> Result<PathBuf> {
+    use std::hash::{BuildHasher, Hasher};
     let temp = std::env::temp_dir();
-    for n in 0..1000 {
-        let dir = temp.join(format!("{prefix}-{}-{n}", std::process::id()));
+    for _ in 0..100 {
+        // std's RandomState is seeded at random, so each attempt's name is one no one can predict.
+        let random = std::collections::hash_map::RandomState::new()
+            .build_hasher()
+            .finish();
+        let dir = temp.join(format!("{prefix}-{}-{random:016x}", std::process::id()));
         match std::fs::create_dir(&dir) {
             Ok(()) => return Ok(dir),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
@@ -72,31 +78,7 @@ pub(super) fn run(
             })
         }
         command @ Command::Render { .. } => render(command, manifest_dir),
-        Command::Selftest {
-            report,
-            timeline,
-            work_dir,
-            ffmpeg,
-        } => {
-            crate::script::runtime::set_strict(true);
-            // A checkout's target/selftest, or outside a checkout a folder of this run's own.
-            let work_dir = match (work_dir, crate::resources::sources_dir()) {
-                (Some(dir), _) => dir,
-                (None, Some(_)) => manifest_dir.join("target/selftest"),
-                (None, None) => own_temp_dir("render-lab-selftest")?,
-            };
-            let passed = chosen.selftest(&investigation::SelftestOptions {
-                report: report.clone(),
-                timeline,
-                ffmpeg: ffmpeg.unwrap_or_else(|| record::default_ffmpeg(manifest_dir)),
-                work_dir,
-            })?;
-            if !passed {
-                bail!("selftest failed; see {}", report.display());
-            }
-            eprintln!("selftest passed; report: {}", report.display());
-            Ok(())
-        }
+        command @ Command::Selftest { .. } => selftest(command, chosen, manifest_dir),
         Command::Lamlet(command) => {
             if let Err(e) = lamlet(command, Some(chosen)) {
                 eprintln!("{}", e.trim_end());
@@ -126,6 +108,46 @@ pub(super) fn run(
         }
         command => report(command, chosen),
     }
+}
+
+/// Runs `command` (`Command::Selftest`) for `chosen`; `manifest_dir` is the lab's root.
+fn selftest(
+    command: Command,
+    chosen: &'static dyn Investigation,
+    manifest_dir: &Path,
+) -> Result<()> {
+    let Command::Selftest {
+        report,
+        timeline,
+        work_dir,
+        ffmpeg,
+    } = command
+    else {
+        unreachable!("selftest runs Command::Selftest")
+    };
+    crate::script::runtime::set_strict(true);
+    // A checkout's target/selftest, or outside a checkout a folder of this run's own.
+    let (work_dir, own) = match (work_dir, crate::resources::sources_dir()) {
+        (Some(dir), _) => (dir, false),
+        (None, Some(_)) => (manifest_dir.join("target/selftest"), false),
+        (None, None) => (own_temp_dir("render-lab-selftest")?, true),
+    };
+    let result = chosen.selftest(&investigation::SelftestOptions {
+        report: report.clone(),
+        timeline,
+        ffmpeg: ffmpeg.unwrap_or_else(|| record::default_ffmpeg(manifest_dir)),
+        work_dir: work_dir.clone(),
+    });
+    if result.is_err() && own {
+        // Stopped before its report: no report names the folder this run made, so it goes.
+        let _ = std::fs::remove_dir_all(&work_dir);
+    }
+    let passed = result?;
+    if !passed {
+        bail!("selftest failed; see {}", report.display());
+    }
+    eprintln!("selftest passed; report: {}", report.display());
+    Ok(())
 }
 
 /// `render`: records a timeline, frame by frame, to a video and/or snapshots.
@@ -281,7 +303,7 @@ mod tests {
     use super::own_temp_dir;
 
     #[test]
-    fn own_temp_dir_passes_over_a_taken_name() {
+    fn own_temp_dir_makes_a_new_folder_each_call() {
         let prefix = "render-lab-own-temp-test";
         let first = own_temp_dir(prefix).unwrap();
         let second = own_temp_dir(prefix).unwrap();
