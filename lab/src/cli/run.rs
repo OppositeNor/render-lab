@@ -5,17 +5,27 @@ use super::*;
 
 /// A new folder in the system's temporary directory, `<prefix>-<process id>-<random>`, made by this call: a name
 /// already taken (another run's, another user's) is passed over for a fresh random one, so no other process's files
-/// share it, and no one can make its names in advance.
+/// share it, and no one can make its names in advance. On Unix only its owner may open it (mode 0700); on Windows
+/// the temporary directory is already the user's own.
 fn own_temp_dir(prefix: &str) -> Result<PathBuf> {
     use std::hash::{BuildHasher, Hasher};
     let temp = std::env::temp_dir();
+    #[cfg(unix)]
+    let builder = {
+        use std::os::unix::fs::DirBuilderExt;
+        let mut builder = std::fs::DirBuilder::new();
+        builder.mode(0o700);
+        builder
+    };
+    #[cfg(not(unix))]
+    let builder = std::fs::DirBuilder::new();
     for _ in 0..100 {
         // std's RandomState is seeded at random, so each attempt's name is one no one can predict.
         let random = std::collections::hash_map::RandomState::new()
             .build_hasher()
             .finish();
         let dir = temp.join(format!("{prefix}-{}-{random:016x}", std::process::id()));
-        match std::fs::create_dir(&dir) {
+        match builder.create(&dir) {
             Ok(()) => return Ok(dir),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(e).with_context(|| format!("create {}", dir.display())),
@@ -140,7 +150,9 @@ fn selftest(
     });
     if result.is_err() && own {
         // Stopped before its report: no report names the folder this run made, so it goes.
-        let _ = std::fs::remove_dir_all(&work_dir);
+        if let Err(e) = std::fs::remove_dir_all(&work_dir) {
+            eprintln!("selftest: could not remove {}: {e}", work_dir.display());
+        }
     }
     let passed = result?;
     if !passed {
@@ -303,12 +315,19 @@ mod tests {
     use super::own_temp_dir;
 
     #[test]
-    fn own_temp_dir_makes_a_new_folder_each_call() {
+    fn own_temp_dir_makes_a_new_private_folder_each_call() {
         let prefix = "render-lab-own-temp-test";
         let first = own_temp_dir(prefix).unwrap();
         let second = own_temp_dir(prefix).unwrap();
         assert_ne!(first, second);
         assert!(first.is_dir() && second.is_dir());
+        #[cfg(unix)]
+        {
+            // Only its owner may open it.
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&first).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o700, "{mode:o}");
+        }
         std::fs::remove_dir(&first).unwrap();
         std::fs::remove_dir(&second).unwrap();
     }
