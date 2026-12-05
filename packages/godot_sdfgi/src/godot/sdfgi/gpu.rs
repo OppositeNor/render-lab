@@ -1,5 +1,5 @@
 //! Godot's SDFGI as it runs on the GPU (story research.md, sections 11 to 18):
-//! its resources at the engine's formats and sizes (`SDFGI::create`,
+//! its resources at the engine's formats and sizes unless noted (`SDFGI::create`,
 //! gi.cpp:414-1129), its passes (the voxelizer's three raster passes, the
 //! pre-process's compute chain, the light, the probes), and a plan that
 //! records them each frame in the engine's order (`_update_sdfgi`,
@@ -20,6 +20,9 @@
 //! snapshot, the first frame, a recorded beat's first frame) is first
 //! converged for `CONVERGED_FRAMES` frames, so a still shows what a running
 //! game shows.
+//! For reproducible lighting, overlapping fragments keep the largest packed
+//! albedo word (in R32Uint for atomics), and staggered dynamic relighting
+//! assigns cells to phases by position instead of their compacted index.
 //!
 //! Ported from Godot Engine (MIT; Copyright (c) 2014-present Godot Engine
 //! contributors, Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur).
@@ -175,7 +178,7 @@ impl Plan {
             });
         }
         out.push(Self::screen_data(cascades, camera));
-        // update_light (gi.cpp:1249-1309): every cell of a rebuilt cascade, else every Nth.
+        // update_light (gi.cpp:1249-1309): every cell of a rebuilt cascade, else one phase per frame.
         let every = s.frames_to_update_light as u32;
         for c in 0..n {
             out.push(ProgramCommand::Copy {
@@ -185,7 +188,7 @@ impl Plan {
             });
         }
         for c in 0..n {
-            // Every cell of a rebuilt cascade, else every Nth in turn.
+            // Every cell of a rebuilt cascade, else one phase of the spatial partition.
             let (offset, increment) = if self.lights_dirty[c] || every <= 1 {
                 (0, 1)
             } else {

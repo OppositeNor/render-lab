@@ -71,7 +71,7 @@ fn sdfgiSignI(v: vec3<i32>) -> vec3<i32> {
 // one thread each (an indirect dispatch over the old list), written back into
 // the working images at their scrolled position.
 
-@group(3) @binding(1) var gScrollAlbedo: texture_storage_3d<r16uint, write>;
+@group(3) @binding(1) var gScrollAlbedo: texture_storage_3d<r32uint, write>;
 @group(3) @binding(2) var gScrollFacing: texture_storage_3d<r32uint, write>;
 @group(3) @binding(3) var gScrollLight: texture_storage_3d<r32uint, write>;
 @group(3) @binding(4) var gScrollLightAniso: texture_storage_3d<r32uint, write>;

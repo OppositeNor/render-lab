@@ -34,7 +34,7 @@ name = "sdfgiVoxelize"
 vertex = "sdfgiVoxelizeVS"
 fragment = "sdfgiVoxelizeFS"
 uses = [
-    { binding = 1, resource = "renderAlbedo", access = "write" },
+    { binding = 1, resource = "renderAlbedo", access = "atomic" },
     { binding = 2, resource = "renderEmission", access = "write" },
     { binding = 3, resource = "renderEmissionAniso", access = "write" },
     { binding = 4, resource = "renderGeomFacing", access = "atomic" },
@@ -336,7 +336,8 @@ scene-uses = [
 name = "renderAlbedo"
 kind = "3d"
 size = [128, 128, 128]
-format = "r16uint"
+# The RGB555 + solid word still uses 16 bits; wgpu texture atomics require r32uint.
+format = "r32uint"
 
 [[program.image]]
 name = "renderEmission"
