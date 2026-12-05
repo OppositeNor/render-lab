@@ -3448,6 +3448,7 @@ dependencies = [
  "lamlet-present",
  "libc",
  "libloading",
+ "log",
  "mitex",
  "mitex-spec-gen",
  "naga",

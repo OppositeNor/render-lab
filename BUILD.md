@@ -9,6 +9,9 @@ Paths and commands are relative to the repository root.
 Rust 1.100 or newer and a GPU driver with Vulkan (on Windows, Direct3D 12 also works; on macOS, Metal). wgpu picks
 the API; `WGPU_BACKEND` (`vulkan`, `dx12`, `metal`) chooses one. The shaders are WGSL, so no shader SDK is needed.
 
+What wgpu and the other crates report goes to stderr: warnings and errors by default; `RENDER_LAB_LOG` (`off`,
+`error`, `warn`, `info`, `debug`, `trace`) sets the level. Include that output when reporting a crash.
+
 ## Build from a checkout
 
 A normal build fetches the locked dependencies and builds the binary, shared lab, and public package libraries:

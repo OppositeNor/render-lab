@@ -8,6 +8,8 @@
 
 Rust 1.100 或更新版本，以及支持 Vulkan 的 GPU 驱动（Windows 上也可用 Direct3D 12，macOS 上用 Metal）。由 wgpu 选择图形 API；`WGPU_BACKEND`（`vulkan`、`dx12`、`metal`）可指定其一。着色器是 WGSL，因此不需要着色器 SDK。
 
+wgpu 等依赖库报告的信息写到 stderr：默认只有警告和错误；`RENDER_LAB_LOG`（`off`、`error`、`warn`、`info`、`debug`、`trace`）设置级别。报告崩溃时请附上这些输出。
+
 ## 从源码构建
 
 普通构建会获取锁定的依赖，并构建二进制程序、共享实验室及公开包的库：
