@@ -1,4 +1,4 @@
-$[Import* std]$[Import* content]
+$[Import* std]$[Import* content]$[Import* present]$[Import* render_lab]
 # ReSTIR 如何照亮一个多光源的房间 {#video subtitle="Bitterli 等人 2020，时空 reservoir 重采样，按论文实现" locale=zh-CN glossary="ReSTIR, RIS, reservoir, MIS, GPU, PDF, R2, SLLN"}
 
 ## 论文及其问题 {#c1 summary="论文、它要解决的问题、它的解法，以及它的贡献。"}
@@ -173,7 +173,7 @@ ReSTIR 本身建立在两个更早的思想之上，即重采样重要性采样�
 
 ### P 的灯上的重要性采样 {#c2-is-math}
 
-为了估计 P 处的光，渲染器抽取一个光源样本，也就是某盏灯上的一个点。
+为了估计 P 处的光，渲染器${overTextAt 1 "抽取一个光源样本，也就是某盏灯上的一个点"}。
 
 估计值是这个样本带来的光 f，除以抽到它的概率 p，${math f"{\frac{f(x)}{p(x)}}"}。
 
@@ -345,7 +345,7 @@ P 的第一个候选到来时，reservoir 就留下它。
 
 第三个候选的概率更小，它的随机数落在了概率之外，于是 reservoir 留下第二个。
 
-其余五个候选也这样一个接一个地流过 reservoir。
+${overTextAt 1 "其余五个候选也这样一个接一个地流过 reservoir"}。
 
 最后，每个候选被留下的概率都与它的权重成正比，这正是 RIS 所需要的。
 
@@ -645,7 +645,7 @@ reservoir 仍保留 M，也就是它代表的候选数。
 
 一半候选来自均匀分布，它在每个位置抽到的机会都一样。
 
-另一半候选来自阶跃分布，它只覆盖范围的左半边。
+${overTextAt 1 "另一半候选来自阶跃分布"}，${overTextAt 2 "它只覆盖范围的左半边"}。
 
 粗线表示 W 在各处应有的值。
 
@@ -693,7 +693,7 @@ reservoir 仍保留 M，也就是它代表的候选数。
 
 这个权重叫平衡启发式，来自第二章说的多重重要性采样，也就是把几种抽样方式混合起来。
 
-用了它，两条线一致，W 也保持稳定。
+用了它，两条线一致，${overTextAt 1 "W 也保持稳定"}。
 
 Talbot 等人最初提出的 RIS，在这里用另一种权重，即目标除以所有分布的概率之和。
 
