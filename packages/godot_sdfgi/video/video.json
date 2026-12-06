@@ -63,7 +63,8 @@
         "The screen pass is evaluated per fragment of the scene pass, not as a compute pass over the depth and normal buffers, and without the specular march below roughness 0.2.",
         "The room's ceiling panel stands for a dynamic AreaLight3D of its size (range 10 m, attenuation 2) with its energy chosen so Godot's forward pass would match the lab's direct light; its mesh is left out of the voxels.",
         "Textures are sampled with full-precision weights; the probes' sky is the lab's environment at full resolution where Godot reads mip 2; hashf3's sin is evaluated in f32 on the CPU, so a probe's ray rotation differs from a GPU's.",
-        "Occlusion is recomputed over the whole cascade after a scroll, where Godot recomputes only the windows a new slab touches."
+        "Occlusion is recomputed over the whole cascade after a scroll, where Godot recomputes only the windows a new slab touches.",
+        "Where the dynamic light pass relights only every Nth cell, the GPU port picks the cells by a phase of their position, (x + 3y + 5z) mod N, where Godot takes every Nth entry of a list whose order the GPU's atomics decide; a cell two objects share keeps the larger packed albedo word, not the last one written."
       ]
     },
     "zh-CN": {
@@ -87,7 +88,8 @@
         "屏幕渲染阶段在场景阶段的每个片元上计算，而不是作为计算阶段读取深度和法线缓冲；也不包含粗糙度低于 0.2 时的高光步进。",
         "书房天花板面板代表一个尺寸相同的动态 AreaLight3D（范围 10 m，衰减 2）。选择其能量，使 Godot 前向阶段的直接光与实验室结果一致；面板网格不参与体素化。",
         "纹理采样使用全精度权重。探针采样实验室的全分辨率天空环境，而 Godot 读取 mip 2；hashf3 的 sin 在 CPU 上以 f32 计算，因此探针光线旋转与 GPU 不同。",
-        "级联滚动后，实验室会在整个级联上重新计算遮蔽；Godot 只重算新区域涉及的窗口。"
+        "级联滚动后，实验室会在整个级联上重新计算遮蔽；Godot 只重算新区域涉及的窗口。",
+        "动态光照阶段每帧只重新照亮每 N 个单元格中的一个时，GPU 移植按单元格位置的相位 (x + 3y + 5z) mod N 选取；Godot 则取列表中的每第 N 项，而列表顺序由 GPU 的原子操作决定。两个物体共用的单元格保留较大的打包反照率值，而不是最后写入的值。"
       ]
     }
   },

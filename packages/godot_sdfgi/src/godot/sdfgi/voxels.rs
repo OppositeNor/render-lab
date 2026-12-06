@@ -134,7 +134,8 @@ fn write_fragment(
     // Albedo as 5 bits a channel, above the solid bit.
     let q = |c: f32| ((c * 31.0) as u32).min(31);
     let albedo16 = 0x1 | (q(albedo.x) << 11) | (q(albedo.y) << 6) | (q(albedo.z) << 1);
-    voxels.albedo[i] = albedo16 as u16;
+    // Match the lab GPU voxelizer's order-independent choice where fragments overlap.
+    voxels.albedo[i] = voxels.albedo[i].max(albedo16 as u16);
     let mut closest = -1e20;
     let mut facing_bits = 0;
     for (k, dir) in ANISO_DIR.iter().enumerate() {

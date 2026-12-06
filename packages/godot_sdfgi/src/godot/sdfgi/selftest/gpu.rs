@@ -17,6 +17,7 @@ pub(super) fn check_screen_pass(
     let still = still_timeline(640, 360);
     renderer.render_frame(request(&shot::for_demo(Demo::Room), &still), None);
     gpu_passes(&mut *report, &renderer);
+    check_still_identity(report, &mut renderer, &still);
     check_screen_samples(report, &mut renderer)?;
 
     check_light_pass(report, &mut renderer)?;
@@ -68,6 +69,37 @@ pub(super) fn check_screen_pass(
         report.check("every scene beat of the timeline: text >= 24 px, labels inside and apart, listings and readouts fit", problems.is_empty() && beats > 0, json!({"timeline": path, "sceneBeats": beats, "problems": problems}));
     }
     Ok(())
+}
+
+/// A nearby predecessor must not change either the relit cells or the final pixels of a still.
+fn check_still_identity(
+    report: &mut Report,
+    renderer: &mut lab::renderer::Renderer,
+    still: &lab::shot::Timeline,
+) {
+    use lab::readback::{read_rgba, readback_buffer};
+
+    let state = shot::for_demo(Demo::Room);
+    let mut predecessor = state.clone();
+    predecessor.camera.target[0] += 0.125;
+    let size = [still.width, still.height];
+    let buffer = readback_buffer(&renderer.gpu.device, size[0], size[1]);
+    let capture = |renderer: &mut lab::renderer::Renderer| {
+        renderer.render_frame(request(&state, still), Some(&buffer));
+        let pixels = read_rgba(&renderer.gpu.device, &renderer.gpu.queue, &buffer, size);
+        let (light, _) = renderer
+            .read_program("lightData", 0)
+            .expect("cascade 0 light");
+        (pixels, light)
+    };
+    let (first, first_light) = capture(renderer);
+    renderer.render_frame(request(&predecessor, still), None);
+    let (second, second_light) = capture(renderer);
+    report.check(
+        "standalone still: identical pixels and cascade 0 light after a different predecessor",
+        first == second && first_light == second_light,
+        json!({"pixels_match": first == second, "light_match": first_light == second_light}),
+    );
 }
 
 /// Points on the room's surfaces (floor, walls, sphere top), near and far from cascade 0's edge: the screen
@@ -439,8 +471,8 @@ fn voxelizer_cells(
     let cells = differ(&|i| cpu.albedo[i] & 1 == 1);
     let [only0, albedo0, facing0] = cascade0_differ(gpu0, cpu0);
     report.check(
-        "GPU voxelizer: cascade 3's solid cells and facing bits as the CPU's rasterizer of the same meshes gives them, its albedo but where objects meet; cascade 0's solid cells, albedo, and facing too",
-        solid == 0 && facing == 0 && albedo * 100 <= cells && gpu0.len() == cpu0.len() && only0 == 0 && facing0 == 0 && albedo0 * 100 <= cpu0.len(),
+        "GPU voxelizer: cascade 3's solid cells, albedo, and facing bits as the CPU's rasterizer of the same meshes gives them (both keep the largest albedo word where objects meet); cascade 0's too",
+        solid == 0 && facing == 0 && albedo == 0 && gpu0.len() == cpu0.len() && only0 == 0 && facing0 == 0 && albedo0 == 0,
         json!({"solid_cells": cells, "solid_differ": solid, "facing_differ": facing, "albedo_differ": albedo,
                "cascade0_cells": [gpu0.len(), cpu0.len()], "cascade0_only_one": only0, "cascade0_albedo_differ": albedo0, "cascade0_facing_differ": facing0}),
     );
@@ -492,9 +524,9 @@ fn gpu_passes(report: &mut Report, renderer: &lab::renderer::Renderer) {
             .map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]))
             .collect()
     };
-    let albedo: Vec<u16> = read("renderAlbedo")
-        .chunks(2)
-        .map(|c| u16::from_le_bytes([c[0], c[1]]))
+    let albedo: Vec<u16> = u32s(read("renderAlbedo"))
+        .into_iter()
+        .map(|word| word as u16)
         .collect();
     let voxels = voxels::RenderVoxels {
         albedo,

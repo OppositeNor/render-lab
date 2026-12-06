@@ -21,7 +21,7 @@
 // offset in cells, [4..6] its size in cells, [7..9] its world box's corner,
 // [10..12] its size (real metres, gi.cpp:1463-1504).
 
-@group(3) @binding(1) var gVoxAlbedo: texture_storage_3d<r16uint, write>;
+@group(3) @binding(1) var gVoxAlbedo: texture_storage_3d<r32uint, atomic>;
 @group(3) @binding(2) var gVoxEmission: texture_storage_3d<r32uint, write>;
 @group(3) @binding(3) var gVoxEmissionAniso: texture_storage_3d<r32uint, write>;
 @group(3) @binding(4) var gVoxFacing: texture_storage_3d<r32uint, atomic>;
@@ -127,7 +127,8 @@ fn sdfgiVoxelizeFS(input: SdfgiVoxelVaryings) -> @location(0) vec4<f32> {
     albedo16 |= min(u32(albedo.r * 31.0), 31u) << 11u;
     albedo16 |= min(u32(albedo.g * 31.0), 31u) << 6u;
     albedo16 |= min(u32(albedo.b * 31.0), 31u) << 1u;
-    textureStore(gVoxAlbedo, gridPos, vec4<u32>(albedo16));
+    // Where fragments share a voxel, keep the largest packed RGB555 word, not the last scheduled write.
+    textureAtomicMax(gVoxAlbedo, gridPos, albedo16);
 
     // :2919-2943, the face the normal points most along, OR-ed in.
     var facingBits = 0u;
@@ -169,6 +170,7 @@ fn sdfgiVoxelizeFS(input: SdfgiVoxelVaryings) -> @location(0) vec4<f32> {
 // max_cascades, [1] cascade, [2] light_count, [3] process_offset, [4]
 // process_increment, [5] bounce_feedback, [6] y_mult, [7] use_occlusion
 // (sdfgi_direct_light.glsl:94-108; grid_size 128, probe_axis_size 17).
+// Dynamic light uses offset and increment as phase and period.
 
 @group(3) @binding(1) var gDlSdf: binding_array<texture_3d<f32>, 4>;
 @group(3) @binding(2) var gDlSampler: sampler;
@@ -397,11 +399,19 @@ fn sdfgiDlStart(index: u32, v: SdfgiProcessVoxel) -> SdfgiDlCell {
 
 @compute @workgroup_size(64, 1, 1)
 fn sdfgiDynamicLightCS(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let voxelIndex = sdfgiDlCellIndex(gid.x);
+    let voxelIndex = gid.x;
     if (voxelIndex >= gDlDispatch.totalCount) {
         return;
     }
-    var cell = sdfgiDlStart(voxelIndex, gDlCells[voxelIndex]);
+    let voxel = gDlCells[voxelIndex];
+    // STORE's atomic compaction can reorder the list. Assign each cell to a
+    // relight phase by position, so that order cannot change probe feedback.
+    let p = (vec3<u32>(voxel.position) >> vec3<u32>(0u, 7u, 14u)) & vec3<u32>(0x7Fu);
+    let phase = (p.x + 3u * p.y + 5u * p.z) % sdfgiParam(4u);
+    if (phase != sdfgiParam(3u)) {
+        return;
+    }
+    var cell = sdfgiDlStart(voxelIndex, voxel);
     let cascade = sdfgiParam(1u);
     let bounceFeedback = sdfgiParamF(5u);
     let useOcclusion = sdfgiParam(7u) != 0u;
