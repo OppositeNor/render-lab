@@ -1,0 +1,57 @@
+# The related work (chapter 2; the paper's §1-2, p2-6): the foundations DDGI is made of, and the other approaches.
+
+[[node]]
+id = "FOUNDATIONS"
+title-text = "diagram-related-foundations"
+
+[[node.row]]
+id = "PROBES"
+label-text = "diagram-related-probes"
+
+[[node.row]]
+id = "LFP"
+label-text = "diagram-related-lfp"
+
+[[node.row]]
+id = "OCT"
+label-text = "diagram-related-oct"
+
+[[node.row]]
+id = "VSM"
+label-text = "diagram-related-vsm"
+
+[[node]]
+id = "OTHERS"
+title-text = "diagram-related-others"
+dashed = true
+
+[[node.row]]
+id = "PROXIES"
+label-text = "diagram-related-proxies"
+
+[[node.row]]
+id = "SCREEN"
+label-text = "diagram-related-screen"
+
+[[node.row]]
+id = "VOXEL"
+label-text = "diagram-related-voxel"
+
+[[node.row]]
+id = "SPARSE"
+label-text = "diagram-related-sparse"
+
+[[node]]
+id = "DDGI"
+title-text = "diagram-related-ddgi"
+
+[[edge]]
+from = "FOUNDATIONS"
+to = "DDGI"
+label-text = "diagram-related-builds"
+
+[[edge]]
+from = "OTHERS"
+to = "DDGI"
+label-text = "diagram-related-compares"
+dotted = true

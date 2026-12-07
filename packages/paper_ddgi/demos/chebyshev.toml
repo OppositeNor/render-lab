@@ -1,0 +1,19 @@
+# Chebyshev's test (§5.2; Donnelly and Lauritzen 2006, Eq. 5) on one distance texel: its rays' distances, their
+# mean and spread, a receiver at t, and the bound beside the true share; a math scene (script/chebyshev.lam) shown in
+# place of the room.
+
+key = "chebyshev"
+title-text = "shot-chebyshev_title"
+tab-text = "shot-chebyshev"
+hint-text = "investigation-demo_hint"
+scene = "paper_ddgi.scene/ddgi-room"
+resets-camera = true
+math = "chebyshevMath"
+clips = ["chebyshevSteps"]
+
+[camera]
+target = [0.0, 1.0, -0.2]
+yaw = 22.0
+pitch = 24.0
+distance = 7.2
+fov = 55.0

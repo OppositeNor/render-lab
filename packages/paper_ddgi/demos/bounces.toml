@@ -1,0 +1,19 @@
+# Bounces (§5.3): with the probe rays' surfels lit by last frame's probes, light gains a bounce every frame.
+
+key = "bounces"
+title-text = "shot-bounces_title"
+tab-text = "shot-bounces"
+hint-text = "investigation-demo_hint"
+scene = "paper_ddgi.scene/ddgi-room"
+listing = "frame"
+resets-camera = true
+
+[camera]
+target = [0.0, 1.0, -0.2]
+yaw = 22.0
+pitch = 24.0
+distance = 7.2
+fov = 55.0
+
+[params]
+ddgiMultiBounce = 0

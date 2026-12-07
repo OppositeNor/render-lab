@@ -1,0 +1,68 @@
+# The architecture map (§4, p8; Fig. 4, p15): the passes of one frame, and the probes feeding the next frame's
+# surfels.
+
+[[node]]
+id = "TRACE"
+title-text = "diagram-map-trace"
+
+[[node.row]]
+id = "TRACE-N"
+label-text = "diagram-map-trace-n"
+
+[[node]]
+id = "SHADE"
+title-text = "diagram-map-shade"
+
+[[node.row]]
+id = "SHADE-WHAT"
+label-text = "diagram-map-shade-what"
+
+[[node]]
+id = "UPDATE"
+title-text = "diagram-map-update"
+
+[[node.row]]
+id = "UPDATE-WHAT"
+label-text = "diagram-map-update-what"
+
+[[node]]
+id = "ATLAS"
+title-text = "diagram-map-atlas"
+
+[[node.row]]
+id = "ATLAS-IRR"
+label-text = "diagram-map-atlas-irr"
+
+[[node.row]]
+id = "ATLAS-DIST"
+label-text = "diagram-map-atlas-dist"
+
+[[node]]
+id = "QUERY"
+title-text = "diagram-map-query"
+
+[[node.row]]
+id = "QUERY-WHAT"
+label-text = "diagram-map-query-what"
+
+[[edge]]
+from = "TRACE"
+to = "SHADE"
+
+[[edge]]
+from = "SHADE"
+to = "UPDATE"
+
+[[edge]]
+from = "UPDATE"
+to = "ATLAS"
+
+[[edge]]
+from = "ATLAS"
+to = "QUERY"
+
+[[edge]]
+from = "ATLAS"
+to = "SHADE"
+label-text = "diagram-map-next"
+dotted = true

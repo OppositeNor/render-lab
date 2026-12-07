@@ -1,0 +1,25 @@
+# The query's weights (§5.2, Fig. 6) at one point: its eight probes, each linked as thick as its share.
+
+key = "weights"
+title-text = "shot-weights_title"
+tab-text = "shot-weights"
+hint-text = "investigation-demo_hint"
+scene = "paper_ddgi.scene/ddgi-room"
+listing = "query"
+resets-camera = true
+
+[camera]
+target = [-1.35, 0.7, -1.05]
+yaw = 30.0
+pitch = 26.0
+distance = 3.4
+fov = 55.0
+
+[params]
+# X on the sphere, inside its cell (the lowest probes stand 0.3 m above the floor); probe 66 is inside the sphere.
+ddgiPointX = -1.272
+ddgiPointY = 0.724
+ddgiPointZ = -1.026
+ddgiNormalX = 0.508
+ddgiNormalY = 0.609
+ddgiNormalZ = 0.609

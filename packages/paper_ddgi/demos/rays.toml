@@ -1,0 +1,19 @@
+# The probe rays (§4.2): the followed probe's rays this frame, each to its surfel, and the surfel image.
+
+key = "rays"
+title-text = "shot-rays_title"
+tab-text = "shot-rays"
+hint-text = "investigation-demo_hint"
+scene = "paper_ddgi.scene/ddgi-room"
+listing = "frame"
+resets-camera = true
+
+[camera]
+target = [0.4, 1.0, 0.3]
+yaw = 24.0
+pitch = 18.0
+distance = 4.6
+fov = 55.0
+
+[params]
+ddgiProbe = 140

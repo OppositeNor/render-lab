@@ -1,10 +1,10 @@
 """Checks of a finished build, written to verification-report.json and .md:
 the file's format and length against the timeline, chapters against their
 budgets, a full decode, audio levels, captions, the render report's text and
-labels, the diagrams' label size, the engine checkout's commit, every
-relative link, the lab's selftest and layouts, and, for zh-CN, that the
-edition speaks its own narration over the English edition's shots and leaves
-the English edition's files as they were.
+labels, the diagrams' label size, the engine checkout's commit (or the code
+archive's SHA-256), every relative link, the lab's selftest and layouts, and,
+for zh-CN, that the edition speaks its own narration over the English
+edition's shots and leaves the English edition's files as they were.
 """
 from __future__ import annotations
 
@@ -132,6 +132,10 @@ def verify(cfg: Config, env: Environment, board: Json, index: Json, timeline: Js
     if index.get('engine', {}).get('commit'):
         commit = run(['git', '-C', cfg.checkout(index), 'rev-parse', 'HEAD']).strip()
         check('engine checkout is the recorded commit', commit == index['engine']['commit'], {'checkout': commit, 'recorded': index['engine']['commit']})
+    elif index.get('engine', {}).get('archive'):
+        # Code that came as an archive (a paper's supplement): the archive in the checkout's folder, by its SHA-256.
+        digest = sha256(cfg.checkout(index) / index['engine']['archive'])
+        check('the code is the recorded archive', digest == index['engine']['sha256'], {'archive': digest, 'recorded': index['engine']['sha256']})
     if cfg.zh():
         verify_zh(cfg, check)
     # The selftest must have run with this timeline and passed.

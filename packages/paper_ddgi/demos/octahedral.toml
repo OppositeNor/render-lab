@@ -1,0 +1,20 @@
+# The octahedral map (Cigolle et al. 2014): the sphere of directions pressed onto the octahedron and unfolded into the square.
+
+key = "octahedral"
+title-text = "shot-octahedral_title"
+tab-text = "shot-octahedral"
+hint-text = "investigation-demo_hint"
+scene = "paper_ddgi.scene/ddgi-room"
+listing = "update"
+resets-camera = true
+
+[camera]
+target = [0.39, 1.1, 0.39]
+yaw = 10.0
+pitch = 12.0
+distance = 2.4
+fov = 55.0
+
+[params]
+ddgiProbe = 140
+ddgiIndirect = 1

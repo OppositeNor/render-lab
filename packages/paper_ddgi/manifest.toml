@@ -1,0 +1,24 @@
+# The DDGI investigation's package (its code is src/paper/ddgi, which names it with `Investigation::package`): a
+# demonstration of Majercik et al. 2019's method, read from the paper and its supplemental reference code. Its text,
+# citation index, pseudo-code listings, demonstrations, scene, and narrated video.
+
+name = "paper_ddgi"
+author = "OppositeNor"
+license = "MIT"
+import = ["render_lab"]
+# Its code (src/, Cargo.toml): the library the lab opens, and its negotiation
+# function, which hands the lab the package's investigations (lab/src/plugin.rs).
+library = "paper_ddgi"
+negotiate = "paper_ddgi_negotiate"
+export = []
+
+# The line shown after the paper's name and venue (src/packages.rs).
+credit-text = "notice-credit"
+# The homepage folder its investigation is in (lab/src/packages/fields.rs).
+field = "render_lab.computer-graphics"
+# Where its narration package (paper_ddgi_narration) is published: the homepage offers to download it when it is missing.
+narration-url = "https://github.com/OppositeNor/render-lab/releases/download/v{version}/paper_ddgi_narration-v{version}.zip"
+
+[[provides]]
+type = "resource"
+path = "resources.toml"

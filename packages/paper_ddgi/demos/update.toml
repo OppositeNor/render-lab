@@ -1,0 +1,19 @@
+# Eq. 1 on one texel (§4.4): the texel's direction, the rays weighted toward it, and the blend.
+
+key = "update"
+title-text = "shot-update_title"
+tab-text = "shot-update"
+hint-text = "investigation-demo_hint"
+scene = "paper_ddgi.scene/ddgi-room"
+listing = "update"
+resets-camera = true
+
+[camera]
+target = [0.4, 1.0, 0.3]
+yaw = 24.0
+pitch = 18.0
+distance = 4.6
+fov = 55.0
+
+[params]
+ddgiProbe = 140
