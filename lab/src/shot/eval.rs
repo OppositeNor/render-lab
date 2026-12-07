@@ -601,7 +601,12 @@ impl Timeline {
         let camera = camera_channels();
         let mut runs: Vec<Run> = Vec::new();
         Self::reset(&mut segments, &state, 0);
-        for key in self.keys.iter().take_while(|k| k.frame <= frame) {
+        for (index, key) in self
+            .keys
+            .iter()
+            .enumerate()
+            .take_while(|(_, k)| k.frame <= frame)
+        {
             // Each key up to the frame, in order, may switch the demonstration, sets its cues, and blends its values.
             if key.demo.is_some() {
                 // A new demonstration's state starts without the clips' progresses and runs of the one before.
@@ -638,7 +643,7 @@ impl Timeline {
             Self::camera_targets(key, &mut targets);
             Self::blend_to(key, targets, &mut segments);
             self.animate(key, &mut segments);
-            self.play(key, &mut segments, &mut runs);
+            self.play(index, &mut segments, &mut runs);
         }
         self.channel_values(&mut state, &segments, &camera, frame);
         state.formula_lit = segments.get(FORMULA_LIT).map_or(0.0, |s| s.value(frame));
@@ -662,10 +667,11 @@ impl Timeline {
         state
     }
 
-    /// The clip `key` plays (src/clip.rs): `play` at its own pace, `playOver` stretched to the key's blend (a
-    /// range's words). Each of its tracks becomes its channels' source from the key on, a later key or clip
-    /// taking a channel over; its runs join `runs`.
-    fn play(&self, key: &Key, segments: &mut BTreeMap<String, Channel>, runs: &mut Vec<Run>) {
+    /// The clip the key at `index` plays (src/clip.rs): `play` at its own pace, `playOver` stretched over its
+    /// range's words, or on until the clip that continues its step (src/shot/steps.rs). Each of its tracks becomes
+    /// its channels' source from the key on, a later key or clip taking a channel over; its runs join `runs`.
+    fn play(&self, index: usize, segments: &mut BTreeMap<String, Channel>, runs: &mut Vec<Run>) {
+        let key = &self.keys[index];
         let fps = self.fps as f32;
         for (name, over) in [(&key.play, false), (&key.play_over, true)] {
             let Some(name) = name else {
@@ -674,10 +680,15 @@ impl Timeline {
             let clip = crate::script::runtime::clip(name)
                 .unwrap_or_else(|| panic!("no clip `{name}`, in key at frame {}", key.frame));
             let length = clip.seconds();
-            // Stretched over a range, a clip's time runs so that it ends as the range closes.
+            // Stretched over a range, a clip's time runs so that it ends as the range closes (or its step goes on).
+            let frames = if over {
+                self.over_frames(index)
+            } else {
+                0
+            };
             let clock = Clock {
                 fps,
-                over: (over && key.blend > 0 && length > 0.0).then_some((key.blend, length)),
+                over: (frames > 0 && length > 0.0).then_some((frames, length)),
             };
             let frame_at = |seconds: f32| key.frame + clock.frames(seconds);
             for track in &clip.tracks {

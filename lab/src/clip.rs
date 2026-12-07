@@ -1,5 +1,6 @@
 //! Clips: named animations with a length of their own, made of tracks. A story's cue plays one at a word
-//! (`play`), at its own speed or stretched over a range of words (`playOver`); a demonstration's Play plays its
+//! (`play`), at its own speed or stretched over a range of words (`playOver`; a piece of a math scene's step runs
+//! on until the clip that continues it, src/shot/steps.rs); a demonstration's Play plays its
 //! first (src/viewer/); the Animation panel shows them as a dopesheet.
 //!
 //! A track drives one thing from the clip's start:

@@ -42,6 +42,14 @@ those values is a **clip** (runtime.lam's `Clip`, `lab/src/clip.rs`; the `render
   step's clip over its sentence's words (`${overText {' playOverToyStep4} "words"}`), sets the scene where a beat
   starts (`playToyAt0`), and the demonstration's Play plays every step (`clips = ["toySteps"]`). Replaying or
   scrubbing a step shows exactly that step.
+- **A step played in pieces never stops partway.** A step may be cut into clips over the words of a sentence or two
+  (`stepClip "wrs" 9 0.0 0.4`, then `0.4 0.75`): a piece that the next clip on its progress (over words or at its own
+  pace, in the same beat, before a demonstration switch) starts from where it stopped runs on until that clip starts
+  (`lab/src/shot/steps.rs`), so the scene moves through the pause instead of standing on a half-drawn picture. A
+  piece left partway through a step for more than 0.1 s (nothing continues it, or not from where it stopped) is
+  refused by the timeline's check (`story.clip.held`, `render-lab story check --timeline`, which every build runs);
+  end it on a whole step, or continue it. A clip played at its own pace
+  (`play`, a beat's opening such as `roundsAt2`) may set a scene partway: that is a hold the story chose.
 - **A scene is a score.** Each part of the picture is a figure (a function of `s`; most ignore it) with the changes
   it goes through at steps: `enter`/`enterOver` (by `write`, `fadeIn`, `create`, `growUp`, a `fromCopy`),
   `become`/`becomeOver` (a `transform` of the pieces named alike), `emphasize` (`indicate`, `circumscribe`,
@@ -49,7 +57,8 @@ those values is a **clip** (runtime.lam's `Clip`, `lab/src/clip.rs`; the `render
   `exit`/`exitOver`; `frameKey` moves the frame. The library decides what shows at `s` (`scoreAt`; the hook is
   `{: {^ {t} {playScore {_score}}} Math}`), and every change lasts at least a tenth of a step, so nothing can pop.
   **No change runs across the start of a step** (`scoreAt` refuses it): a story plays a step per sentence and holds
-  the scene between them, so a write from 10.1 over 1.1 would stop a tenth from done for the whole pause. A
+  the scene between them, so a write from 10.1 over 1.1 would stop a tenth from done for the whole pause (only a
+  whole step is a rest by this rule; the pieces of one step run on into each other, above). A
   figure written over two steps is two changes, one in each (`weights.lam`'s table). Emphases apply over a part's turns and under its exit, so a strike
   survives a turn and leaves with its part. Inside a figure, a piece that comes and goes is `{during s a b fig}`,
   never an `!if` that cuts it. `packages/paper_restir/script/toy.lam` is the worked example.
