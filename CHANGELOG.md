@@ -4,13 +4,46 @@ Notable changes to Render Lab. The format follows [Keep a Changelog](https://kee
 
 ## [Unreleased]
 
+## [0.0.10] - 2026-12-07
+
 ### Added
 
+- Papers: DDGI, the method of "Dynamic Diffuse Global Illumination with Ray-Traced Irradiance Fields" (Majercik et
+  al., JCGT 8(2), 2019), in `packages/paper_ddgi`. It is implemented from the paper as the lab's own WGSL program:
+  the trace, surfel shading, Eq. 1's update of irradiance and distance, gutters, and the weighted query. A CPU
+  mirror and a selftest check it. Where §5 defers to its supplement's reference code, the lab follows that code's
+  math, cited by file and line, and copies none of it. The package has a closed room lit through one door with a
+  path-traced reference, eleven demonstrations, a Chebyshev math scene, and the experiment `experiments/weights.toml`
+  (classic probes, each weight added, fewer probes, against the reference). Its narrated story has eleven chapters
+  (English 23.5 min, zh-CN 28.9 min) and is published as the narration package `paper_ddgi_narration`.
 - A story beat's explanation density (`density=` on its heading, 0 to 1, 1 when left out) scales the supporting
   animations it needs: one every 6 seconds at 1, none at 0, linear between. The builder writes it into the
   timeline, and `tools/video/check.py --animations` verifies a prepared timeline against it: the animations each
   beat's keys start, each chapter's total, and the longest gap in each beat. `--explain` shows a beat's density and
   share.
+- Story reviews: a cold-viewer review names every object in a chapter's stills without the narration, to catch a
+  still that misses its sentence's subject or an animated beat that shows no change. Every review's findings go
+  into a ledger, `story/reviews/notes.md`, one row each with a severity (P0 to P2), the change, and its status.
+  `check.py --notes` checks the ledger against the storyboard and fails on a malformed row or an open P0.
+- The frame identity check, `tools/frame_identity.py`, draws the same stills with a base and a head binary and
+  compares their decoded pixels. The stills are the homepage's and the viewer's pages, every demonstration of
+  either build, and optionally a built timeline's beat midpoints. A still that differs is drawn again alone with
+  both binaries, and the boxes where the base disagrees with itself are set aside as noise. It writes `report.json`,
+  `report.md`, and difference images. A CI job runs it on every pull request and push to `main` against the commit
+  before (report-only for now), and a `Frames: changed` trailer makes differences a report. Pages that print
+  measured times (`viewer-dag`, `viewer-experiments`, `viewer-compare`) are only reported.
+- A pass chain whose frames build on its `history` may set `warmup` at its shading file's top level: a frame drawn
+  alone is first drawn that many times, so it shows what a live view that held still would. A fetch of a program
+  buffer finds a pass chain's buffer of that name when the program has none.
+- `lab::demo_enum!` generates a package's `Demo` enum (`ALL`, `key`, `of`, `id`) from `Variant => "key"`, and
+  `lab::utility::PackageListings` loads a package's listings once and runs the selftests' listing checks. Every
+  public package uses them.
+- The lab writes what wgpu, naga, and winit log to stderr: warnings and errors by default, `RENDER_LAB_LOG` for
+  another level, a repeated warning written once. `WGPU_VALIDATION=1 WGPU_DEBUG=1` turns on the API's validation in
+  a release build, its messages in the same log. `BUILD.md` asks for that output with a crash report.
+- A contributing guide (issues, pull requests, checks, the automatic review) in English and Chinese, and Chinese
+  editions of the docs that had none: the name list rules, acknowledgements, contributors, the video builder's and
+  experiment reports' READMEs, the sound licence notice, and each public investigation's README.
 
 ### Changed
 
@@ -20,6 +53,39 @@ Notable changes to Render Lab. The format follows [Keep a Changelog](https://kee
   only orients, animations added where a beat works a mechanism through.
 - `check.py --animations` counts an inset's parameters blended or stepped, and leaves out a camera path that floats
   through a whole beat from its first frame.
+- O3DE's story is revised to the storytelling standard after sentence-map, cold-listener, native-speaker, and fact
+  check reviews in both languages. It corrects how the BRDF texture is built, the shadow casters' biases and cascade
+  exclusion, the sky light's lookups, thick and thin transmission, the forward pass's bin, light culling, and SSAO's
+  taps.
+- SDFGI's GPU voxelizer keeps the largest albedo where objects meet and relights cells by a phase of their
+  position, so its frames no longer depend on draw order, and its CPU mirror agrees on every cell's albedo. The
+  selftest requires that agreement and runs on software Vulkan in CI. The README records both departures from
+  Godot.
+- SDFGI: every frame without history starts over, so a still drawn alone no longer carries the probe history of the
+  stills before it. Recordings build each frame of a beat on the one before it (`record-history`).
+- A math scene's step cut into clips over separate words no longer stops partway: a piece runs on until the clip
+  that continues it starts, so a scene only stands at a whole step or where a clip played at its own pace left it.
+  `story check --timeline` refuses a piece left partway through a step for more than 0.1 s (`story.clip.held`).
+- ReSTIR's zh-CN story anchors four math steps to their Chinese words, so none gets only a fraction of a second.
+- Offscreen viewer snapshots advance their clocks by a fixed 1/60 s, so the camera page repeats from run to run. The
+  frame-time readout still measures each frame whole, and a snapshot's first frame no longer counts the scene's
+  load.
+- A mip chain's dispatches (a pass binding one image at two mip offsets, such as SSR's `ssrHiz` and `ssrFilter`) each
+  record in a compute pass of their own, which Vulkan's validation requires. Frames are unchanged; the pass's GPU
+  time is still one span and rises slightly.
+- The skills state each rule once, in the skill that owns it, and no longer repeat what `AGENTS.md` says.
+- The four engine packages' `source_index.py` scripts share `packages/render_lab/tools/engine_index.py`; each still
+  writes the same `source-index.json`.
+- Refactoring with no change to what the code does: the files nearest the size limit split into child modules, and
+  the renderer's four read-backs share one map handle (`gpu_read.rs`). CI's clippy checks every target.
+- README screenshots of the viewer's current layout.
+
+### Fixed
+
+- A release no longer writes into the build machine's checkout. Generated choice files went there on every launch
+  (an error), and `selftest` failed with exit 1. Outside a checkout, `selftest` now works in a folder beside its
+  report, named after it (`--report out/o3de.json`: `out/o3de-selftest`).
+- The logger no longer panics when stderr is closed (`2>&1 | head`), and its record of repeated warnings is bounded.
 
 ## [0.0.9] - 2026-11-23
 
@@ -291,7 +357,8 @@ Notable changes to Render Lab. The format follows [Keep a Changelog](https://kee
 
 First release: Linux (x86_64), Windows (x86_64), and macOS (Apple Silicon) packages.
 
-[Unreleased]: https://github.com/OppositeNor/render-lab/compare/v0.0.9...HEAD
+[Unreleased]: https://github.com/OppositeNor/render-lab/compare/v0.0.10...HEAD
+[0.0.10]: https://github.com/OppositeNor/render-lab/compare/v0.0.9...v0.0.10
 [0.0.9]: https://github.com/OppositeNor/render-lab/compare/v0.0.8...v0.0.9
 [0.0.8]: https://github.com/OppositeNor/render-lab/compare/v0.0.7...v0.0.8
 [0.0.7]: https://github.com/OppositeNor/render-lab/compare/v0.0.6...v0.0.7
