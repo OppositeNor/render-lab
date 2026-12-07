@@ -46,8 +46,9 @@ Where the lab differs from the paper:
 - The query's exact weights follow the reference code where the text describes them in words: the backface weight ((n·d + 1)/2)² + 0.2, the Chebyshev bound cubed, small weights crushed below 0.2, the test point moved by (n + 3ω_o)·0.25, the irradiance blended as its square root.
 - Irradiance texels skip rays weighted below 10⁻⁶ (the code); distance texels skip those below 0.001 (the text).
 - Rays are traced in a compute pass against the room's objects by the lab's own scene tracer, not with hardware ray tracing.
-- With the probes frozen, a frame drawn alone first bakes them for 150 frames under the baked sun.
-- The reference is the lab's own path tracer: four bounces of cosine-sampled diffuse paths, averaged over frames while nothing changes.
+- Probes that start from nothing with updates off (a frame drawn alone, say) are first baked for 150 frames under the baked sun; probes that have updated live freeze as they are.
+- The reference is the lab's own path tracer: four bounces of cosine-sampled diffuse paths, averaged over frames while nothing changes. Its bounces may hit the object they leave.
+- The sun's shadow rays skip the surface's own object, as the lab's scene shading does: the teapot casts no sun shadow on itself, in the DDGI image and in the reference alike.
 
 ## Verify
 

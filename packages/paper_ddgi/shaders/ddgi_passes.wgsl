@@ -138,10 +138,13 @@ fn ddgiUpdateIrradianceCS(@builtin(global_invocation_id) id: vec3<u32>) {
     }
     let old = textureLoad(gUpdateOld, q, 0);
     var value = old.rgb;
+    // The α the texel was blended with, kept in its fourth channel for the demonstrations: 1 when no ray counted.
+    var alpha = 1.0;
     if (weights > 1e-6) {
-        value = mix(sum / weights, old.rgb, ddgiHysteresis());
+        alpha = ddgiHysteresis();
+        value = mix(sum / weights, old.rgb, alpha);
     }
-    textureStore(gUpdateOut, q, vec4<f32>(value, 1.0));
+    textureStore(gUpdateOut, q, vec4<f32>(value, alpha));
 }
 
 // The distances: the same rays, weighted by a cosine-power lobe (§4.4 Technical Notes), each ray's distance to
@@ -277,15 +280,17 @@ fn ddgiCosineSample(n: vec3<f32>, u: vec2<f32>) -> vec3<f32> {
     return normalize(tangentBasis(n) * local);
 }
 
-// The light arriving at a point from direction d: the path's sun and sky, bounce after bounce.
-fn ddgiIncoming(start: vec3<f32>, d0: vec3<f32>, skip: u32, state: ptr<function, u32>) -> vec3<f32> {
+// The light arriving at a point from direction d: the path's sun and sky, bounce after bounce. A bounce may hit
+// the object it leaves (the teapot's spout and body, a wall across the room): only the start's offset off the
+// surface keeps it from its own point. The sun's shadow rays skip their own object, as the scene pass's do
+// (`ddgiSun`, the lab's `shadowVisibility`).
+fn ddgiIncoming(start: vec3<f32>, d0: vec3<f32>, state: ptr<function, u32>) -> vec3<f32> {
     var ro = start;
     var d = d0;
-    var own = skip;
     var throughput = vec3<f32>(1.0);
     var sum = vec3<f32>(0.0);
     for (var b = 0u; b < DDGI_REFERENCE_BOUNCES; b++) {
-        let hit = traceScene(ro, d, 100.0, own);
+        let hit = traceScene(ro, d, 100.0, NO_HIT);
         if (hit.object == NO_HIT) {
             sum += throughput * environmentRadiance(d);
             break;
@@ -298,7 +303,6 @@ fn ddgiIncoming(start: vec3<f32>, d0: vec3<f32>, skip: u32, state: ptr<function,
         throughput *= albedo;
         ro = x + n * 1e-3;
         d = ddgiCosineSample(n, vec2<f32>(ddgiRandom(state), ddgiRandom(state)));
-        own = hit.object;
     }
     return sum;
 }
@@ -322,7 +326,7 @@ fn ddgiReferenceCS(@builtin(global_invocation_id) id: vec3<u32>) {
         let n = select(hit.normal, -hit.normal, dot(hit.normal, rd) > 0.0);
         let albedo = gObjects[hit.object].albedoRoughness.rgb;
         let d = ddgiCosineSample(n, vec2<f32>(ddgiRandom(&state), ddgiRandom(&state)));
-        let indirect = PI * ddgiIncoming(x + n * 1e-3, d, hit.object, &state);
+        let indirect = PI * ddgiIncoming(x + n * 1e-3, d, &state);
         let direct = ddgiSun(x, n, hit.object, ddgiSunDirection());
         color = albedo / PI * (direct * gShading.direct + indirect * gShading.indirect);
     }

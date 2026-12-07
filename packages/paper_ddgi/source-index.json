@@ -3,7 +3,9 @@
   "engine": {
     "name": "DDGI supplemental reference code (JCGT supplement.zip)",
     "version": "2019",
-    "commit": "51cbd6ba49cccb6f"
+    "commit": "",
+    "archive": "supplement.zip",
+    "sha256": "51cbd6ba49cccb6f92114affc4fad8e4d3af74807e72d0eca5a74480d2255a46"
   },
   "paper": {
     "key": "majercik2019",

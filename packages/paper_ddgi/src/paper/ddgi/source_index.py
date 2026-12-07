@@ -45,10 +45,14 @@ PAPER = {
     'note': 'Pages are the article\'s printed pages, 1 to 30 (page n of the PDF). Code entries cite the paper\'s supplemental reference code (supplement.zip, its files in supplement/code/), which the paper names for its exact details (p11). quoteHash is the first 16 hex digits of the SHA-256 of the quote with its whitespace collapsed; lineHash of the cited line, trimmed.',
 }
 
+# The code is an archive, not a git checkout: no commit, but the archive's name and SHA-256, which the video's
+# verification checks in DDGI_SUPPLEMENT_DIR (tools/video/verify.py).
 ENGINE = {
     'name': 'DDGI supplemental reference code (JCGT supplement.zip)',
     'version': '2019',
-    'commit': SUPPLEMENT_SHA256[:16],
+    'commit': '',
+    'archive': 'supplement.zip',
+    'sha256': SUPPLEMENT_SHA256,
 }
 
 

@@ -53,6 +53,11 @@ pub fn draw(state: &ShotState, content: &mut FrameContent) {
         waiting(content);
         return;
     };
+    // The read must hold the texel asked for: just after the texel changes, the last read is still the old one's.
+    let Some(texel) = now.texel(q) else {
+        waiting(content);
+        return;
+    };
     for (ray, color) in rays.iter().zip(super::ray_colours(&rays)) {
         // Each ray as thick and as opaque as its weight toward the texel; rays behind it faint.
         let w = dir.dot(ray.dir).max(0.0);
@@ -63,9 +68,10 @@ pub fn draw(state: &ShotState, content: &mut FrameContent) {
     content.insets.push(inset);
     let light: Vec<(Vec3, Vec3)> = rays.iter().map(|r| (r.dir, r.radiance)).collect();
     let mean = cpu::irradiance_mean(dir, &light).unwrap_or(Vec3::ZERO);
-    let after = now.texel(q).unwrap_or_default().truncate();
-    let alpha = state.p("ddgiHysteresis");
-    // The texel before this frame, from Eq. 1: after = (1 − α)·mean + α·before; unknown when α is 0 (nothing of
+    let after = texel.truncate();
+    // The α of the update that wrote the texel (its fourth channel, ddgiUpdateIrradianceCS): 0 on a first update.
+    let alpha = texel.w;
+    // The texel before that update, from Eq. 1: after = (1 − α)·mean + α·before; unknown when α is 0 (nothing of
     // it is kept) or when the texel and the rays were read after different frames.
     let same_frame = lab::fetch::get("ddgi-rays-radiance").is_some_and(|r| r.tag == now.tag);
     let before = (alpha > 0.0 && same_frame).then(|| (after - (1.0 - alpha) * mean) / alpha);

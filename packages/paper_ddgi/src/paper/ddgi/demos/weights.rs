@@ -29,6 +29,7 @@ pub fn draw(state: &ShotState, content: &mut FrameContent) {
     let grid = Grid::of(state);
     let [x, n, wo] = gpu::picked(state);
     let bias = state.p("ddgiBias");
+    let crush = state.p("ddgiCrush") > 0.5;
     let test = x + (n + 3.0 * wo) * bias;
     content.draw.point(x, 9.0, palette::SELECTED, 1.0);
     content.draw.text(x, "X", palette::SELECTED, [1.3, -0.4]);
@@ -89,11 +90,12 @@ pub fn draw(state: &ShotState, content: &mut FrameContent) {
         content
             .draw
             .text(at, format!("{:.0}%", 100.0 * share), color, [0.5, 1.4]);
-        // The crushed product is what the weight holds before the trilinear factor, so the row's steps give its share.
-        let crushed = if c.trilinear > 0.0 {
-            c.weight / c.trilinear
+        // The product crushed as the shader crushes it (ddgi_shading.wgsl), so the row's steps give its share.
+        let product = (c.backface * c.visibility).max(1e-6);
+        let crushed = if crush && product < 0.2 {
+            product * product * product / 0.04
         } else {
-            c.backface * c.visibility
+            product
         };
         rows.push((
             tr_with("demos-weights_probe", lab::args!(probe = c.probe)),

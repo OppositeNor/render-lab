@@ -35,6 +35,26 @@ fn world(center: Vec3, v: Vec3) -> Vec3 {
     center + RADIUS * v
 }
 
+/// Points of the latitude circle at height z, from quarter turn `from` over `quarters` quarter turns; an arc
+/// within one quadrant keeps that quadrant's signs at its ends, so a point on an axis lands on the quadrant's edge.
+fn latitude(z: f32, from: f32, quarters: f32) -> Vec<Vec3> {
+    let r = (1.0 - z * z).sqrt();
+    let steps = (24.0 * quarters) as u32;
+    let mid = std::f32::consts::FRAC_PI_2 * (from + 0.5);
+    let sign = Vec2::new(mid.cos().signum(), mid.sin().signum());
+    (0..=steps)
+        .map(|i| {
+            let a = std::f32::consts::FRAC_PI_2 * (from + quarters * i as f32 / steps as f32);
+            let (x, y) = (r * a.cos(), r * a.sin());
+            if quarters <= 1.0 {
+                Vec3::new(x.abs() * sign.x, y.abs() * sign.y, z)
+            } else {
+                Vec3::new(x, y, z)
+            }
+        })
+        .collect()
+}
+
 fn line(content: &mut FrameContent, center: Vec3, dirs: &[Vec3], u: f32, color: Color32) {
     let points: Vec<Vec3> = dirs.iter().map(|&d| world(center, place(d, u))).collect();
     content.draw.polyline(&points, color, 0.9, 1.6);
@@ -50,26 +70,16 @@ pub fn draw(state: &ShotState, content: &mut FrameContent) {
     let u = state.p("ddgiUnfold").clamp(0.0, 2.0);
     let (upper, lower) = (palette::INCIDENT, palette::VIEW);
     for k in 1..12 {
-        // A line of latitude, its points around the pole.
+        // A line of latitude: around the pole in one piece above the equator; below it, one arc per quadrant, since
+        // the fold sends each quadrant of the lower half to its own corner of the square.
         let z = 1.0 - 2.0 * k as f32 / 12.0;
-        let r = (1.0 - z * z).sqrt();
-        let dirs: Vec<Vec3> = (0..=96)
-            .map(|i| {
-                let a = std::f32::consts::TAU * i as f32 / 96.0;
-                Vec3::new(r * a.cos(), r * a.sin(), z)
-            })
-            .collect();
-        line(
-            content,
-            center,
-            &dirs,
-            u,
-            if z >= 0.0 {
-                upper
-            } else {
-                lower
-            },
-        );
+        if z >= 0.0 {
+            line(content, center, &latitude(z, 0.0, 4.0), u, upper);
+        } else {
+            for q in 0..4 {
+                line(content, center, &latitude(z, q as f32, 1.0), u, lower);
+            }
+        }
     }
     for k in 0..16 {
         // A line of longitude, pole to pole, drawn in its two halves.

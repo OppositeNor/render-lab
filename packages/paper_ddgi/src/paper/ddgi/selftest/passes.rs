@@ -121,12 +121,13 @@ pub fn check(report: &mut Report) -> Result<()> {
     check_update(report, &frame, &renderer, &state, 0.0, None)?;
     check_gutters(report, &frame, &renderer)?;
     check_query(report, &frame, &renderer, &state, &points)?;
-    // Eq. 1's blend: the next frame, built on this one, at α = 0.95, the sun off, so its rays' mean differs from
-    // the old value and the blend is told apart from both.
+    // Eq. 1's blend: the next frame, built on this one, at α = 0.95, the sun off and the rays turned another way, so
+    // its rays' means (light and distance) differ from the old values and the blend is told apart from both.
     let old = atlas(&renderer, "irradiance")?;
     let old_distance = atlas(&renderer, "distance")?;
     state.set("ddgiHysteresis", 0.95);
     state.set("ddgiSunIntensity", 0.0);
+    state.set("ddgiSeed", SEED + 1.0);
     let mut next = request(&state, &still);
     next.history = true;
     renderer.render_frame(next, None);
@@ -134,9 +135,17 @@ pub fn check(report: &mut Report) -> Result<()> {
         position: surfels(&renderer, "surfelPosition")?,
         normal: surfels(&renderer, "surfelNormal")?,
         radiance: surfels(&renderer, "surfelRadiance")?,
+        rotation: cpu::rotation(SEED as u32 + 1),
         ..frame
     };
-    check_update(report, &frame, &renderer, &state, 0.95, Some(&old))?;
+    check_update(
+        report,
+        &frame,
+        &renderer,
+        &state,
+        0.95,
+        Some([&old, &old_distance]),
+    )?;
     let before = [old.atlas(), old_distance.atlas()];
     check_shade_bounces(report, &frame, &objects, &state, &before);
     gpu::EXTRA_POINTS.lock().expect("the points").clear();
@@ -274,7 +283,7 @@ fn check_shade_bounces(
     }
     report.check(
         "the surfels' shading (§4.3) with bounces: the sun's bounce plus albedo / π times the CPU's query of the frame before's probes",
-        agree * 1000 >= hits * 995 && lit_by_probes * 2 >= hits,
+        hits > 0 && agree * 1000 >= hits * 995 && lit_by_probes * 2 >= hits,
         json!({"surfels": hits, "litByProbes": lit_by_probes, "agree": agree}),
     );
 }
@@ -297,7 +306,7 @@ fn check_update(
     renderer: &Renderer,
     state: &ShotState,
     alpha: f32,
-    old: Option<&Image>,
+    old: Option<[&Image; 2]>,
 ) -> Result<()> {
     let irradiance = atlas(renderer, "irradianceNew")?;
     let distance = atlas(renderer, "distanceNew")?;
@@ -306,7 +315,7 @@ fn check_update(
     let (mut texels, mut agree, mut dtexels, mut dagree) = (0, 0, 0, 0);
     // Texels whose blend is told apart from both its ends (the mean and the old value), by three tolerances.
     let apart = |a: f32, b: f32| (a - b).abs() > 3.0 * (2e-3 * b.abs() + 2e-4);
-    let mut told = 0;
+    let (mut told, mut dtold) = (0, 0);
     for p in 0..f.grid.probes() {
         let rays = f.rays_of(p);
         let light: Vec<(Vec3, Vec3)> = rays.iter().map(|&(d, _, l)| (d, l)).collect();
@@ -315,7 +324,7 @@ fn check_update(
             for x in 0..IRRADIANCE_SIDE {
                 // Eq. 1 on the CPU, from the old value (the atlas before this frame, or nothing at α = 0).
                 let q = f.grid.atlas_texel(p, [x, y], IRRADIANCE_SIDE);
-                let before = old.map_or(Vec3::ZERO, |o| o.at(q).truncate());
+                let before = old.map_or(Vec3::ZERO, |[o, _]| o.at(q).truncate());
                 let mean =
                     cpu::irradiance_mean(cpu::texel_direction([x, y], IRRADIANCE_SIDE), &light);
                 let want = mean.map_or(before, |m| cpu::blend(m, before, alpha));
@@ -327,14 +336,17 @@ fn check_update(
                 agree += i32::from((0..3).all(|k| close(got[k], want[k])));
             }
         }
-        if old.is_some() {
-            continue;
-        }
         for y in 0..DISTANCE_SIDE {
             for x in 0..DISTANCE_SIDE {
+                // The same for the distances' two moments.
                 let q = f.grid.atlas_texel(p, [x, y], DISTANCE_SIDE);
+                let before = old.map_or(Vec2::ZERO, |[_, o]| o.at(q).truncate().truncate());
                 let t = cpu::texel_direction([x, y], DISTANCE_SIDE);
-                let want = cpu::distance_mean(t, &hits, sharpness, far).unwrap_or(Vec2::ZERO);
+                let mean = cpu::distance_mean(t, &hits, sharpness, far);
+                let want = mean.map_or(before, |m| cpu::blend(m, before, alpha));
+                dtold += i32::from(mean.is_some_and(|m| {
+                    (0..2).any(|k| apart(want[k], m[k]) && apart(want[k], before[k]))
+                }));
                 let got = distance.at(q);
                 dtexels += 1;
                 dagree += i32::from(close(got.x, want.x) && close(got.y, want.y));
@@ -342,16 +354,16 @@ fn check_update(
         }
     }
     let name = if old.is_some() {
-        "Eq. 1's blend (§4.4): each irradiance texel is (1 − α)·mean + α·old at α = 0.95, the old value read from the frame before"
+        "Eq. 1's blend (§4.4): each irradiance and distance texel is (1 − α)·mean + α·old at α = 0.95, the old value read from the frame before"
     } else {
         "Eq. 1 (§4.4): each irradiance texel is the cosine-weighted mean of its probe's rays; each distance texel the cosine-power mean of the distances and their squares"
     };
-    // The blend is checked only where it differs from both its ends: on at least a tenth of the texels.
-    let telling = old.is_none() || told * 10 >= texels;
+    // The blend is checked only where it differs from both its ends: on at least a tenth of each atlas's texels.
+    let telling = old.is_none() || (told * 10 >= texels && dtold * 10 >= dtexels);
     report.check(
         name,
         agree * 1000 >= texels * 999 && dagree * 1000 >= dtexels * 999 && telling,
-        json!({"texels": texels, "agree": agree, "toldApart": told, "distanceTexels": dtexels, "distanceAgree": dagree}),
+        json!({"texels": texels, "agree": agree, "toldApart": told, "distanceTexels": dtexels, "distanceAgree": dagree, "distanceToldApart": dtold}),
     );
     Ok(())
 }

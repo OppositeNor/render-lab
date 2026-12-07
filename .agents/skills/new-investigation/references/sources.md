@@ -29,6 +29,8 @@ An investigation of a paper (`new-story-paper`) cites the paper instead of a che
   it), `title`, `venue` ("ACM TOG 39(4)"), `doi`, and `sha256`, the PDF's, which the video's verification checks
   (`paperEnv` in `video.json` names the variable that says where the PDF is; otherwise it asks). An `engine` block is
   added only when the authors' code was read too (its name, version, and commit), and its entries are the code's.
+  Code that came as an archive (a supplement) has no commit: `commit` is empty, and `archive` (its file name) and
+  `sha256` (its digest) take its place, which the verification checks in the folder `checkoutEnv` names.
 - Each paper entry has `section` ("4.4"), `page` (the printed page, "148:9"), `symbol` (the equation, algorithm line,
   or figure: "Alg. 6, line 10", "Eq. 22", "Fig. 7"), `quote` (a phrase of the passage, short, that locates it) and
   `quoteHash` (the first 16 hex digits of the SHA-256 of the quote with its whitespace collapsed), `inspect`, and

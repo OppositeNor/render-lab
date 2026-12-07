@@ -10,7 +10,7 @@ use lab::investigation::{Element, ProgramCommand, ProgramFrame};
 use lab::shot::ShotState;
 use lab::utility::program;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
 /// The functions shading.toml names.
 pub static HOOKS: &[(&str, lab::investigation::ShadingHook)] = &[(
@@ -54,6 +54,15 @@ const REFERENCE_KEYS: &[&str] = &[
 /// The program frames planned so far: the demonstrations tag their reads with it, so a read of the probes' data
 /// (which the passes change every frame) is asked again while the view holds still.
 static GENERATION: AtomicU64 = AtomicU64::new(0);
+
+/// The rays per probe of the last frame that traced them: what the surfel images hold while the probes are frozen,
+/// whatever the slider says now (0 before any).
+static TRACED_RAYS: AtomicU32 = AtomicU32::new(0);
+
+/// The rays per probe the surfel images hold, once a frame has traced them.
+pub fn traced_rays() -> Option<u32> {
+    Some(TRACED_RAYS.load(Ordering::Relaxed)).filter(|&n| n > 0)
+}
 
 /// The program frame the probes' data is of (`GENERATION`).
 pub fn generation() -> u64 {
@@ -189,6 +198,7 @@ impl Plan {
             || !self.live && self.since_reset < BAKE_FRAMES;
         if update {
             self.since_reset = self.since_reset.saturating_add(1);
+            TRACED_RAYS.store(rays, Ordering::Relaxed);
             let w = words(rays, probes, first, rotation, sun);
             out.push(dispatch("ddgiTrace", [rays, probes], 8, &w));
             out.push(dispatch("ddgiShade", [rays, probes], 8, &w));

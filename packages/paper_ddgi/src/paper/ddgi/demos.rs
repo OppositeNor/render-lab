@@ -96,9 +96,10 @@ pub fn followed(state: &ShotState, grid: &Grid) -> Option<u32> {
     (p >= 0.0 && (p as u32) < grid.probes()).then_some(p as u32)
 }
 
-/// The rays each probe traces (as the plan clamps them).
+/// The rays each probe last traced (as the plan clamps them), else the slider's count.
 pub fn ray_count(state: &ShotState) -> u32 {
-    (state.p("ddgiRays").round() as u32).clamp(8, 256)
+    // The rays the surfels were traced with: while the probes are frozen, not the slider's count.
+    super::gpu::traced_rays().unwrap_or_else(|| (state.p("ddgiRays").round() as u32).clamp(8, 256))
 }
 
 /// One of a probe's rays as the frame left it: its direction, its distance (below 0: a miss), where it ends, and the
