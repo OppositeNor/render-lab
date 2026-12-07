@@ -309,6 +309,7 @@ fn timeline(input: &str) -> Result<Vec<Diagnostic>, Diagnostic> {
             )
         }
     })?;
+    held_step(&sorted, &provenance, &order)?;
     Ok(warnings
         .into_iter()
         .map(|(index, warning)| {
@@ -319,6 +320,43 @@ fn timeline(input: &str) -> Result<Vec<Diagnostic>, Diagnostic> {
             Diagnostic::warning(&context, warning)
         })
         .collect())
+}
+
+/// The first piece of a math scene's step the timeline leaves stopped partway through the step (src/shot/steps.rs),
+/// refused: it would show a half-drawn picture until the scene moves on.
+#[allow(clippy::result_large_err)] // one diagnostic, once per check
+fn held_step(sorted: &Timeline, provenance: &[Context], order: &[usize]) -> Result<(), Diagnostic> {
+    let Some(held) = sorted.held_steps().into_iter().next() else {
+        return Ok(());
+    };
+    let mut context = provenance
+        .get(order[held.index])
+        .cloned()
+        .unwrap_or_default();
+    if context.beat.is_none() {
+        context.beat = sorted.keys[held.index].source.clone();
+    }
+    let until = held
+        .until
+        .map_or("until its beat or demonstration ends".to_string(), |n| {
+            format!("until `{n}`")
+        });
+    Err(Diagnostic::new(
+        &context,
+        "story.clip.held",
+        "playOver",
+        format!(
+            "`{}` stops `{}` at {:.2}, partway through step {}, for {:.2} s from frame {} {until}: play the step \
+             on from there over the next words (a clip that starts at {:.2}), or end the piece on a whole step",
+            held.clip,
+            held.channel,
+            held.value,
+            held.value.floor() as i64 + 1,
+            held.frames as f32 / sorted.fps.max(1) as f32,
+            held.from,
+            held.value,
+        ),
+    ))
 }
 
 pub(crate) fn check(input: &str, full_timeline: bool) -> Report {

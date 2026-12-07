@@ -747,6 +747,68 @@ fn a_story_plays_clips_at_their_pace_and_over_words() {
 }
 
 #[test]
+fn a_step_played_in_pieces_never_stops_partway() {
+    use crate::animation::Ease;
+    use crate::clip::{Clip, Keyframe, Track};
+    with_test(|| {
+        // Pieces of step 2 of a scene `s` (progress 1 to 2), as render_lab_math's `stepClip` makes them.
+        let piece = |name: &str, a: f32, b: f32| {
+            let key = |at, value| Keyframe {
+                at,
+                value,
+                ease: Ease::Linear,
+            };
+            std::sync::Arc::new(Clip {
+                name: name.into(),
+                tracks: vec![Track::Keys {
+                    channel: "progress.s".into(),
+                    keys: vec![key(0.0, a), key(1.0, b)],
+                }],
+            })
+        };
+        crate::script::runtime::TEST_CLIPS.with(|t| {
+            *t.borrow_mut() = vec![
+                piece("to40", 1.0, 1.4),
+                piece("from40", 1.4, 2.0),
+                piece("from50", 1.5, 2.0),
+            ]
+        });
+        let progress =
+            |t: &crate::shot::Timeline, f: u64| t.state_at(f).try_get("progress.s").unwrap().f32();
+        // The first piece runs on until the one that continues it starts, so the scene never stops at 1.4.
+        let joined = timeline(serde_json::json!([
+            {"frame": 10, "blend": 10, "playOver": "to40"},
+            {"frame": 40, "blend": 10, "playOver": "from40"}
+        ]));
+        joined.validate().unwrap();
+        assert!((progress(&joined, 25) - 1.2).abs() < 1e-5);
+        assert!((progress(&joined, 40) - 1.4).abs() < 1e-5);
+        assert!((progress(&joined, 45) - 1.7).abs() < 1e-5);
+        assert!(joined.held_steps().is_empty());
+        // A piece that nothing continues, or not from where it stopped, stays where its words end, and is refused.
+        let alone = timeline(serde_json::json!([{"frame": 10, "blend": 10, "playOver": "to40"}]));
+        assert!((progress(&alone, 25) - 1.4).abs() < 1e-5);
+        let held = alone.held_steps();
+        assert_eq!((held.len(), held[0].from, held[0].frames), (1, 20, 80));
+        assert_eq!(held[0].until, None);
+        let apart = timeline(serde_json::json!([
+            {"frame": 10, "blend": 10, "playOver": "to40"},
+            {"frame": 40, "blend": 10, "playOver": "from50"}
+        ]));
+        assert!((progress(&apart, 30) - 1.4).abs() < 1e-5);
+        let held = apart.held_steps();
+        assert_eq!(
+            (held[0].frames, held[0].until.as_deref()),
+            (20, Some("from50"))
+        );
+        // A clip played at its own pace may set the scene partway through a step: the story holds it there.
+        let set = timeline(serde_json::json!([{"frame": 10, "play": "to40"}]));
+        assert!(set.held_steps().is_empty());
+        crate::script::runtime::TEST_CLIPS.with(|t| t.borrow_mut().clear());
+    });
+}
+
+#[test]
 fn a_timeline_with_a_wrong_action_does_not_load() {
     with_test(|| {
         let error = |run: serde_json::Value| {

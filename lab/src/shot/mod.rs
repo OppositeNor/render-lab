@@ -24,9 +24,11 @@ use std::rc::Rc;
 
 mod check;
 mod eval;
+mod steps;
 mod timeline;
 pub(crate) use check::*;
 use eval::*;
+pub use steps::HeldStep;
 pub use timeline::*;
 
 /// A demonstration of the current investigation, by its key (`"cards"`).

@@ -137,7 +137,9 @@ has), each with the `{attr "…" "…"}` that still writes it.
 - **Ranges** without names: `over`, `overText`, `overCallout`.
 - **Clips** (section 6): `play<Clip>` plays one at a cue's word at its own pace; `playOver<Clip>`, in a range only,
   stretches it to end as the range's words do (a one-second clip of keyframes at 0 and 1 then moves exactly as a
-  `…Range` would). They are the vocabulary's closed options, one per clip of the scripts.
+  `…Range` would), or, when it leaves a math scene partway through a step that the next clip continues, until that
+  clip starts (`render-lab-math`, "A step played in pieces"). They are the vocabulary's closed options, one per clip
+  of the scripts.
 - **Another view's values:** `{view "field" {' {fieldMorph 1.0}}}` renames each attribute `view.field.<key>`, so a
   cue or a range sets the values (and the own camera) of a view the investigation stacks over the main one
   (lab/src/view.rs) rather than the main view's; join it to other attributes with `append`
