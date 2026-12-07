@@ -43,11 +43,12 @@ those values is a **clip** (runtime.lam's `Clip`, `lab/src/clip.rs`; the `render
   starts (`playToyAt0`), and the demonstration's Play plays every step (`clips = ["toySteps"]`). Replaying or
   scrubbing a step shows exactly that step.
 - **A step played in pieces never stops partway.** A step may be cut into clips over the words of a sentence or two
-  (`stepClip "wrs" 9 0.0 0.4`, then `0.4 0.75`): a piece that the next clip on its progress continues from where it
-  stopped (in the same beat) runs on until that clip starts (`lab/src/shot/steps.rs`), so the scene moves through
-  the pause instead of standing on a half-drawn picture. A piece left partway through a step (nothing continues
-  it, or not from where it stopped) is refused by the timeline's check (`story.clip.held`, `render-lab story check
-  --timeline`, which every build runs); end it on a whole step, or continue it. A clip played at its own pace
+  (`stepClip "wrs" 9 0.0 0.4`, then `0.4 0.75`): a piece that the next clip on its progress (over words or at its own
+  pace, in the same beat, before a demonstration switch) starts from where it stopped runs on until that clip starts
+  (`lab/src/shot/steps.rs`), so the scene moves through the pause instead of standing on a half-drawn picture. A
+  piece left partway through a step for more than 0.1 s (nothing continues it, or not from where it stopped) is
+  refused by the timeline's check (`story.clip.held`, `render-lab story check --timeline`, which every build runs);
+  end it on a whole step, or continue it. A clip played at its own pace
   (`play`, a beat's opening such as `roundsAt2`) may set a scene partway: that is a hold the story chose.
 - **A scene is a score.** Each part of the picture is a figure (a function of `s`; most ignore it) with the changes
   it goes through at steps: `enter`/`enterOver` (by `write`, `fadeIn`, `create`, `growUp`, a `fromCopy`),

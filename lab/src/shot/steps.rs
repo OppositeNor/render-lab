@@ -27,63 +27,90 @@ pub struct HeldStep {
     pub until: Option<String>,
 }
 
-/// Where a piece of a step ends: the progress channel and value a clip moves only one progress through, when it
-/// leaves it partway through a step.
-fn partway(clip: &Clip) -> Option<(&str, f32)> {
-    let [Track::Keys { channel, keys }] = clip.tracks.as_slice() else {
-        return None;
-    };
-    let value = keys.last()?.value;
-    (channel.starts_with(crate::clip::PROGRESS) && (value - value.round()).abs() > WHOLE)
-        .then_some((channel.as_str(), value))
-}
-
-/// The value a clip starts `channel` at: its first keyframe's, when it is at its start.
-fn starts_at(clip: &Clip, channel: &str) -> Option<f32> {
-    clip.tracks.iter().find_map(|t| match t {
-        Track::Keys { channel: c, keys } if c == channel => {
-            keys.first().filter(|k| k.at <= 0.0).map(|k| k.value)
-        }
+/// The keyframes that set `channel` in a clip: its last track on it, as playback lets a later track take a channel
+/// over.
+fn track_on<'a>(clip: &'a Clip, channel: &str) -> Option<&'a [crate::clip::Keyframe]> {
+    clip.tracks.iter().rev().find_map(|t| match t {
+        Track::Keys { channel: c, keys } if c == channel => Some(keys.as_slice()),
         _ => None,
     })
 }
 
-/// The clips a key plays, at its own pace and over its words.
-fn played(key: &Key) -> impl Iterator<Item = (std::sync::Arc<Clip>, bool)> + '_ {
-    [(&key.play, false), (&key.play_over, true)]
-        .into_iter()
-        .filter_map(|(name, over)| Some((crate::script::runtime::clip(name.as_deref()?)?, over)))
+/// Where a clip leaves the progresses it moves partway through a step: each progress channel, by its last track,
+/// with the value that track ends at.
+fn partway(clip: &Clip) -> Vec<(String, f32)> {
+    let mut out: Vec<(String, f32)> = Vec::new();
+    for track in &clip.tracks {
+        let Track::Keys { channel, .. } = track else {
+            continue;
+        };
+        if !channel.starts_with(crate::clip::PROGRESS) || out.iter().any(|(c, _)| c == channel) {
+            continue;
+        }
+        let value = track_on(clip, channel)
+            .and_then(<[_]>::last)
+            .map(|k| k.value);
+        if let Some(value) = value.filter(|v| (v - v.round()).abs() > WHOLE) {
+            out.push((channel.clone(), value));
+        }
+    }
+    out
 }
 
-/// A later key that moves a progress, by index: with the clip it moves it by and whether that clip plays over
-/// words, or with none where the progress stops being the same scene's.
-type Next = (usize, Option<(std::sync::Arc<Clip>, bool)>);
+/// The value a clip starts `channel` at: its first keyframe's, when that is at the clip's start.
+fn starts_at(clip: &Clip, channel: &str) -> Option<f32> {
+    track_on(clip, channel)?
+        .first()
+        .filter(|k| k.at <= 0.0)
+        .map(|k| k.value)
+}
+
+/// The clip of a key that sets `channel`: of its clips at its own pace and over its words, the one played last.
+fn writer(key: &Key, channel: &str) -> Option<std::sync::Arc<Clip>> {
+    [&key.play_over, &key.play]
+        .into_iter()
+        .filter_map(|name| crate::script::runtime::clip(name.as_deref()?))
+        .find(|c| track_on(c, channel).is_some())
+}
+
+/// A later key that moves a progress on, by index, with the clip it moves it by; or with none where the progress
+/// stops being the same scene's.
+type Next = (usize, Option<std::sync::Arc<Clip>>);
 
 impl Timeline {
-    /// What next moves `channel` after the key at `index`: the later key of its beat whose clip does; or the key
-    /// that switches the demonstration or starts another beat, with no clip; or none.
+    /// What next moves `channel` after the key at `index`: the later key of its beat with a clip that sets it; or
+    /// the key that switches the demonstration or is in a later beat, with no clip; or none.
     fn next_on(&self, index: usize, channel: &str) -> Option<Next> {
-        let key = &self.keys[index];
+        let beat = self.beat_at(self.keys[index].frame).1;
+        let end = beat.start_frame + beat.frames;
         for (j, later) in self.keys.iter().enumerate().skip(index + 1) {
-            if later.demo.is_some() || later.source != key.source {
-                // A new demonstration resets the progresses, and a new beat cuts to another scene.
+            if later.demo.is_some() || later.frame >= end {
+                // A new demonstration resets the progresses, and a later beat cuts to another scene.
                 return Some((j, None));
             }
-            let moves = played(later).find(|(c, _)| {
-                c.tracks
-                    .iter()
-                    .any(|t| matches!(t, Track::Keys { channel: c, .. } if c == channel))
-            });
-            if moves.is_some() {
-                return Some((j, moves));
+            if let Some(clip) = writer(later, channel) {
+                return Some((j, Some(clip)));
             }
         }
         None
     }
 
-    /// The frames the clip a key plays over its words is stretched over: its range's; or, when it stops partway
-    /// through a step and the next clip on that progress plays the step on from there over its own words, until
-    /// that clip starts, so the scene never stops partway through a step.
+    /// The key that continues `channel` from `value` after the key at `index`: the next key that moves it, when
+    /// its clip (over words or at its own pace) starts it there.
+    fn continued(&self, index: usize, channel: &str, value: f32) -> Option<usize> {
+        match self.next_on(index, channel)? {
+            (j, Some(next))
+                if starts_at(&next, channel).is_some_and(|v| (v - value).abs() < JOINED) =>
+            {
+                Some(j)
+            }
+            _ => None,
+        }
+    }
+
+    /// The frames the clip a key plays over its words is stretched over: its range's; or, when it leaves one
+    /// progress partway through a step and the next clip on it starts it from there, until that clip starts, so
+    /// the scene never stops partway through a step.
     pub(super) fn over_frames(&self, index: usize) -> u64 {
         let key = &self.keys[index];
         let Some(clip) = key
@@ -93,25 +120,20 @@ impl Timeline {
         else {
             return key.blend;
         };
-        let Some((channel, value)) = partway(&clip) else {
-            return key.blend;
-        };
-        match self.next_on(index, channel) {
-            Some((j, Some((next, true))))
-                if starts_at(&next, channel).is_some_and(|v| (v - value).abs() < JOINED) =>
-            {
-                key.blend.max(self.keys[j].frame - key.frame)
-            }
+        match partway(&clip).as_slice() {
+            [(channel, value)] => self
+                .continued(index, channel, *value)
+                .map_or(key.blend, |j| key.blend.max(self.keys[j].frame - key.frame)),
             _ => key.blend,
         }
     }
 
-    /// The pieces of steps left stopped partway through a step for longer than a tenth of a second: a clip played
-    /// over words that no later piece continues (or not from where it stopped), until the next clip on its
-    /// progress, the demonstration's switch, or the end of its beat. A clip played at its own pace (`play`, a
-    /// beat's opening) may set a scene partway through a step: that is where its story chose to hold it.
+    /// The pieces of steps left stopped partway through a step for longer than a tenth of a second: a progress a
+    /// clip played over words leaves partway, that no later clip starts from there, until the next clip on it,
+    /// the demonstration's switch, or the end of its beat. A clip played at its own pace (`play`, a beat's
+    /// opening) may set a scene partway through a step: that is where its story chose to hold it.
     pub fn held_steps(&self) -> Vec<HeldStep> {
-        let limit = (HELD_SECONDS * self.fps as f32).round() as u64;
+        let fps = self.fps.max(1) as f32;
         let mut held = Vec::new();
         for (index, key) in self.keys.iter().enumerate() {
             let Some(clip) = key
@@ -121,30 +143,28 @@ impl Timeline {
             else {
                 continue;
             };
-            let Some((channel, value)) = partway(&clip) else {
-                continue;
-            };
             let from = key.frame + self.over_frames(index);
-            // The progress stands there until the next clip on it, a switch, or the end of the key's beat.
             let beat = self.beat_at(key.frame).1;
             let end = beat.start_frame + beat.frames;
-            let (until, name) = match self.next_on(index, channel) {
-                Some((j, moved)) => (
-                    self.keys[j].frame.min(end),
-                    moved.map(|(c, _)| c.name.clone()),
-                ),
-                None => (end, None),
-            };
-            if until > from + limit {
-                held.push(HeldStep {
-                    index,
-                    clip: clip.name.clone(),
-                    channel: channel.to_string(),
-                    value,
-                    from,
-                    frames: until - from,
-                    until: name,
-                });
+            for (channel, value) in partway(&clip) {
+                // The progress stands there until the next clip on it, a switch, or the end of the key's beat.
+                let (until, name) = match self.next_on(index, &channel) {
+                    Some((j, moved)) => {
+                        (self.keys[j].frame.min(end), moved.map(|c| c.name.clone()))
+                    }
+                    None => (end, None),
+                };
+                if until > from && (until - from) as f32 / fps > HELD_SECONDS {
+                    held.push(HeldStep {
+                        index,
+                        clip: clip.name.clone(),
+                        channel,
+                        value,
+                        from,
+                        frames: until - from,
+                        until: name,
+                    });
+                }
             }
         }
         held

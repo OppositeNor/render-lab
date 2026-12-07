@@ -746,33 +746,51 @@ fn a_story_plays_clips_at_their_pace_and_over_words() {
     });
 }
 
+/// A clip of keyframe tracks, each a channel moved linearly from `a` to `b` over a second: with one track on
+/// `progress.s`, a piece of step 2 of a scene `s` (progress 1 to 2), as render_lab_math's `stepClip` makes them.
+fn clip_of(name: &str, tracks: &[(&str, f32, f32)]) -> std::sync::Arc<crate::clip::Clip> {
+    use crate::clip::{Keyframe, Track};
+    let key = |at, value| Keyframe {
+        at,
+        value,
+        ease: crate::animation::Ease::Linear,
+    };
+    std::sync::Arc::new(crate::clip::Clip {
+        name: name.into(),
+        tracks: tracks
+            .iter()
+            .map(|(channel, a, b)| Track::Keys {
+                channel: channel.to_string(),
+                keys: vec![key(0.0, *a), key(1.0, *b)],
+            })
+            .collect(),
+    })
+}
+
+/// The scripts' clips for a test: the pieces of step 2 of `s`, and clips of more than one track.
+fn step_clips() {
+    crate::script::runtime::TEST_CLIPS.with(|t| {
+        *t.borrow_mut() = vec![
+            clip_of("to40", &[("progress.s", 1.0, 1.4)]),
+            clip_of("from40", &[("progress.s", 1.4, 2.0)]),
+            clip_of("from50", &[("progress.s", 1.5, 2.0)]),
+            clip_of(
+                "to40Raised",
+                &[("progress.s", 1.0, 1.4), ("exposure", 1.0, 2.0)],
+            ),
+            clip_of(
+                "lastFrom20",
+                &[("progress.s", 1.4, 2.0), ("progress.s", 2.0, 2.5)],
+            ),
+            clip_of("toZero", &[("progress.s", 0.0, 0.0)]),
+        ]
+    });
+}
+
 #[test]
 fn a_step_played_in_pieces_never_stops_partway() {
-    use crate::animation::Ease;
-    use crate::clip::{Clip, Keyframe, Track};
     with_test(|| {
-        // Pieces of step 2 of a scene `s` (progress 1 to 2), as render_lab_math's `stepClip` makes them.
-        let piece = |name: &str, a: f32, b: f32| {
-            let key = |at, value| Keyframe {
-                at,
-                value,
-                ease: Ease::Linear,
-            };
-            std::sync::Arc::new(Clip {
-                name: name.into(),
-                tracks: vec![Track::Keys {
-                    channel: "progress.s".into(),
-                    keys: vec![key(0.0, a), key(1.0, b)],
-                }],
-            })
-        };
-        crate::script::runtime::TEST_CLIPS.with(|t| {
-            *t.borrow_mut() = vec![
-                piece("to40", 1.0, 1.4),
-                piece("from40", 1.4, 2.0),
-                piece("from50", 1.5, 2.0),
-            ]
-        });
+        step_clips();
         let progress =
             |t: &crate::shot::Timeline, f: u64| t.state_at(f).try_get("progress.s").unwrap().f32();
         // The first piece runs on until the one that continues it starts, so the scene never stops at 1.4.
@@ -804,6 +822,73 @@ fn a_step_played_in_pieces_never_stops_partway() {
         // A clip played at its own pace may set the scene partway through a step: the story holds it there.
         let set = timeline(serde_json::json!([{"frame": 10, "play": "to40"}]));
         assert!(set.held_steps().is_empty());
+        crate::script::runtime::TEST_CLIPS.with(|t| t.borrow_mut().clear());
+    });
+}
+
+#[test]
+fn a_step_continues_by_the_clip_playback_plays_within_its_beat() {
+    with_test(|| {
+        step_clips();
+        let progress =
+            |t: &crate::shot::Timeline, f: u64| t.state_at(f).try_get("progress.s").unwrap().f32();
+        let joined = |keys: serde_json::Value| {
+            let t = timeline(keys);
+            (t.held_steps().is_empty(), progress(&t, 25))
+        };
+        // A clip at its own pace that starts where the piece stopped continues it, and so does a key's clip over
+        // words when the key also plays one at its own pace (playback plays the one over words last).
+        let (clean, at) = joined(serde_json::json!([
+            {"frame": 10, "blend": 10, "playOver": "to40"},
+            {"frame": 40, "play": "from40"}
+        ]));
+        assert!(clean && (at - 1.2).abs() < 1e-5);
+        let (clean, at) = joined(serde_json::json!([
+            {"frame": 10, "blend": 10, "playOver": "to40"},
+            {"frame": 40, "blend": 10, "play": "toZero", "playOver": "from40"}
+        ]));
+        assert!(clean && (at - 1.2).abs() < 1e-5);
+        // A clip that moves a value besides the progress is a piece too; a successor starts where its last track
+        // on the progress does.
+        let raised =
+            timeline(serde_json::json!([{"frame": 10, "blend": 10, "playOver": "to40Raised"}]));
+        assert_eq!(raised.held_steps()[0].clip, "to40Raised");
+        let (clean, at) = joined(serde_json::json!([
+            {"frame": 10, "blend": 10, "playOver": "to40"},
+            {"frame": 40, "blend": 10, "playOver": "lastFrom20"}
+        ]));
+        assert!(!clean && (at - 1.4).abs() < 1e-5);
+        // Pieces in two beats never join, whatever the keys' provenance; and any stop over a tenth of a second
+        // is refused, three frames at 25 frames a second too.
+        let two_beats = |fps: u32, keys: serde_json::Value| -> crate::shot::Timeline {
+            serde_json::from_value(serde_json::json!({
+                "fps": fps, "width": 64, "height": 64, "totalFrames": 100, "title": "test", "engineLabel": "",
+                "chapters": [{"number": 1, "title": "Test", "startFrame": 0, "endFrame": 100}],
+                "beats": [
+                    {"id": "a", "chapter": 1, "kind": "3d", "startFrame": 0, "frames": 50, "headline": "", "captions": []},
+                    {"id": "b", "chapter": 1, "kind": "3d", "startFrame": 50, "frames": 50, "headline": "", "captions": []}
+                ],
+                "keys": keys
+            }))
+            .unwrap()
+        };
+        let apart = two_beats(
+            10,
+            serde_json::json!([
+                {"frame": 10, "blend": 10, "playOver": "to40"},
+                {"frame": 70, "blend": 10, "playOver": "from40"}
+            ]),
+        );
+        let held = apart.held_steps();
+        assert_eq!((held.len(), held[0].from, held[0].frames), (1, 20, 30));
+        let brief = two_beats(
+            25,
+            serde_json::json!([
+                {"frame": 10, "blend": 10, "playOver": "to40"},
+                {"frame": 23, "blend": 10, "playOver": "from50"}
+            ]),
+        );
+        assert_eq!(brief.held_steps()[0].frames, 3);
         crate::script::runtime::TEST_CLIPS.with(|t| t.borrow_mut().clear());
     });
 }
