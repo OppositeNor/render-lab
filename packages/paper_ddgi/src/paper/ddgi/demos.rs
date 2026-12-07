@@ -10,7 +10,7 @@ pub mod weights;
 
 use super::cpu::Grid;
 use super::shot::Demo;
-use glam::{Vec3, Vec4};
+use glam::Vec3;
 use lab::fetch::{Region, Source};
 use lab::frame::{FrameContent, Statics};
 use lab::layout::FrameUniforms;
@@ -79,6 +79,17 @@ pub fn build_frame(
     content
 }
 
+/// Read `region` of `source` back after this frame (`FrameContent::fetch`), tagged with the program frame: the passes
+/// change the probes' data every frame, so the read is asked again even while the view holds still.
+pub fn read(
+    content: &mut FrameContent,
+    key: &str,
+    source: Source,
+    region: Region,
+) -> Option<std::sync::Arc<lab::fetch::Fetched>> {
+    content.fetch_tagged(key, source, region, Some(super::gpu::generation()))
+}
+
 /// The probe the demonstrations follow (`ddgiProbe`), if it is one of the grid's.
 pub fn followed(state: &ShotState, grid: &Grid) -> Option<u32> {
     let p = state.p("ddgiProbe").round();
@@ -111,41 +122,49 @@ pub fn probe_rays(
     let n = ray_count(state);
     let region = Region::rect(0, p, n, 1);
     // Every read asked for before any is used, so none is dropped.
-    let position = content.fetch(
+    let position = read(
+        content,
         "ddgi-rays-position",
         Source::image("surfelPosition", 0),
         region,
     );
-    let normal = content.fetch("ddgi-rays-normal", Source::image("surfelNormal", 0), region);
-    let radiance = content.fetch(
+    let normal = read(
+        content,
+        "ddgi-rays-normal",
+        Source::image("surfelNormal", 0),
+        region,
+    );
+    let radiance = read(
+        content,
         "ddgi-rays-radiance",
         Source::image("surfelRadiance", 0),
         region,
     );
     let (position, normal, radiance) = (position?, normal?, radiance?);
+    // Only reads of one program frame make rays; until all three are of the same one, the caller waits.
+    if position.tag != normal.tag || normal.tag != radiance.tag {
+        return None;
+    }
     let origin = grid.position(p);
-    let texel =
-        |f: &lab::fetch::Fetched, r: u32| f.texel([r as i32, p as i32]).unwrap_or(Vec4::ZERO);
-    Some(
-        (0..n)
-            .map(|r| {
-                // A hit's direction from its surfel; a miss keeps its direction in the normal image.
-                let (s, m) = (texel(&position, r), texel(&normal, r));
-                let (dir, end) = if s.w < 0.0 {
-                    let d = m.truncate().normalize_or_zero();
-                    (d, origin + d * miss)
-                } else {
-                    ((s.truncate() - origin) / s.w.max(1e-6), s.truncate())
-                };
-                Ray {
-                    dir,
-                    t: s.w,
-                    end,
-                    radiance: texel(&radiance, r).truncate(),
-                }
+    (0..n)
+        .map(|r| {
+            let at = [r as i32, p as i32];
+            let (s, m, e) = (position.texel(at)?, normal.texel(at)?, radiance.texel(at)?);
+            // A hit's direction from its surfel; a miss keeps its direction in the normal image.
+            let (dir, end) = if s.w < 0.0 {
+                let d = m.truncate().normalize_or_zero();
+                (d, origin + d * miss)
+            } else {
+                ((s.truncate() - origin) / s.w.max(1e-6), s.truncate())
+            };
+            Some(Ray {
+                dir,
+                t: s.w,
+                end,
+                radiance: e.truncate(),
             })
-            .collect(),
-    )
+        })
+        .collect()
 }
 
 /// A colour for a radiance, as the scene's tone map shows it.
@@ -175,6 +194,20 @@ pub fn ray_colours(rays: &[Ray]) -> Vec<egui::Color32> {
 }
 
 /// The readout shown while a demonstration's reads have not landed yet.
+/// The readout's note that the followed probe (`ddgiProbe`) is not one of this grid's probes.
+pub fn outside(content: &mut FrameContent, state: &ShotState, grid: &Grid) {
+    content.readout = Some(lab::frame::Readout {
+        title: super::text::tr_with(
+            "demos-probe_outside",
+            lab::args!(
+                probe = state.p("ddgiProbe").round() as i64,
+                count = grid.probes()
+            ),
+        ),
+        ..Default::default()
+    });
+}
+
 pub fn waiting(content: &mut FrameContent) {
     content.readout = Some(lab::frame::Readout {
         title: super::text::tr("demos-waiting").into(),

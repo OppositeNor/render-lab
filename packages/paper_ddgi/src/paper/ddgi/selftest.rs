@@ -13,6 +13,7 @@ use lab::utility::selftest::{Report, Rng};
 use serde_json::json;
 
 mod passes;
+mod story;
 
 pub fn run(options: &lab::investigation::SelftestOptions) -> Result<bool> {
     std::fs::create_dir_all(&options.work_dir)?;
@@ -25,6 +26,7 @@ pub fn run(options: &lab::investigation::SelftestOptions) -> Result<bool> {
     check_chebyshev(&mut report);
     check_furnace(&mut report);
     passes::check(&mut report)?;
+    story::check(&mut report, options.timeline.as_deref())?;
     check_listings(&mut report);
     let states_ok = Demo::ALL.iter().all(|&d| shot::for_demo(d).demo == d.id());
     report.check(

@@ -26,7 +26,7 @@ pub struct Grid {
 
 impl Grid {
     pub fn of(state: &ShotState) -> Grid {
-        let e = |k: &str| 1 << (state.p(k).round() as i32).clamp(1, 3);
+        let e = |k: &str| 1 << (state.p(k).round_ties_even() as i32).clamp(1, 3);
         Grid {
             counts: [e("ddgiGridX"), e("ddgiGridY"), e("ddgiGridZ")],
         }
@@ -62,7 +62,8 @@ impl Grid {
         GRID_LO + self.step() * Vec3::new(g[0] as f32, g[1] as f32, g[2] as f32)
     }
 
-    /// The longest distance a probe stores (ddgiMaxDistance).
+    /// The longest distance a probe stores (ddgiMaxDistance): 1.5 times the diagonal between neighbouring probes (the
+    /// lab's; the reference code divides the box by the probe counts, C:164-166).
     pub fn max_distance(&self) -> f32 {
         1.5 * self.step().length()
     }
@@ -295,15 +296,20 @@ pub struct Query {
     pub probes: [CageProbe; 8],
 }
 
-/// Chebyshev's one-tailed bound (§5.2, Donnelly and Lauritzen 2006, Eq. 5), cubed as the reference code does: the
-/// share of the probe's rays toward the point that reach at least `dist`, from their mean and mean square.
-pub fn chebyshev(mean: f32, mean_square: f32, dist: f32) -> f32 {
+/// Chebyshev's one-tailed bound (§5.2, Donnelly and Lauritzen 2006, Eq. 5) on the share of the probe's rays toward
+/// the point that reach at least `dist`, from their mean and mean square: 1 up to the mean.
+pub fn chebyshev_bound(mean: f32, mean_square: f32, dist: f32) -> f32 {
     if dist <= mean {
         return 1.0;
     }
     let variance = (mean * mean - mean_square).abs();
     let beyond = (dist - mean).max(0.0);
-    (variance / (variance + beyond * beyond).max(1e-12)).powi(3)
+    variance / (variance + beyond * beyond).max(1e-12)
+}
+
+/// The bound cubed, as the reference code weights a probe.
+pub fn chebyshev(mean: f32, mean_square: f32, dist: f32) -> f32 {
+    chebyshev_bound(mean, mean_square, dist).powi(3)
 }
 
 /// The irradiance at X with normal n, seen from wo (ddgiQuery).
@@ -342,14 +348,20 @@ pub fn query(
         let mut w = 1.0;
         let mut back = 1.0;
         if weights.backface {
-            let cos = (probe - x).normalize().dot(n);
+            // At the probe itself the direction is the normal's (a zero vector has none).
+            let cos = (probe - x).try_normalize().unwrap_or(n).dot(n);
             let h = ((cos + 1.0) * 0.5).max(1e-4);
             back = h * h + 0.2;
             w *= back;
         }
         let mut vis = 1.0;
         if weights.visibility {
-            let m = distance.sample(grid, p, v / dist.max(1e-6), DISTANCE_SIDE);
+            let dir = if dist > 1e-6 {
+                v / dist
+            } else {
+                n
+            };
+            let m = distance.sample(grid, p, dir, DISTANCE_SIDE);
             vis = chebyshev(m.x, m.y, dist);
             w *= vis;
         }

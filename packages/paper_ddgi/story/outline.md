@@ -76,7 +76,7 @@ and colours in every chapter.
 - **Octahedral maps** (Cigolle et al. 2014 Listings 1–2; DDGI p6): sphere → octahedron → unfold to a square; one
   direction followed onto its texel.
 - **Chebyshev's test, taught** (foundation; Donnelly & Lauritzen 2006 Eq. 5, §3.1; DDGI p14): the question;
-  intuition (from an average and a spread, the most that can be nearer); worked example: one texel's distances, their
+  intuition (from an average and a spread, the most that can reach at least as far as the receiver); worked example: one texel's distances, their
   mean and mean square, σ², the bound at three receiver distances; the rule P(x ≥ t) ≤ σ²/(σ² + (t − μ)²); the limit:
   light bleeding; link back: DDGI applies it to each probe's distances.
 

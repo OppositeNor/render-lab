@@ -39,7 +39,8 @@ that runs it.
 Where the lab differs from the paper:
 
 - The paper's scenes are replaced by the lab's closed room, lit by a sun through one door, with a teapot on its floor.
-- The grid is at most 8 × 4 × 8 probes, power-of-two counts per axis, filling the room 0.3 m in from its walls, floor, and ceiling (a point on those surfaces is just outside its cell, and the query clamps it to the nearest cell).
+- The grid is 8 × 4 × 8 probes by default and at most 8 × 8 × 8, power-of-two counts per axis, filling the room 0.3 m in from its walls, floor, and ceiling (a point on those surfaces is just outside its cell, and the query clamps it to the nearest cell).
+- The longest distance a probe keeps (a miss's distance) is 1.5 times the diagonal between neighbouring probes; the reference code divides the box by the probe counts rather than by the gaps between them.
 - Both atlases are stored as Rgba16Float; the paper names R11G11B10F for irradiance and RG16F for distances.
 - A texel stores the cosine-weighted mean of its rays (the reference code's normalisation); irradiance is π times that mean. The code's energy factors (0.95 per ray, 0.85 and π/2 on the result) are left out.
 - The query's exact weights follow the reference code where the text describes them in words: the backface weight ((n·d + 1)/2)² + 0.2, the Chebyshev bound cubed, small weights crushed below 0.2, the test point moved by (n + 3ω_o)·0.25, the irradiance blended as its square root.

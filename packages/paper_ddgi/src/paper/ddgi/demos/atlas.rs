@@ -40,6 +40,7 @@ impl Kind {
 pub fn draw(state: &ShotState, content: &mut FrameContent) {
     let grid = Grid::of(state);
     let Some(p) = followed(state, &grid) else {
+        super::outside(content, state, &grid);
         return;
     };
     let irradiance = inset(state, content, Kind::Irradiance, p, None);
@@ -129,7 +130,8 @@ pub fn inset(
     let grid = Grid::of(state);
     let [w, h] = used(&grid, kind);
     let key = format!("ddgi-atlas-{}", kind.image());
-    let f = content.fetch(
+    let f = super::read(
+        content,
         &key,
         Source::image(kind.image(), 0),
         Region::rect(0, 0, w, h),

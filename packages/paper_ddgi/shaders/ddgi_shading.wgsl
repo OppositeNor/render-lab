@@ -128,7 +128,8 @@ fn ddgiProbePosition(p: u32) -> vec3<f32> {
     return DDGI_GRID_LO + ddgiStep() * vec3<f32>(ddgiCoord(p));
 }
 
-// The longest distance a probe stores: 1.5 times its cell's diagonal (the reference code's C:164-166).
+// The longest distance a probe stores: 1.5 times the diagonal between neighbouring probes (the lab's; the
+// reference code takes 1.5 times the length of the box divided by the probe counts, C:164-166).
 fn ddgiMaxDistance() -> f32 {
     return 1.5 * length(ddgiStep());
 }
@@ -287,14 +288,16 @@ fn ddgiQuery(irradiance: texture_2d<f32>, distance: texture_2d<f32>, X: vec3<f32
         var back = 1.0;
         if (gShading.backface > 0.5) {
             // Facing: a wrapped cosine of the true direction to the probe, never below 0.2 (SAMP:160-171).
-            let c = dot(normalize(P - X), n);
+            // At the probe itself the direction is the normal's (normalize is undefined at zero).
+            let toP = P - X;
+            let c = dot(select(n, toP / length(toP), length(toP) > 1e-6), n);
             back = max(1e-4, (c + 1.0) * 0.5) * max(1e-4, (c + 1.0) * 0.5) + 0.2;
             w *= back;
         }
         var vis = 1.0;
         if (gShading.visibility > 0.5) {
             // Chebyshev's bound on the share of the probe's rays toward the point that reach it (SAMP:174-196).
-            let m = ddgiAtlasSample(distance, p, v / max(dist, 1e-6), DDGI_DISTANCE_SIDE).xy;
+            let m = ddgiAtlasSample(distance, p, select(n, v / dist, dist > 1e-6), DDGI_DISTANCE_SIDE).xy;
             let variance = abs(m.x * m.x - m.y);
             let beyond = max(dist - m.x, 0.0);
             let chebyshev = ddgiCube(variance / max(variance + beyond * beyond, 1e-12));

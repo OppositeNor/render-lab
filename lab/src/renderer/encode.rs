@@ -687,7 +687,10 @@ impl Renderer {
         }
         self.switch_scene(investigation::current().scene(state));
         self.select_data(state, true);
-        self.plan_program(state, true, size);
+        // A run's first frame (after `reset_history`, or new scene data) plans its program from nothing, so no run
+        // builds on the one before it.
+        let history = self.still.0.is_some();
+        self.plan_program(state, history, size);
         let mut content = crate::shader_data::build_frame(
             state,
             &self.statics,
@@ -731,7 +734,8 @@ impl Renderer {
         }
     }
 
-    /// The next frame starts a new history (a research run's next variant).
+    /// The next frame starts a new history (a research run's next variant): its stillness, and its program's
+    /// (`render_experiment` plans the program without history while `still` is empty).
     pub fn reset_history(&mut self) {
         self.still = (None, 0);
         self.still_scene = (None, 0);

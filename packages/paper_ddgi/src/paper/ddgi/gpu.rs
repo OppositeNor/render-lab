@@ -10,6 +10,7 @@ use lab::investigation::{Element, ProgramCommand, ProgramFrame};
 use lab::shot::ShotState;
 use lab::utility::program;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// The functions shading.toml names.
 pub static HOOKS: &[(&str, lab::investigation::ShadingHook)] = &[(
@@ -33,10 +34,10 @@ pub const PICK_STRIDE: usize = 17;
 /// Points the selftest adds after the demonstrations' picked point: position, normal, direction to the viewer.
 pub static EXTRA_POINTS: Mutex<Vec<[Vec3; 3]>> = Mutex::new(Vec::new());
 
-/// While the probes are frozen (`ddgiUpdate` 0), a frame that starts from nothing still updates them this many
-/// times, under the baked sun (`ddgiBakeAzimuth`, `ddgiBakeElevation`), then stops: the probes baked, the scene's
-/// sun free to move away from them. Under the program's warm-up (shading.toml), so a frame drawn alone shows them
-/// baked.
+/// Probes that start from nothing frozen (`ddgiUpdate` 0) are baked first: updated this many times under the baked
+/// sun (`ddgiBakeAzimuth`, `ddgiBakeElevation`), then stopped, the scene's sun free to move away from them. Under the
+/// program's warm-up (shading.toml), so a frame drawn alone shows them baked. Probes that have updated live since
+/// they started are not baked: turning `ddgiUpdate` off freezes them as they are.
 pub const BAKE_FRAMES: u32 = 150;
 
 /// The values the path-traced reference depends on: while none of them (nor the camera) changes, its frames are
@@ -50,18 +51,30 @@ const REFERENCE_KEYS: &[&str] = &[
     "ddgiWalls",
 ];
 
+/// The program frames planned so far: the demonstrations tag their reads with it, so a read of the probes' data
+/// (which the passes change every frame) is asked again while the view holds still.
+static GENERATION: AtomicU64 = AtomicU64::new(0);
+
+/// The program frame the probes' data is of (`GENERATION`).
+pub fn generation() -> u64 {
+    GENERATION.load(Ordering::Relaxed)
+}
+
 /// What the plan keeps from frame to frame: the frame's number (the seed of its rotation when the shot names
-/// none), the frames since the probes last started from nothing, and what the reference's averaged frames were
-/// drawn with and how many there are.
+/// none), the frames since the probes last started from nothing, whether they have updated live since, the grid
+/// the atlases hold, and what the reference's averaged frames were drawn with and how many there are.
 #[derive(Default)]
 pub struct Plan {
     frame: u32,
     since_reset: u32,
+    live: bool,
+    grid: Option<[i32; 3]>,
     still: Option<Vec<u32>>,
     averaged: u32,
 }
 
-/// What a reference frame of `state` is drawn with: its camera and the values its image depends on.
+/// What a reference frame of `state` is drawn with: its camera, the values its image depends on, and where the
+/// movable objects are.
 fn signature(state: &ShotState, viewport: [u32; 2]) -> Vec<u32> {
     let c = state
         .camera
@@ -73,6 +86,13 @@ fn signature(state: &ShotState, viewport: [u32; 2]) -> Vec<u32> {
         .map(|x| x.to_bits())
         .collect();
     out.extend(REFERENCE_KEYS.iter().map(|k| state.p(k).to_bits()));
+    // Where the viewer has moved the scene's objects: moving one starts the average again.
+    out.extend(
+        (lab::entity::entries().iter())
+            .map(|e| state.try_get(e.key).map_or(f32::NAN, |v| v.f32()).to_bits()),
+    );
+    // Its size too: a resized viewport's images start again from zero, even at the same shape.
+    out.extend(viewport);
     out
 }
 
@@ -139,6 +159,7 @@ impl Plan {
     }
 
     fn frame(&mut self, f: &ProgramFrame) -> Vec<ProgramCommand> {
+        GENERATION.fetch_add(1, Ordering::Relaxed);
         let state = f.state;
         let grid = Grid::of(state);
         let rays = (state.p("ddgiRays").round() as u32).clamp(8, 256);
@@ -146,18 +167,26 @@ impl Plan {
         let mut out = Vec::new();
         // A frame that stands alone starts from nothing: empty atlases, the first seed.
         if !f.history {
+            self.frame = 0;
+            self.still = None;
+        }
+        // So does a grid of other counts than the atlases hold: their tiles would be other probes'.
+        if !f.history || self.grid != Some(grid.counts) {
             for image in ["irradiance", "irradianceNew", "distance", "distanceNew"] {
                 out.push(ProgramCommand::Clear(Element::all(image)));
             }
-            self.frame = 0;
             self.since_reset = 0;
-            self.still = None;
+            self.live = false;
+            self.grid = Some(grid.counts);
         }
         let first = (self.since_reset == 0) as u32;
         let rotation = cpu::rotation(seed(state, self.frame));
         let sun = probe_sun(state);
         self.frame = self.frame.wrapping_add(1);
-        let update = state.p("ddgiUpdate") > 0.5 || self.since_reset < BAKE_FRAMES;
+        // Live probes update every frame; frozen ones only while they are still being baked.
+        self.live |= state.p("ddgiUpdate") > 0.5;
+        let update = self.live && state.p("ddgiUpdate") > 0.5
+            || !self.live && self.since_reset < BAKE_FRAMES;
         if update {
             self.since_reset = self.since_reset.saturating_add(1);
             let w = words(rays, probes, first, rotation, sun);

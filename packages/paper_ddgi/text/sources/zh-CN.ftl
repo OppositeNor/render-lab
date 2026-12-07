@@ -49,18 +49,19 @@ entry-reference-code-inspect = 论文没有给出每个细节和参数：它们�
 entry-code-fibonacci-inspect = 螺旋：cos θ = 1 − (2i + 1)/n，φ = 2π · frac(i(Φ − 1))。
 entry-code-rotation-inspect = 每帧一个随机旋转，随机的轴和角度，所有探针共用。
 entry-code-weight-inspect = 光线对辐照度 texel 的权重：max(0, texel · ray)。
-entry-code-sharpness-inspect = 光线对距离 texel 的权重：余弦的 depthSharpness 次幂（默认 50）。
+entry-code-sharpness-inspect = 光线对距离 texel 的权重：余弦的 depthSharpness 次幂。
+entry-code-sharpness-default-inspect = depthSharpness 默认是 50。
 entry-code-normalise-inspect = 加权和除以权重之和：texel 取的是加权平均，而不是公式 1 的和。
 entry-code-hysteresis-inspect = 新的平均值由 GPU 的混合以 1 − α 混入；旧值保留 α。
 entry-code-miss-inspect = 未命中的光线按保存的最长距离计。
-entry-code-max-distance-inspect = 保存的最长距离：网格单元对角线的 1.5 倍。
+entry-code-max-distance-inspect = 保存的最长距离：包围盒尺寸逐轴除以探针数量后的长度的 1.5 倍。
 entry-code-bias-inspect = 测试点沿法线移动，再朝观察者移动三倍的距离，偏移量为法线偏移（0.25）。
 entry-code-backface-inspect = 背面权重：((n · d + 1) / 2)² + 0.2，从不低于 0.2（包裹的余弦，而不是剔除）。
-entry-code-chebyshev-inspect = Chebyshev 界 σ² / (σ² + (d − μ)²)，其中 σ² = |μ² − E[d²]|。
+entry-code-chebyshev-inspect = Chebyshev 界 σ² / (σ² + max(d − μ, 0)²)，其中 σ² = |μ² − E[d²]|。
 entry-code-cube-inspect = 界取立方以增强对比；点比平均距离更近时为 1。
 entry-code-crush-inspect = 低于 0.2 的权重压为 w³ / 0.04，在乘三线性权重之前。
 entry-code-trilinear-inspect = 最后乘上三线性权重。
-entry-code-sqrt-inspect = 探针的辐照度以平方根混合，之后再平方回来。
+entry-code-sqrt-inspect = 当 LINEAR_BLENDING 为 0 时，探针的辐照度以平方根混合，之后再平方回来。
 entry-code-scale-inspect = 结果乘以 π/2（在 0.85 的能量系数之后）。
 entry-code-energy-inspect = 每条光线的辐亮度在混入前乘以 0.95。
 entry-code-first-frame-inspect = 第一帧 α 为 0：探针完整采用第一批光线。
@@ -80,4 +81,13 @@ chapter-11-title = 结论
 
 mapping-Probe-atlas-engine-name = 每个探针的八面体辐照度（8 × 8）和距离矩（16 × 16），带边框打包进图集（§3，图 3）
 mapping-Probe-atlas-exact = 每个探针：辐照度 R11G11B10F 8 × 8，距离和距离平方 RG16F 16 × 16，每种一张图集，一个 texel 的边框，填充到 4 × 4 的写入边界。
+mapping-Probe-rays-engine-name = 每个探针在这一帧的 n 条光线，以及每条光线命中的 surfel：它的位置、法线、距离，以及在那里着色得到的辐射度（§4.2–4.3）
+mapping-Probe-rays-exact = 每个探针 n 条光线，沿随机旋转的球面 Fibonacci 螺旋分布；每条光线的命中点、距离，以及在其 surfel 上着色得到的辐射度。
+mapping-Probe-rays-lab-layout = 光线数 × 探针数个 texel 的 surfel 图像（Rgba32Float）：位置和距离、法线和物体、辐射度；未命中的光线以距离 −1 保存。读数显示所跟随探针的光线及其平均命中距离。
+mapping-Texel-update-engine-name = 按公式 1 更新的一个辐照度 texel：它原来的值、它的光线的余弦加权平均、滞后系数 α，以及它更新后的值（§4.4）
+mapping-Texel-update-exact = new = α · old + (1 − α) · Σ max(0, n · ω) L / Σ max(0, n · ω)：公式 1 的和除以权重之和，与参考代码相同。
+mapping-Texel-update-lab-layout = 这一帧之后读回的 texel，在 CPU 上由这一帧的光线算出的平均值（cpu.rs irradiance_mean），以及由公式 1 反解出的原值（α = 0 时未知）。
+mapping-Query-weights-engine-name = 笼子里八个探针在一个点上的权重：背面、Chebyshev 可见性、压低和三线性，以及每个探针在它们总和中的份额（§5.2）
+mapping-Query-weights-exact = w = crush(max(10⁻⁶, backface · chebyshev³)) · trilinear，每个探针的份额是 w / Σ w。
+mapping-Query-weights-lab-layout = 拾取 pass 在 X 处求值查询，为每个探针写出它的背面和可见性因子、权重、三线性权重和辐照度（ddgiPickOut，每个点 17 个向量）。
 mapping-Probe-atlas-lab-layout = 与参考代码相同的图块和边框布局（每个图块 side + 2，外圈一个 texel，没有 4 × 4 填充），两张图集都是 Rgba16Float（WGSL 无法写入 R11G11B10F 或 RG16F 的存储纹理）。

@@ -108,6 +108,12 @@ kind = "scene"
 entry = "ddgiForwardFS"
 reads = ["irradiance", "distance", "referenceR", "referenceG", "referenceB"]
 
+# The pick's buffers hold floats, not counts: the points' positions, normals, and directions (metres and unit
+# vectors), and the irradiance and weights the query found there.
+[shows]
+ddgiPoints = "float?range=-3,3"
+ddgiPickOut = "float?range=0,1"
+
 [program]
 plan = "plan"
 # A frame drawn alone first draws the shot this many times, so the probes have converged as they have in the live

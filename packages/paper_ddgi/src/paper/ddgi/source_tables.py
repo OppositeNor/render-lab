@@ -103,7 +103,9 @@ CODE: list[tuple[str, str, str, str, str]] = [
     ('code-weight', 'IrradianceField_updateIrradianceProbe.pix', 'main', 'float weight = max(0.0, dot(texelDirection, rayDirection));',
      'A ray\'s weight for an irradiance texel: max(0, texel · ray).'),
     ('code-sharpness', 'IrradianceField_updateIrradianceProbe.pix', 'main', 'pow(max(0.0, dot(texelDirection, rayDirection)), depthSharpness)',
-     'A ray\'s weight for a distance texel: the cosine to the power depthSharpness (50 by default).'),
+     'A ray\'s weight for a distance texel: the cosine to the power depthSharpness.'),
+    ('code-sharpness-default', 'IrradianceField.h', 'IrradianceField::Specification', 'depthSharpness = 50.0f;',
+     'depthSharpness is 50 by default.'),
     ('code-normalise', 'IrradianceField_updateIrradianceProbe.pix', 'main', 'result.xyz /= result.w;',
      'The weighted sum divided by the weights\' sum: the texel takes the weighted mean, not Eq. 1\'s sum.'),
     ('code-hysteresis', 'IrradianceField_updateIrradianceProbe.pix', 'main', 'result.w = 1.0f - hysteresis;',
@@ -111,13 +113,13 @@ CODE: list[tuple[str, str, str, str, str]] = [
     ('code-miss', 'IrradianceField_updateIrradianceProbe.pix', 'main', 'rayProbeDistance = maxDistance;',
      'A ray that misses counts as the longest distance kept.'),
     ('code-max-distance', 'IrradianceField.cpp', 'loadNewScene', 'm_maxDistance = (boundingBoxLengths / spec.probeCounts).length() * 1.5f;',
-     'The longest distance kept: 1.5 times the grid cell\'s diagonal.'),
+     'The longest distance kept: 1.5 times the length of the box\'s size divided by the probe counts, axis by axis.'),
     ('code-bias', 'sampleIrradianceField.pix', 'sampleIrradianceField', 'Vector3 probeToPoint = wsPosition - probePos + (wsN + 3.0 * w_o) * irradianceFieldSurface.normalBias;',
      'The test point moved along the normal and three times as far toward the viewer, by the normal bias (0.25).'),
     ('code-backface', 'sampleIrradianceField.pix', 'sampleIrradianceField', 'weight *= square(max(0.0001, (dot(trueDirectionToProbe, wsN) + 1.0) * 0.5)) + 0.2;',
      'The backface weight: ((n · d + 1) / 2)² + 0.2, never below 0.2 (a wrapped cosine, not a cull).'),
     ('code-chebyshev', 'sampleIrradianceField.pix', 'sampleIrradianceField', 'float chebyshevWeight = variance / (variance + square(max(distToProbe - mean, 0.0)));',
-     'Chebyshev\'s bound σ² / (σ² + (d − μ)²), with σ² = |μ² − E[d²]|.'),
+     'Chebyshev\'s bound σ² / (σ² + max(d − μ, 0)²), with σ² = |μ² − E[d²]|.'),
     ('code-cube', 'sampleIrradianceField.pix', 'sampleIrradianceField', 'chebyshevWeight = max(pow3(chebyshevWeight), 0.0);',
      'The bound cubed, for contrast; 1 when the point is nearer than the mean.'),
     ('code-crush', 'sampleIrradianceField.pix', 'sampleIrradianceField', 'weight *= weight * weight * (1.0 / square(crushThreshold));',
@@ -125,7 +127,7 @@ CODE: list[tuple[str, str, str, str, str]] = [
     ('code-trilinear', 'sampleIrradianceField.pix', 'sampleIrradianceField', 'weight *= trilinear.x * trilinear.y * trilinear.z;',
      'The trilinear weight multiplied in last.'),
     ('code-sqrt', 'sampleIrradianceField.pix', 'sampleIrradianceField', 'probeIrradiance = sqrt(probeIrradiance);',
-     'The probes\' irradiance blended as its square root, squared back after.'),
+     'When LINEAR_BLENDING is 0, the probes\' irradiance blended as its square root, squared back after.'),
     ('code-scale', 'sampleIrradianceField.pix', 'sampleIrradianceField', 'E_lambertianIndirect = 0.5 * pi * netIrradiance;',
      'The result scaled by π/2 (after an energy factor of 0.85).'),
     ('code-energy', 'IrradianceField_updateIrradianceProbe.pix', 'main', 'const float energyConservation = 0.95;',
@@ -156,7 +158,7 @@ CHAPTERS: list[tuple[str, list[str]]] = [
     ('The probe grid', ['grid', 'cage', 'frame-steps', 'all-active']),
     ('Probe rays', ['fibonacci', 'code-fibonacci', 'code-rotation', 'same-rays']),
     ('Shading surfels and blending them in', ['surfel-shading', 'previous-frame', 'eq1', 'code-weight', 'code-normalise', 'code-hysteresis', 'code-first-frame']),
-    ('The atlas and the distances', ['storage', 'atlas', 'code-atlas', 'cosine-lobe', 'code-sharpness', 'threshold', 'code-miss', 'code-max-distance', 'small-depth']),
+    ('The atlas and the distances', ['storage', 'atlas', 'code-atlas', 'cosine-lobe', 'code-sharpness', 'code-sharpness-default', 'threshold', 'code-miss', 'code-max-distance', 'small-depth']),
     ('Reading the probes: the weights', ['weights', 'backface', 'code-backface', 'chebyshev', 'code-chebyshev', 'code-cube', 'bias', 'code-bias', 'crush', 'code-crush', 'trilinear', 'code-trilinear', 'code-sqrt', 'fig7', 'count-vs-resolution']),
     ('Bounces', ['bounces', 'previous-frame']),
     ('Divergence', ['reference-code', 'eq1', 'code-normalise', 'threshold', 'backface', 'code-backface', 'crush', 'code-crush', 'chebyshev', 'code-cube', 'bias', 'code-bias', 'code-energy', 'code-scale']),
@@ -164,7 +166,19 @@ CHAPTERS: list[tuple[str, list[str]]] = [
     ('Conclusion', ['conclusion', 'assumption', 'future']),
 ]
 
-DEMOS: dict[str, list[str]] = {'room': ['frame-steps', 'eq1', 'weights', 'fig7']}
+DEMOS: dict[str, list[str]] = {
+    'room': ['frame-steps', 'eq1', 'weights', 'fig7'],
+    'reference': ['fig7'],
+    'probes': ['leaks', 'no-visibility', 'cage', 'trilinear', 'fig7'],
+    'rays': ['fibonacci', 'code-fibonacci', 'code-rotation', 'surfel-shading', 'same-rays'],
+    'update': ['eq1', 'code-weight', 'code-normalise', 'code-hysteresis', 'code-first-frame'],
+    'atlas': ['storage', 'atlas', 'code-atlas'],
+    'octahedral': ['octahedral', 'storage'],
+    'weights': ['weights', 'backface', 'code-backface', 'chebyshev', 'code-chebyshev', 'code-cube', 'bias', 'code-bias', 'crush', 'code-crush', 'trilinear', 'code-trilinear'],
+    'bounces': ['bounces', 'previous-frame'],
+    'divergence': ['reference-code', 'code-normalise', 'code-backface', 'code-crush', 'code-cube', 'code-bias', 'code-energy', 'code-scale'],
+    'chebyshev': ['chebyshev', 'code-chebyshev', 'code-cube'],
+}
 
 MAPPINGS: list[dict[str, object]] = [{
     'lab': 'Probe atlas',
@@ -174,6 +188,30 @@ MAPPINGS: list[dict[str, object]] = [{
     'sources': ['storage', 'atlas', 'code-atlas'],
     'exact': 'Irradiance R11G11B10F 8 × 8 and distance, distance² RG16F 16 × 16 per probe, one atlas each, one-texel gutters, padding to 4 × 4 write boundaries.',
     'labLayout': 'The same tiles and gutters in the reference code\'s layout (side + 2 per tile, a one-texel border, no 4 × 4 padding), both atlases Rgba16Float (WGSL cannot write R11G11B10F or RG16F storage textures).',
+}, {
+    'lab': 'Probe rays',
+    'engineShort': 'the surfels (§4, steps 1–2)',
+    'engineName': 'Each probe\'s n rays of the frame and the surfel each hits: its position, normal, and distance, and the radiance shaded there (§4.2–4.3)',
+    'relationship': 'same data',
+    'sources': ['frame-steps', 'fibonacci', 'surfel-shading'],
+    'exact': 'n rays per probe on a randomly rotated spherical Fibonacci spiral; each ray\'s hit, its distance, and the radiance shaded at its surfel.',
+    'labLayout': 'Surfel images of rays × probes texels (Rgba32Float): position and distance, normal and object, radiance; a miss stored with distance −1. The readout shows the followed probe\'s rays and their mean hit distance.',
+}, {
+    'lab': 'Texel update',
+    'engineShort': 'Eq. 1 on one texel (§4.4)',
+    'engineName': 'An irradiance texel updated by Eq. 1: the value it held, its rays\' cosine-weighted mean, the hysteresis α, and the value it takes (§4.4)',
+    'relationship': 'same formula, the reference code\'s normalisation',
+    'sources': ['eq1', 'code-normalise', 'code-hysteresis'],
+    'exact': 'new = α · old + (1 − α) · Σ max(0, n · ω) L / Σ max(0, n · ω): Eq. 1\'s sum divided by the weights\' sum, as the reference code does.',
+    'labLayout': 'The texel read back after the frame, the mean computed from the frame\'s rays on the CPU (cpu.rs irradiance_mean), and the old value solved from Eq. 1 (unknown at α = 0).',
+}, {
+    'lab': 'Query weights',
+    'engineShort': 'the query\'s weights (§5.2)',
+    'engineName': 'Each of the eight cage probes\' weight at a point: backface, Chebyshev visibility, crush, and trilinear, each probe\'s share of their sum (§5.2)',
+    'relationship': 'same factors, the reference code\'s forms',
+    'sources': ['weights', 'code-backface', 'code-chebyshev', 'code-cube', 'code-crush', 'code-trilinear'],
+    'exact': 'w = crush(max(10⁻⁶, backface · chebyshev³)) · trilinear, and each probe\'s share w / Σ w.',
+    'labLayout': 'The pick pass evaluates the query at X and writes, per probe, its backface and visibility factors, its weight, its trilinear weight, and its irradiance (ddgiPickOut, 17 vectors a point).',
 }]
 
 PASSES: list[dict[str, object]] = [
@@ -184,4 +222,5 @@ PASSES: list[dict[str, object]] = [
     {'lab': 'ddgiGuttersIrradiance', 'engine': 'Fig. 3: the gutters', 'sources': ['atlas']},
     {'lab': 'ddgiGuttersDistance', 'engine': 'Fig. 3: the gutters', 'sources': ['atlas']},
     {'lab': 'ddgiPick', 'engine': '§5.2: the query, at the points the demonstration names', 'sources': ['weights']},
+    {'lab': 'ddgiReference', 'engine': 'Not the paper\'s: the lab\'s own path-traced reference of the room (four cosine-sampled diffuse bounces, averaged over frames while nothing moves), which the methods are compared with, as Fig. 7 compares them', 'sources': ['fig7']},
 ]

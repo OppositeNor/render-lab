@@ -73,7 +73,7 @@
       },
       "simplifications": [
         "The paper's scenes are replaced by the lab's closed room, lit by a sun through one door, with a teapot on its floor.",
-        "The grid is at most 8 × 4 × 8 probes, power-of-two counts per axis; the room is the grid's box.",
+        "The grid is 8 × 4 × 8 probes by default and at most 8 × 8 × 8, power-of-two counts per axis, filling the room 0.3 m in from its walls, floor, and ceiling (a point on those surfaces is just outside its cell, and the query clamps it to the nearest cell).",
         "Both atlases are stored as Rgba16Float; the paper names R11G11B10F for irradiance and RG16F for distances.",
         "A texel stores the cosine-weighted mean of its rays (the reference code's normalisation); irradiance is π times that mean. The code's energy factors (0.95 per ray, 0.85 and π/2 on the result) are left out.",
         "The query's exact weights follow the reference code where the text describes them in words: the backface weight ((n·d + 1)/2)² + 0.2, the Chebyshev bound cubed, small weights crushed below 0.2, the test point moved by (n + 3ω_o)·0.25, the irradiance blended as its square root.",
@@ -101,7 +101,7 @@
       },
       "simplifications": [
         "论文的场景换成了实验室的封闭房间：阳光从一扇门照进来，地上放着一个茶壶。",
-        "探针网格最多 8 × 4 × 8 个，每个轴上的数量是 2 的幂；房间就是网格的包围盒。",
+        "探针网格默认 8 × 4 × 8 个，最多 8 × 8 × 8 个，每个轴上的数量是 2 的幂，网格距房间的墙壁、地面和天花板各 0.3 米（这些表面上的点略在网格单元之外，查询把它归入最近的单元）。",
         "两个图集都以 Rgba16Float 存储；论文的辐照度用 R11G11B10F，距离用 RG16F。",
         "纹素存储其光线的余弦加权平均（参考代码的归一化方式）；辐照度是这个平均值乘以 π。参考代码中的能量系数（每条光线 0.95，结果上的 0.85 和 π/2）没有采用。",
         "查询权重在正文只用文字描述的地方，采用参考代码的确切形式：背面权重 ((n·d + 1)/2)² + 0.2、Chebyshev 界取三次方、低于 0.2 的小权重被压低、检验点移动 (n + 3ω_o)·0.25、辐照度以平方根混合。",

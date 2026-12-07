@@ -20,7 +20,7 @@ def blend_distances(probe, surfels):
             w = max(0, dot(texel.direction, s.ray)) ** sharpness  # @lobe @@math
             if w < 0.001:
                 continue
-            d = min(s.distance, max_distance)  # @distance
+            d = max_distance if s.missed else min(s.distance, max_distance)  # @distance
             sum += w * (d, d * d)  # @@math
             weights += w
         if weights > 0:

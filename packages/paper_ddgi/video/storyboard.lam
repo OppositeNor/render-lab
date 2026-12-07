@@ -193,7 +193,7 @@ ${overText {' {ddgiPointXRange 0.45 1.1}} "As the point moves through the cell"}
 
 Each probe's weight is ${overText
     {' {ddgiPointZRange 1.0 0.6}}
-    "the volume of the box between the point and the opposite corner"}, so the eight weights always add up to one.
+    "the volume of the box between the point and the opposite corner"}, as a share of the cell's volume, so the eight weights always add up to one.
 
 These are trilinear weights, and the point's irradiance is ${overText
     {' {ddgiPointXRange 1.1 0.7}}
@@ -271,7 +271,7 @@ ${cue "key" {' {callout "chebyshev"}}}Variance shadow maps, by Donnelly and Laur
 
 ${cue "key" {opening demoChebyshev panelHidden {' {ddgiChebyshevT 1.5} playChebyshevAt0}}}
 
-${overText {' playOverChebyshevStep1} "Here are one texel's rays"}, counted by how far each travelled.
+${overText {' playOverChebyshevStep1} "Here are the rays of an example texel"}, counted by how far each travelled.
 
 Most reach a wall about two metres away, and a quarter stop at an edge less than a metre away.
 
@@ -283,7 +283,7 @@ ${overText {' playOverChebyshevStep3} "Now put a receiver at a distance t from t
 
 The rays that travel ${overText {' {ddgiChebyshevTRange 1.5 1.9}} "at least that far"} are the ones that could reach it, and here that share is shown as P.
 
-${cue "key" {' playChebyshevStep4 {callout "chebyshev"}}}Chebyshev's one-tailed inequality bounds that share: ${formulaSaid f"{P(d \ge t) \le \dfrac{\sigma^2}{\sigma^2 + (t - \mu)^2}}" "at most sigma squared, over sigma squared plus the squared distance from t to mu"
+${cue "key" {' playChebyshevStep4 {callout "chebyshev"}}}For a receiver beyond the mean, Chebyshev's one-tailed inequality bounds that share: ${formulaSaid f"{P(d \ge t) \le \dfrac{\sigma^2}{\sigma^2 + (t - \mu)^2}}" "at most sigma squared, over sigma squared plus the squared distance from t to mu"
     {'}}.
 
 The bound is the upper curve, and it never falls below the true share.
@@ -527,9 +527,9 @@ ${overText {' {ddgiDepthSharpnessRange 50.0 1.0}} "With a power of one"}, each d
 
 ${cue "key" {' {ddgiDepthSharpness 50.0} {callout "threshold"}}}Rays weighted below one thousandth are left out of a distance texel.
 
-${cue "key" {' {callout "code-max-distance"}}}In the reference code, a ray that leaves the room counts as the longest distance kept, about ${overText
+${cue "key" {' {callout "code-max-distance"}}}In the reference code, a ray that leaves the room counts as the longest distance kept, ${overText
     {' {ddgiDistanceShowRange 0.0 1.0}}
-    "one and a half times a grid cell's diagonal"}.
+    "a length that grows with the spacing of the probes"}.
 
 ${cue "key" {' {callout "code-chebyshev"}}}From a texel's mean and mean square, ${overText
     {' {ddgiDistanceShowRange 1.0 2.0}}
@@ -798,7 +798,7 @@ ${cue "key" {opening demoReference panelHidden {append baseRoom {append roomCame
 
 The lab can also path trace the room, following each pixel's light over four bounces.
 
-Averaged over many frames while nothing moves, it settles on the image every method estimates, called the reference.
+Averaged over many frames while nothing moves, it settles on the reference image, which counts the light of those four bounces only.
 
 ${overText {' {ddgiReferenceRange 1.0 0.0}} "Here is DDGI's image"}, and ${overText
     {' {ddgiReferenceRange 0.0 1.0}}

@@ -43,6 +43,7 @@ fn line(content: &mut FrameContent, center: Vec3, dirs: &[Vec3], u: f32, color: 
 pub fn draw(state: &ShotState, content: &mut FrameContent) {
     let grid = Grid::of(state);
     let Some(p) = followed(state, &grid) else {
+        super::outside(content, state, &grid);
         return;
     };
     let center = grid.position(p);

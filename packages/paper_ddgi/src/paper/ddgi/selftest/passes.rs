@@ -121,18 +121,24 @@ pub fn check(report: &mut Report) -> Result<()> {
     check_update(report, &frame, &renderer, &state, 0.0, None)?;
     check_gutters(report, &frame, &renderer)?;
     check_query(report, &frame, &renderer, &state, &points)?;
-    // Eq. 1's blend: the next frame, built on this one, at α = 0.95.
+    // Eq. 1's blend: the next frame, built on this one, at α = 0.95, the sun off, so its rays' mean differs from
+    // the old value and the blend is told apart from both.
     let old = atlas(&renderer, "irradiance")?;
+    let old_distance = atlas(&renderer, "distance")?;
     state.set("ddgiHysteresis", 0.95);
+    state.set("ddgiSunIntensity", 0.0);
     let mut next = request(&state, &still);
     next.history = true;
     renderer.render_frame(next, None);
     let frame = Frame {
         position: surfels(&renderer, "surfelPosition")?,
+        normal: surfels(&renderer, "surfelNormal")?,
         radiance: surfels(&renderer, "surfelRadiance")?,
         ..frame
     };
     check_update(report, &frame, &renderer, &state, 0.95, Some(&old))?;
+    let before = [old.atlas(), old_distance.atlas()];
+    check_shade_bounces(report, &frame, &objects, &state, &before);
     gpu::EXTRA_POINTS.lock().expect("the points").clear();
     Ok(())
 }
@@ -228,6 +234,51 @@ fn check_shade(
     );
 }
 
+/// §4.3 with bounces: a surfel's radiance adds albedo / π times the query of the frame before's atlases at the
+/// surfel, seen from its probe, to the sun's one bounce.
+fn check_shade_bounces(
+    report: &mut Report,
+    f: &Frame,
+    objects: &[lab::layout::ObjectData],
+    state: &ShotState,
+    before: &[Atlas; 2],
+) {
+    let sun = gpu::probe_sun(state);
+    let intensity = state.p("ddgiSunIntensity");
+    let color = Vec3::new(1.0, 0.93, 0.82);
+    let weights = Weights::of(state);
+    let (mut hits, mut agree, mut lit_by_probes) = (0, 0, 0);
+    for p in 0..f.grid.probes() {
+        for r in 0..f.rays {
+            let q = [r as i32, p as i32];
+            let m = f.normal.at(q);
+            if m.w < 0.0 {
+                continue;
+            }
+            // The CPU's shading of the GPU's surfel: the sun's bounce and the old probes' irradiance there.
+            let (x, n, object) = (f.position.at(q).truncate(), m.truncate(), m.w as u32);
+            let c = n.dot(sun).max(0.0);
+            let lit = c > 0.0 && shadow_clear(objects, x + n * 2e-3, sun, object);
+            let direct = color * intensity * c * f32::from(u8::from(lit));
+            let dir = cpu::ray_direction(f.rotation, r, f.rays);
+            let indirect =
+                cpu::query(&f.grid, &before[0], &before[1], weights, [x, n, -dir]).irradiance;
+            let albedo = Vec3::from_slice(&objects[object as usize].albedo_roughness[..3]);
+            let want = albedo / std::f32::consts::PI * (direct + indirect);
+            let got = f.radiance.at(q).truncate();
+            hits += 1;
+            lit_by_probes += i32::from(indirect.max_element() > 1e-4);
+            agree +=
+                i32::from((got - want).abs().max_element() <= 5e-3 * want.max_element() + 1e-4);
+        }
+    }
+    report.check(
+        "the surfels' shading (§4.3) with bounces: the sun's bounce plus albedo / π times the CPU's query of the frame before's probes",
+        agree * 1000 >= hits * 995 && lit_by_probes * 2 >= hits,
+        json!({"surfels": hits, "litByProbes": lit_by_probes, "agree": agree}),
+    );
+}
+
 /// Whether a shadow ray from x toward the sun is clear of every occluder but the surfel's own object
 /// (common.wgsl `shadowVisibility`).
 fn shadow_clear(objects: &[lab::layout::ObjectData], x: Vec3, l: Vec3, own: u32) -> bool {
@@ -253,6 +304,9 @@ fn check_update(
     let sharpness = state.p("ddgiDepthSharpness");
     let far = f.grid.max_distance();
     let (mut texels, mut agree, mut dtexels, mut dagree) = (0, 0, 0, 0);
+    // Texels whose blend is told apart from both its ends (the mean and the old value), by three tolerances.
+    let apart = |a: f32, b: f32| (a - b).abs() > 3.0 * (2e-3 * b.abs() + 2e-4);
+    let mut told = 0;
     for p in 0..f.grid.probes() {
         let rays = f.rays_of(p);
         let light: Vec<(Vec3, Vec3)> = rays.iter().map(|&(d, _, l)| (d, l)).collect();
@@ -266,6 +320,9 @@ fn check_update(
                     cpu::irradiance_mean(cpu::texel_direction([x, y], IRRADIANCE_SIDE), &light);
                 let want = mean.map_or(before, |m| cpu::blend(m, before, alpha));
                 let got = irradiance.at(q).truncate();
+                told += i32::from(mean.is_some_and(|m| {
+                    (0..3).any(|k| apart(want[k], m[k]) && apart(want[k], before[k]))
+                }));
                 texels += 1;
                 agree += i32::from((0..3).all(|k| close(got[k], want[k])));
             }
@@ -289,10 +346,12 @@ fn check_update(
     } else {
         "Eq. 1 (§4.4): each irradiance texel is the cosine-weighted mean of its probe's rays; each distance texel the cosine-power mean of the distances and their squares"
     };
+    // The blend is checked only where it differs from both its ends: on at least a tenth of the texels.
+    let telling = old.is_none() || told * 10 >= texels;
     report.check(
         name,
-        agree * 1000 >= texels * 999 && dagree * 1000 >= dtexels * 999,
-        json!({"texels": texels, "agree": agree, "distanceTexels": dtexels, "distanceAgree": dagree}),
+        agree * 1000 >= texels * 999 && dagree * 1000 >= dtexels * 999 && telling,
+        json!({"texels": texels, "agree": agree, "toldApart": told, "distanceTexels": dtexels, "distanceAgree": dagree}),
     );
     Ok(())
 }

@@ -2,40 +2,34 @@ The DDGI story's Chebyshev test
 ===============================
 
 What the story draws on the canvas (lab/src/math/) to teach the visibility test (§5.2; Donnelly and Lauritzen
-2006, Eq. 5), stage by stage as its stage (`stepOf "chebyshev" 4`, the clips below) goes from 0 to 4: one
-distance texel's rays as a histogram of their distances (most reach a wall 2.1 m away, a quarter stop at an edge
-0.9 m away; the lab's example, drawn from that mixture); their mean μ and spread σ, the two moments the texel
-keeps; a receiver at distance t (`ddgiChebyshevT`), and the share of the rays that reach it; then Chebyshev's
-bound σ² / (σ² + (t − μ)²) beside that share, and its cube, which the reference code uses.
+2006, Eq. 5), stage by stage as its stage (`stepOf "chebyshev" 4`, the clips below) goes from 0 to 4: an example
+distance texel's rays as a histogram of their distances (three quarters near a wall 2.1 m away, a quarter near an
+edge 0.9 m away; the lab's seeded example, src/paper/ddgi/script.rs); their mean μ and spread σ, the two moments
+the texel keeps; a receiver at distance t (`ddgiChebyshevT`), and the share of the rays that reach it; then
+Chebyshev's bound beside that share (1 up to the mean, σ² / (σ² + (t − μ)²) beyond it), and its cube, which the
+reference code uses. Every number comes from the package's natives, through cpu.rs.
 
 $[Import* std]
 $[Import* render_lab_runtime]
 $[Import* render_lab_math]
 $[Import* paper_ddgi_values]
+$[Import* paper_ddgi_natives]
 
-The example
-
-Fn([Float, Float, Float], Float). A bell of width `s` around `m`, at `x`.
-$[# {_bell m s x} [# z {/ {- x m} s}] {exp {* -0.5 {* z z}}}]
-Fn([Float], Float). The texel's distances: three quarters at the wall, a quarter at the nearer edge.
-$[# {_density x} {+ {* 0.75 {_bell 2.1 0.12 x}} {* 0.25 {_bell 0.9 0.08 x}}}]
 The scene
 
 $[# _size 0.42]
-Fn([], Score). The test as a score of 4 steps. It draws the rays' distances (seeded: the same in every frame),
-keeps their two moments (§4.4), and from them the share of the rays that reach at least t, Chebyshev's one-tailed
-bound on it (1 up to the mean), and its cube, as the reference code weights a probe.
+Fn([], Score). The test as a score of 4 steps. It draws the example's distances (seeded: the same in every frame),
+their two moments (§4.4), and from them the share of the rays that reach at least t, Chebyshev's one-tailed bound
+on it (1 up to the mean), and its cube, as the reference code weights a probe: each from the package's natives.
 $[# {_score}
     [# t {clamp {ddgiChebyshevT} 0.0 3.0}]
-    [# _samples {drawnFrom _density 0.0 3.0 7 120}]
-    [# _count {float {length _samples}}]
-    [# _mu {/ {fold _samples 0.0 +} _count}]
-    [# _m2 {/ {fold _samples 0.0 {^ {a d} {+ a {* d d}}}} _count}]
-    [# _var {abs {- {* _mu _mu} _m2}}]
-    [# _sigma {sqrt _var}]
-    [# {_share x} {/ {float {length {filter _samples {^ {d} {>= d x}}}}} _count}]
-    [# {_bound x} {!if {<= x _mu} 1.0 {/ _var {+ _var {* {- x _mu} {- x _mu}}}}}]
-    [# {_cubed x} {* {_bound x} {* {_bound x} {_bound x}}}]
+    [# _samples {chebyshevSamples}]
+    [# _moments {chebyshevMoments}]
+    [# _mu {.mean _moments}]
+    [# _sigma {sqrt {abs {- {* _mu _mu} {.meanSquare _moments}}}}]
+    [# {_share x} {chebyshevShare x}]
+    [# {_bound x} {chebyshevBound x}]
+    [# {_cubed x} {chebyshevCubed x}]
     [# top {axesIn
         {box {v2 -6.5 0.6} {v2 1.6 3.2}}
         {axisRange 0.0 3.0 0.5}
@@ -45,10 +39,10 @@ $[# {_score}
         {axisRange 0.0 3.0 0.5}
         {axisRange 0.0 1.0 0.5}}]
     [# hist {flatten {'
-        {axesFigure "topAxes" top textDimColor 0.3 true false}
+        {axesFigure "topAxes" top textDimColor 0.32 true false}
         {histogram "bars" top _samples 0.0 3.0 30 viewColor 0.8}
         {moveTo
-            {caption "histNote" {textKey "chebyshevmath-distances"} 0.3 textDimColor}
+            {caption "histNote" {textKey "chebyshevmath-distances"} 0.32 textDimColor}
             {v2 4.5 2.6}}}}]
     [# moments {flatten {'
         {line "mu" {onAxes top _mu 0.0} {onAxes top _mu 3.0} accentColor 2.5}
@@ -77,24 +71,28 @@ $[# {_score}
             {tex "shareV" f"{P(d \ge t) = ${numberLatex {_share t} 2}}" _size incidentColor}
             {v2 4.5 0.7}}}}]
     [# curves {flatten {'
-        {axesFigure "lowAxes" low textDimColor 0.3 true true}
+        {axesFigure "lowAxes" low textDimColor 0.32 true true}
         {plot "share" low _share 0.0 3.0 incidentColor 2.5}
         {plot "bound" low _bound 0.0 3.0 selectedColor 3.0}
         {plot "cubed" low _cubed 0.0 3.0 reflectedColor 2.0}
         {moveTo
-            {caption "boundNote" {textKey "chebyshevmath-bound"} 0.3 selectedColor}
+            {caption "boundNote" {textKey "chebyshevmath-bound"} 0.32 selectedColor}
             {v2 4.5 -0.8}}
         {moveTo
-            {caption "cubedNote" {textKey "chebyshevmath-cubed"} 0.3 reflectedColor}
+            {caption "cubedNote" {textKey "chebyshevmath-cubed"} 0.32 reflectedColor}
             {v2 4.5 -1.3}}
         {moveTo
-            {caption "shareNote" {textKey "chebyshevmath-share"} 0.3 incidentColor}
+            {caption "shareNote" {textKey "chebyshevmath-share"} 0.32 incidentColor}
             {v2 4.5 -1.8}}}}]
     [# {_marker s} {flatten {'
         {dotAt "onBound" {onAxes low t {_bound t}} 0.09 selectedColor}
         {dotAt "onShare" {onAxes low t {_share t}} 0.07 incidentColor}
         {moveTo
-            {tex "boundV" f"{\frac{\sigma^2}{\sigma^2 + (t-\mu)^2} = ${numberLatex {_bound t} 2}}" _size
+            {tex "boundV"
+                {!if {<= t _mu}
+                    f"{t \le \mu:\ \text{bound} = 1}"
+                    f"{\frac{\sigma^2}{\sigma^2 + (t-\mu)^2} = ${numberLatex {_bound t} 2}}"}
+                _size
                 selectedColor}
             {v2 4.5 -2.7}}}}]
     [# {_still fig} {^ {s} fig}]

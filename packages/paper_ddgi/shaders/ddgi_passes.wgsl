@@ -22,11 +22,11 @@ fn ddgiRayCount() -> u32 {
 
 // The frame's rotation of the rays' spiral (gpu.rs `rotation`): words 3 to 11, column by column.
 fn ddgiRotation() -> mat3x3<f32> {
-    var c: array<vec3<f32>, 3>;
-    for (var j = 0u; j < 3u; j++) {
-        c[j] = vec3<f32>(bitcast<f32>(ddgiParam(3u + 3u * j)), bitcast<f32>(ddgiParam(4u + 3u * j)), bitcast<f32>(ddgiParam(5u + 3u * j)));
-    }
-    return mat3x3<f32>(c[0], c[1], c[2]);
+    return mat3x3<f32>(ddgiRotationColumn(0u), ddgiRotationColumn(1u), ddgiRotationColumn(2u));
+}
+
+fn ddgiRotationColumn(j: u32) -> vec3<f32> {
+    return vec3<f32>(bitcast<f32>(ddgiParam(3u + 3u * j)), bitcast<f32>(ddgiParam(4u + 3u * j)), bitcast<f32>(ddgiParam(5u + 3u * j)));
 }
 
 // The sun the probe rays' surfels are lit by (words 12 to 14): the scene's, or while the probes are frozen, the
@@ -35,9 +35,9 @@ fn ddgiPassSun() -> vec3<f32> {
     return vec3<f32>(bitcast<f32>(ddgiParam(12u)), bitcast<f32>(ddgiParam(13u)), bitcast<f32>(ddgiParam(14u)));
 }
 
-// Ray r of the frame: the spiral's point r of n, rotated.
-fn ddgiRayDirection(r: u32) -> vec3<f32> {
-    return normalize(ddgiRotation() * ddgiFibonacci(f32(r), f32(ddgiRayCount())));
+// Ray r of the frame: the spiral's point r of n, turned by the frame's rotation.
+fn ddgiRayDirection(rotation: mat3x3<f32>, r: u32) -> vec3<f32> {
+    return normalize(rotation * ddgiFibonacci(f32(r), f32(ddgiRayCount())));
 }
 
 // ---------------------------------------------------------------------------
@@ -54,7 +54,7 @@ fn ddgiTraceCS(@builtin(global_invocation_id) id: vec3<u32>) {
         return;
     }
     let origin = ddgiProbePosition(id.y);
-    let dir = ddgiRayDirection(id.x);
+    let dir = ddgiRayDirection(ddgiRotation(), id.x);
     let hit = traceScene(origin, dir, 100.0, NO_HIT);
     let q = vec2<i32>(id.xy);
     if (hit.object == NO_HIT) {
@@ -87,7 +87,7 @@ fn ddgiShadeCS(@builtin(global_invocation_id) id: vec3<u32>) {
     let q = vec2<i32>(id.xy);
     let s = textureLoad(gSurfelPosition, q, 0);
     let m = textureLoad(gSurfelNormal, q, 0);
-    let dir = ddgiRayDirection(id.x);
+    let dir = ddgiRayDirection(ddgiRotation(), id.x);
     if (m.w < 0.0) {
         textureStore(gSurfelRadianceOut, q, vec4<f32>(environmentRadiance(dir), 0.0));
         return;
@@ -126,10 +126,11 @@ fn ddgiUpdateIrradianceCS(@builtin(global_invocation_id) id: vec3<u32>) {
         return;
     }
     let texel = ddgiTexelDirection(place.t, DDGI_IRRADIANCE_SIDE);
+    let rotation = ddgiRotation();
     var sum = vec3<f32>(0.0);
     var weights = 0.0;
     for (var r = 0u; r < ddgiRayCount(); r++) {
-        let w = max(0.0, dot(texel, ddgiRayDirection(r)));
+        let w = max(0.0, dot(texel, ddgiRayDirection(rotation, r)));
         if (w >= 1e-6) {
             sum += w * textureLoad(gUpdateSurfelRadiance, vec2<i32>(i32(r), i32(place.probe)), 0).rgb;
             weights += w;
@@ -155,10 +156,11 @@ fn ddgiUpdateDistanceCS(@builtin(global_invocation_id) id: vec3<u32>) {
     }
     let texel = ddgiTexelDirection(place.t, DDGI_DISTANCE_SIDE);
     let far = ddgiMaxDistance();
+    let rotation = ddgiRotation();
     var sum = vec2<f32>(0.0);
     var weights = 0.0;
     for (var r = 0u; r < ddgiRayCount(); r++) {
-        let w = pow(max(0.0, dot(texel, ddgiRayDirection(r))), gShading.depthSharpness);
+        let w = pow(max(0.0, dot(texel, ddgiRayDirection(rotation, r))), gShading.depthSharpness);
         if (w >= 0.001) {
             let s = textureLoad(gUpdateSurfelPosition, vec2<i32>(i32(r), i32(place.probe)), 0);
             let d = select(min(s.w, far), far, s.w < 0.0);

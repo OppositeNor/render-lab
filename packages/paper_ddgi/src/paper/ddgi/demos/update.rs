@@ -24,13 +24,15 @@ pub fn texel(state: &ShotState) -> [i32; 2] {
 pub fn draw(state: &ShotState, content: &mut FrameContent) {
     let grid = Grid::of(state);
     let Some(p) = followed(state, &grid) else {
+        super::outside(content, state, &grid);
         return;
     };
     let t = texel(state);
     let q = grid.atlas_texel(p, t, IRRADIANCE_SIDE);
     // Every read asked for first: the atlas's inset, the texel now, the probe's rays.
     let inset = atlas::inset(state, content, Kind::Irradiance, p, Some(t));
-    let now = content.fetch(
+    let now = super::read(
+        content,
         "ddgi-update-texel",
         Source::image("irradiance", 0),
         Region::rect(q[0] as u32, q[1] as u32, 1, 1),
@@ -63,12 +65,10 @@ pub fn draw(state: &ShotState, content: &mut FrameContent) {
     let mean = cpu::irradiance_mean(dir, &light).unwrap_or(Vec3::ZERO);
     let after = now.texel(q).unwrap_or_default().truncate();
     let alpha = state.p("ddgiHysteresis");
-    // The texel before this frame, from Eq. 1: after = (1 − α)·mean + α·before.
-    let before = if alpha > 0.0 {
-        (after - (1.0 - alpha) * mean) / alpha
-    } else {
-        after
-    };
+    // The texel before this frame, from Eq. 1: after = (1 − α)·mean + α·before; unknown when α is 0 (nothing of
+    // it is kept) or when the texel and the rays were read after different frames.
+    let same_frame = lab::fetch::get("ddgi-rays-radiance").is_some_and(|r| r.tag == now.tag);
+    let before = (alpha > 0.0 && same_frame).then(|| (after - (1.0 - alpha) * mean) / alpha);
     let counted = rays.iter().filter(|r| dir.dot(r.dir) >= 1e-6).count();
     let rgb = |v: Vec3| format!("{:.3}  {:.3}  {:.3}", v.x, v.y, v.z);
     content.readout = Some(Readout {
@@ -88,7 +88,7 @@ pub fn draw(state: &ShotState, content: &mut FrameContent) {
         rows: vec![
             (
                 tr("demos-update_old").into(),
-                rgb(before),
+                before.map_or_else(|| "—".to_string(), rgb),
                 palette::text_dim(),
             ),
             (tr("demos-update_mean").into(), rgb(mean), palette::INCIDENT),

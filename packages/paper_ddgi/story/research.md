@@ -133,8 +133,8 @@ the PDF's 1–5).
   (mipmaps, anisotropic filtering, blur) (§1, p1–2; §3, p2).
 - Theorem 1, one-tailed Chebyshev: for t > μ, P(x ≥ t) ≤ p_max(t) ≡ σ² / (σ² + (t − μ)²) (§3, p2, Eq. 5); P(x ≥ t) is
   the fraction of the filter region that does not occlude a receiver at depth t (p2).
-- Planar occluder at d₁ over a planar receiver at d₂, a fraction p covered: μ, E(x²), σ² = (p − p²)(d₂ − d₁)², and
-  p_max(d₂) = p exactly (§3.1, p2–3): the worked example the story can animate.
+- Planar occluder at d₁ over a planar receiver at d₂, p the fraction of the filter left unoccluded: μ, E(x²),
+  σ² = (p − p²)(d₂ − d₁)², and p_max(d₂) = p exactly (§3.1, p2–3): the worked example the story can animate.
 - Used as the light's scale: unshadowed when the receiver's depth < μ, else × p_max (§4 step 4, p3).
 - Light bleeding: p_max > 0 whenever σ² > 0; noticeable with large variance, high depth complexity (§5.1, p4, Fig. 4).
 - Numerical stability: E(x²) ≈ E(x)² cancels; artifacts sometimes with fp16, never with fp32 (§5.3, p4) — DDGI stores
@@ -204,7 +204,7 @@ cosine-*power* lobe; texels weighted below 0.001 not updated (p10–11). Referen
 direction ω_t, per ray: w = max(0, ω_t·r̂) (irradiance) or w = max(0, ω_t·r̂)^50 (depth, `depthSharpness` 50, H);
 sums divided by Σw (a weighted **mean**, not Eq. 1's raw sum); stored = h·old + (1−h)·mean (hardware blend, C:493);
 first frame h = 0 (C:499); skip below 1e-6 (not 0.001); distance d = min(maxDistance, |p − (hit + 0.01 n)|), misses
-d = maxDistance, maxDistance = 1.5 × cell diagonal (C:164-166). Derived: the irradiance texel holds Σcos·L/Σcos, the
+d = maxDistance, maxDistance = 1.5 × length(box / probe counts) (C:164-166; the lab: 1.5 × the diagonal between neighbouring probes). Derived: the irradiance texel holds Σcos·L/Σcos, the
 cosine-weighted mean radiance, which estimates E/π for uniform directions (lab's derivation; SAMP multiplies back by π,
 SAMP:242). **Lab**: follows the paper with the reference code's normalisation (Eq. 1 read with the mean; the Divergence
 chapter says so).

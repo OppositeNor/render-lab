@@ -17,6 +17,7 @@ use std::sync::Arc;
 pub fn draw(state: &ShotState, content: &mut FrameContent) {
     let grid = Grid::of(state);
     let Some(p) = followed(state, &grid) else {
+        super::outside(content, state, &grid);
         return;
     };
     // Four times the scene's exposure: the surfels' light is faint beside the sun's patch.
@@ -88,7 +89,8 @@ fn surfel_image(
     exposure: f32,
 ) -> Option<PictureInset> {
     let (n, probes) = (ray_count(state), grid.probes());
-    let f = content.fetch(
+    let f = super::read(
+        content,
         "ddgi-rays-image",
         Source::image("surfelRadiance", 0),
         Region::rect(0, 0, n, probes),

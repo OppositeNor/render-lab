@@ -25,6 +25,15 @@ from source_tables import CHAPTERS, CODE, DEMOS, ENTRIES, MAPPINGS, PASSES, REFE
 PACKAGE = Path(__file__).resolve().parents[3]
 PDF_SHA256 = 'd5e27ff2eb43ab197127f2911f1fac49e475274e1effed9d9a28a4ed8eab411d'
 SUPPLEMENT_SHA256 = '51cbd6ba49cccb6f92114affc4fad8e4d3af74807e72d0eca5a74480d2255a46'
+# The SHA-256 of each cited file of supplement/code/, as supplement.zip (SUPPLEMENT_SHA256) holds it: a changed
+# supplement is refused before any of its lines is cited.
+CODE_SHA256: dict[str, str] = {
+    'IrradianceField.cpp': 'a05627b4b0192073eea0347a07eacc5588fafb99bb5f8534bc09ad1a34a6c4db',
+    'IrradianceField.h': '308666cfb80aadd54e553b3431ef4150c0dd43ad9387dc905544ce8767a9f242',
+    'IrradianceField_generateRandomRays.pix': '06ec94f6f1db90f017e3c753c0166d439e850e0761f17daa1d2cfb3f78523589',
+    'IrradianceField_updateIrradianceProbe.pix': '85533ce927185fe6309398ed75dcbe66c983109fb44cac8fde1ce3122d99ef3c',
+    'sampleIrradianceField.pix': 'f1d7fb06427fe38bf3c66e9e1047cb5d238b317621e9a481a327128895f02011',
+}
 
 PAPER = {
     'key': 'majercik2019',
@@ -83,6 +92,17 @@ def paper_entries(pdf: Path) -> tuple[dict[str, dict[str, object]], list[str]]:
     return out, missing
 
 
+def changed_files(code: Path) -> list[str]:
+    """The cited files of the supplement whose SHA-256 is not the one recorded for supplement.zip."""
+    changed: list[str] = []
+    for path in sorted({c[1] for c in CODE}):
+        # Each cited file must be pinned, and match its pin.
+        digest = hashlib.sha256((code / path).read_bytes()).hexdigest()
+        if CODE_SHA256.get(path) != digest:
+            changed.append(f'{path}: SHA-256 {digest}, expected {CODE_SHA256.get(path, "a pinned digest")}')
+    return changed
+
+
 def code_entries(code: Path) -> tuple[dict[str, dict[str, object]], list[str]]:
     """Each code entry at the line of its file that holds its token, with the line's hash, and the tokens not found."""
     out: dict[str, dict[str, object]] = {}
@@ -108,6 +128,9 @@ def main() -> None:
     code = supplement / 'supplement' / 'code'
     if not code.is_dir():
         raise SystemExit(f'{code} is not the supplement\'s code folder')
+    changed = changed_files(code)
+    if changed:
+        raise SystemExit('not the supplement the index cites:\n  ' + '\n  '.join(changed))
     paper, missing = paper_entries(pdf)
     lines, missing_lines = code_entries(code)
     if missing or missing_lines:

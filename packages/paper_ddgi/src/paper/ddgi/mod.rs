@@ -16,6 +16,7 @@ pub mod cpu;
 pub mod demos;
 pub mod gpu;
 pub mod pseudocode;
+pub mod script;
 pub mod selftest;
 pub mod shot;
 pub mod sources;
@@ -88,8 +89,20 @@ impl Investigation for Ddgi {
         text::tr_key(key)
     }
 
+    fn script_natives(
+        &self,
+        natives: &mut lab::script::lamlet::embed::NativeRegistry,
+    ) -> Result<(), lab::script::lamlet::embed::Error> {
+        script::register(natives)
+    }
+
+    fn movable_objects(&self) -> bool {
+        // Its passes trace the frame's object records, which the lab poses where the viewer moved them.
+        true
+    }
+
     fn math_reads_frame(&self, _scene: &str) -> bool {
-        // Its math scene computes on its own example (script/chebyshev.lam); it never reads the frame.
+        // Its math scene computes on its own example (script.rs, through cpu.rs); it never reads the frame.
         false
     }
 
@@ -142,7 +155,13 @@ impl Investigation for Ddgi {
         pixel: glam::Vec2,
     ) -> bool {
         let (eye, dir) = projector.ray(pixel);
-        let hit = lab::scene::trace_scene(&content.objects, eye, dir, 100.0, lab::scene::NO_HIT);
+        // Only what the camera shows: the cut-away walls still stop the probes' rays, but not a click.
+        let mask = demos::hidden_mask(state);
+        let shown: Vec<_> = (content.objects.iter().enumerate())
+            .filter(|&(i, _)| mask & (1 << i) == 0)
+            .map(|(_, o)| *o)
+            .collect();
+        let hit = lab::scene::trace_scene(&shown, eye, dir, 100.0, lab::scene::NO_HIT);
         let t_max = if hit.is_hit() {
             hit.t
         } else {

@@ -8,50 +8,50 @@ known = ["render_lab.knowledge#gpu-compute", "render_lab.knowledge#gpu-passes", 
 
 [[chapter]]
 number = 1
-demos = ["room"]
+demos = ["room", "probes", "rays"]
 requires = ["render_lab.knowledge#cg-gi", "render_lab.knowledge#gi-probe-visibility"]
 
 [[chapter]]
 number = 2
-demos = ["room"]
+demos = ["probes", "weights", "atlas", "octahedral", "rays", "chebyshev"]
 requires = ["render_lab.knowledge#gi-probe-visibility", "render_lab.knowledge#rt-octahedral", "render_lab.knowledge#rt-filterable-shadows"]
 
 [[chapter]]
 number = 3
-demos = ["room"]
+demos = ["probes", "rays"]
 requires = ["render_lab.knowledge#gi-probes"]
 
 [[chapter]]
 number = 4
-demos = ["room"]
+demos = ["rays"]
 requires = ["render_lab.knowledge#gi-probe-tracing"]
 
 [[chapter]]
 number = 5
-demos = ["room"]
+demos = ["rays", "update", "atlas", "room"]
 requires = ["render_lab.knowledge#gi-probe-tracing"]
 
 [[chapter]]
 number = 6
-demos = ["room"]
+demos = ["atlas", "octahedral"]
 requires = ["render_lab.knowledge#gi-probe-depth"]
 
 [[chapter]]
 number = 7
-demos = ["room"]
+demos = ["room", "weights"]
 requires = ["render_lab.knowledge#gi-probe-depth", "render_lab.knowledge#rt-filterable-shadows"]
 
 [[chapter]]
 number = 8
-demos = ["room"]
+demos = ["bounces"]
 requires = ["render_lab.knowledge#gi-multibounce"]
 
 [[chapter]]
 number = 9
-demos = ["room"]
+demos = ["divergence", "update"]
 requires = ["render_lab.knowledge#gi-probe-depth"]
 
 [[chapter]]
 number = 10
-demos = ["room"]
+demos = ["room", "reference"]
 requires = ["render_lab.knowledge#gi-probe-tracing"]

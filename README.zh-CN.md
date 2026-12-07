@@ -47,8 +47,8 @@
 
 - **论文：DDGI**（[`packages/paper_ddgi/src/paper/ddgi`](packages/paper_ddgi/src/paper/ddgi/README.zh-CN.md)）。按论文实现的
   Majercik 等人 2019 年的动态漫反射全局光照：探针网格每帧追踪光线，混合进八面体辐照度图集和距离图集（公式 1），再用背面、
-  Chebyshev 可见性和三线性权重读取，以 WGSL 通道在一个只从门口透光的封闭房间中运行，每个通道都与 CPU 镜像核对，并在数学画布上
-  逐步演示 Chebyshev 检验。
+  Chebyshev 可见性和三线性权重读取，以 WGSL 通道在一个只从门口透光的封闭房间中运行（追踪、着色、更新、边框和查询
+  通道都与 CPU 镜像核对），并在数学画布上逐步演示 Chebyshev 检验。
 
 一个本仓库不提供的可选模块可以向 `packages/` 加入它自己的本地包（各有自己的 Cargo 工作区）。没有它时，实验室只包含公开的研究。
 

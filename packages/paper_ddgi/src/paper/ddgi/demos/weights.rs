@@ -1,8 +1,9 @@
 //! The query's weights (§5.2, Fig. 6) at the picked point X: its normal, the
 //! test point moved off the surface by the bias, and the eight probes of its
 //! cage, each linked to X by a line as thick as its share of the weights; the
-//! readout each probe's backface, visibility, and trilinear weights and its
-//! share, and the irradiance they give. Read back from the pick pass.
+//! readout each probe's backface and visibility weights, their product after the
+//! crush, its trilinear weight, and its share, and the irradiance they give.
+//! Read back from the pick pass.
 
 use super::waiting;
 use crate::paper::ddgi::cpu::Grid;
@@ -41,7 +42,8 @@ pub fn draw(state: &ShotState, content: &mut FrameContent) {
         content.draw.point(test, 6.0, palette::VIEW, 1.0);
     }
     let bytes = (4 * 4 * PICK_STRIDE) as u64;
-    let Some(f) = content.fetch(
+    let Some(f) = super::read(
+        content,
         "ddgi-weights-pick",
         Source::buffer("ddgiPickOut"),
         Region::bytes(0, bytes),
@@ -87,12 +89,19 @@ pub fn draw(state: &ShotState, content: &mut FrameContent) {
         content
             .draw
             .text(at, format!("{:.0}%", 100.0 * share), color, [0.5, 1.4]);
+        // The crushed product is what the weight holds before the trilinear factor, so the row's steps give its share.
+        let crushed = if c.trilinear > 0.0 {
+            c.weight / c.trilinear
+        } else {
+            c.backface * c.visibility
+        };
         rows.push((
             tr_with("demos-weights_probe", lab::args!(probe = c.probe)),
             format!(
-                "{:.2} × {:.2} × {:.2} → {:.0}%",
+                "{:.2} × {:.2} → {:.2} × {:.2} → {:.0}%",
                 c.backface,
                 c.visibility,
+                crushed,
                 c.trilinear,
                 100.0 * share
             ),
