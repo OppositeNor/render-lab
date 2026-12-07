@@ -1,0 +1,57 @@
+# The chapters of this investigation's story and what each uses directly, from the knowledge graph
+# (render_lab's knowledge.toml), and the audience it is aimed at (lab/src/knowledge.rs; the `knowledge-graph`
+# agent skill chooses it). Recap chapters list nothing.
+
+[audience]
+profile = "Has written a real-time renderer with physically based shading: knows the GPU pipeline, compute passes, depth and G-buffers, shadow maps, BRDFs and irradiance, Monte Carlo integration, and what global illumination is."
+known = ["render_lab.knowledge#gpu-compute", "render_lab.knowledge#gpu-passes", "render_lab.knowledge#gpu-frame", "render_lab.knowledge#rt-spaces", "render_lab.knowledge#rt-depth", "render_lab.knowledge#rt-sampling", "render_lab.knowledge#rt-shadow-maps", "render_lab.knowledge#geo-grids", "render_lab.knowledge#cg-irradiance", "render_lab.knowledge#cg-visibility", "render_lab.knowledge#cg-gi", "render_lab.knowledge#cg-sh", "render_lab.knowledge#cg-sampling-patterns", "render_lab.knowledge#cg-mc"]
+
+[[chapter]]
+number = 1
+demos = ["room"]
+requires = ["render_lab.knowledge#cg-gi", "render_lab.knowledge#gi-probe-visibility"]
+
+[[chapter]]
+number = 2
+demos = ["room"]
+requires = ["render_lab.knowledge#gi-probe-visibility", "render_lab.knowledge#rt-octahedral", "render_lab.knowledge#rt-filterable-shadows"]
+
+[[chapter]]
+number = 3
+demos = ["room"]
+requires = ["render_lab.knowledge#gi-probes"]
+
+[[chapter]]
+number = 4
+demos = ["room"]
+requires = ["render_lab.knowledge#gi-probe-tracing"]
+
+[[chapter]]
+number = 5
+demos = ["room"]
+requires = ["render_lab.knowledge#gi-probe-tracing"]
+
+[[chapter]]
+number = 6
+demos = ["room"]
+requires = ["render_lab.knowledge#gi-probe-depth"]
+
+[[chapter]]
+number = 7
+demos = ["room"]
+requires = ["render_lab.knowledge#gi-probe-depth", "render_lab.knowledge#rt-filterable-shadows"]
+
+[[chapter]]
+number = 8
+demos = ["room"]
+requires = ["render_lab.knowledge#gi-multibounce"]
+
+[[chapter]]
+number = 9
+demos = ["room"]
+requires = ["render_lab.knowledge#gi-probe-depth"]
+
+[[chapter]]
+number = 10
+demos = ["room"]
+requires = ["render_lab.knowledge#gi-probe-tracing"]

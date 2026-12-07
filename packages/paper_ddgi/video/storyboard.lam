@@ -1,0 +1,877 @@
+$[Import* std]
+$[Import* content]
+$[Import* present]
+$[Import* render_lab]
+$[Import* paper_ddgi]
+$[Import* paper_ddgi_story]
+# How DDGI Keeps Light Inside a Room {#video subtitle="Majercik et al. 2019, dynamic diffuse global illumination with ray-traced irradiance fields, implemented from the paper" date=2026-12-06 fps=30 width=1920 height=1080}
+
+## The paper and its problem {#c1 number=1 target=200 summary="The paper, the problem it solves, how it solves it, and its contributions." sources="name, abstract, leaks, no-visibility, precomputed, contributions, frame-steps"}
+
+### The paper {#c1-paper kind=2d density=0.1 diagram=paper}
+
+${cue "key" {' {callout "name"}}}This video is about a paper by Zander Majercik, Jean-Philippe Guertin, Derek Nowrouzezahrai, and Morgan McGuire.
+
+The paper is called Dynamic Diffuse Global Illumination with Ray-Traced Irradiance Fields.
+
+It was published in the Journal of Computer Graphics Techniques in 2019.
+
+### Light that bounces {#c1-bounce kind=3d density=0.5}
+
+${cue "key" {opening demoRoom panelHidden {append baseRoom {append roomCamera {'
+    {ddgiIndirect 0.0}}}}}}
+${cue "key" floatRoom}
+
+The sun lights this closed room ${overText
+    {' {ddgiSunAzimuthRange 0.0 12.0}}
+    "through a single door"}.
+
+Here the room shows only that direct light, so everything the sun misses is black.
+
+${overText {' {ddgiIndirectRange 0.0 1.0}} "Light that bounces off the sunlit floor"}
+reaches the walls, the ceiling, and the teapot.
+
+${cue "key" {' {glide cameraDistance 6.2 sentence}}}That bounced light is called indirect light, and direct and indirect light together are global illumination.
+
+### Probes that leak {#c1-problem kind=3d density=0.6}
+
+${cue "key" {opening demoProbes panelHidden {append baseRoom {append roomCamera {append classicProbes
+    {' {ddgiShowProbes 1.0}}}}}}}
+${cue "key" floatRoom}
+
+${cue "key" {' {callout "leaks"}}}Games often measure indirect light at a few points in space, called probes, and interpolate between them.
+
+${overText {' {ddgiProbeRadiusRange 0.07 0.1}} "Each of these spheres is one probe"}.
+
+${cue "key" {' {callout "no-visibility"}}}But interpolation knows nothing about the walls and objects between a probe and the point it lights.
+
+${cue "key" {' {ddgiShowProbes 0.0}}}So light and shadow ${overText
+    {' {ddgiSunAzimuthRange 12.0 -6.0}}
+    "seep to places they cannot reach"}, which the paper calls leaks.
+
+${cue "key" {' {callout "precomputed"}}}Probes are also usually computed before the game runs, so they cannot follow a light that moves.
+
+### The answer {#c1-solution kind=3d density=0.6}
+
+${cue "key" {opening demoRays panelHidden {append baseRoom {append probeCamera {'
+    {ddgiRays 8.0}
+    {ddgiShowProbes 0.0}}}}}}
+${cue "key" floatProbe}
+
+${cue "key" {' {ddgiSeed -1.0}}}${cue "key" {' {callout "abstract"}}}The paper's answer keeps the probes, and updates them every frame.
+
+${overText {' {ddgiRaysRange 8.0 64.0}} "Each probe traces a few rays into the scene"}, and blends what they find into what it already holds.
+
+${cue "key" {' {glide cameraDistance 3.8 sentence}}}Each probe also keeps how far its rays travelled.
+
+${cue "key" {' {glide cameraYaw 36.0 sentence}}}${cue "key" {' {callout "chebyshev"}}}When a point reads the probes, those distances tell the point which probes can see it.
+
+### Five contributions {#c1-contributions kind=2d density=0.2 diagram=contributions}
+
+${cue "key" {' {callout "contributions"}}}The paper lists five contributions.
+
+The first is probes that follow moving light and geometry, with occlusion, in a compact layout on the GPU.
+
+The second is that the probes' rays cost the same whatever the screen's resolution.
+
+The third is a way to interpolate the probes that stays robust while geometry and lighting change.
+
+The fourth is an evaluation against path tracing, and the fifth is the shaders of a reference implementation.
+
+### One frame {#c1-map kind=2d density=0.3 diagram=map}
+
+${cue "key" {' {callout "frame-steps"}}}Every frame, each probe traces its rays.
+
+Where a ray stops, it leaves a surface point, which the paper calls a surfel, and each surfel is shaded.
+
+The shaded surfels are blended into the probes' maps of irradiance and of distance.
+
+Then every pixel on screen reads the eight probes around it.
+
+${cue "key" {' {callout "previous-frame"}}}The surfels are shaded with the probes of the frame before, so each frame feeds the next.
+
+### What this story teaches {#c1-teach kind=3d density=0.2}
+
+${cue "key" {opening demoRoom panelHidden {append baseRoom {append roomCamera {'
+    {ddgiShowProbes 1.0}}}}}}
+${cue "key" floatRoom}
+
+By the end, you will be able to explain each of those steps, and ${overText
+    {' {ddgiShowProbesRange 1.0 0.0}}
+    "why the light stays inside the room"}.
+
+${cue "key" {' {glide cameraYaw 30.0 sentence}}}On the way, the video teaches the older ideas the method is built from.
+
+They are irradiance probes, light field probes, octahedral maps, and the test that variance shadow maps use to decide what is in shadow.
+
+${cue "key" {' {glide cameraDistance 6.4 sentence}}}The video assumes you know how a real-time renderer shades a surface, and what Monte Carlo integration and ray tracing are.
+
+Every demonstration is rendered by the lab, the program that made this video.
+
+The lab implements the paper's method from its text, and takes the details the text leaves out from the paper's reference code.
+
+### Where to read it {#c1-sources kind=2d density=0 sources="name, abstract, leaks, no-visibility, precomputed, contributions, frame-steps"}
+
+This chapter follows the paper's introduction, on pages two to four.
+
+## Related work {#c2 number=2 target=350 summary="What DDGI replaces, and the four ideas it is built from: irradiance probes, light field probes, octahedral maps, and Chebyshev's test." sources="ibl, proxies, screen-space, voxel-cone, silvennoinen, light-field-probes, octahedral, chebyshev, cage"}
+
+### Other approaches {#c2-others kind=2d density=0.1 diagram=related focus=OTHERS}
+
+Before the ideas DDGI is built from, a look at what else has been tried.
+
+### Proxies placed by hand {#c2-proxies kind=2d density=0.3 diagram=related focus=PROXIES}
+
+${cue "key" {' {callout "ibl"}}}Many games place probes densely, each a small map of the light arriving from every direction.
+
+${cue "key" {' {callout "proxies"}}}To stop leaks, artists add proxy shapes by hand, which bend each lookup and bound how far a probe's light may spread.
+
+${cue "key" {' {callout "leaks"}}}Such fixes are made by hand, and they do not survive geometry and light that move.
+
+### Rays in screen space {#c2-screen kind=2d density=0.3 diagram=related focus=SCREEN}
+
+${cue "key" {' {callout "screen-space"}}}Screen-space ray tracing marches rays through the image the camera already has.
+
+It fails wherever what a ray should hit is not on screen.
+
+### Voxels {#c2-voxel kind=2d density=0.3 diagram=related focus=VOXEL}
+
+${cue "key" {' {callout "voxel-cone"}}}Voxel cone tracing gathers light from a voxel octree of the scene, and its light leaks between voxels.
+
+DDGI stores explicit distances instead of a voxel tree, which avoids those leaks.
+
+### Sparse probes {#c2-sparse kind=2d density=0.3 diagram=related focus=SPARSE}
+
+${cue "key" {' {callout "silvennoinen"}}}Silvennoinen and Lehtinen light a scene dynamically from sparse probes.
+
+But only coarse occluders can move, and the probes are placed from the static geometry.
+
+### Four foundations {#c2-foundations kind=2d density=0.3 diagram=related focus="FOUNDATIONS, DDGI"}
+
+DDGI is built from four older ideas, which this chapter teaches in turn.
+
+They are irradiance probes, light field probes, octahedral maps, and Chebyshev's test.
+
+### Irradiance probes {#c2-probes kind=3d density=0.6}
+
+${cue "key" {opening demoProbes panelHidden {append baseRoom {append roomCamera {append classicProbes
+    {' {ddgiShowProbes 0.0}}}}}}}
+${cue "key" floatRoom}
+
+${cue "key" {' {glide cameraYaw 30.0 sentence}}}To shade a point, a renderer needs the light arriving at it from every direction.
+
+${cue "key" {' {glide cameraDistance 6.6 sentence}}}Tracing rays from every pixel every frame costs too much, so the light is measured at a few places and reused.
+
+${cue "key" {' {glide cameraYaw 16.0 sentence}}}Think of thermometers hung around a room: from a few readings, you can guess the temperature anywhere between them.
+
+An irradiance probe is one such reading, and ${overText
+    {' {ddgiShowProbesRange 0.0 1.0}}
+    "each sphere here is one probe"}.
+
+A probe stores irradiance, the light a surface receives, ${overText
+    {' {ddgiProbeRadiusRange 0.07 0.1}}
+    "for every direction that surface could face"}.
+
+${cue "key" {' {glide cameraDistance 5.4 sentence}}}Each sphere shows it: the colour at each point of the sphere is the irradiance of a surface facing that way.
+
+### Eight probes around a point {#c2-cage kind=3d density=0.7}
+
+${cue "key" {opening demoWeights panelValues {append baseRoom {append pointCamera {append classicProbes
+    {'
+        {ddgiShowProbes 1.0}
+        {ddgiPointX 0.45}
+        {ddgiPointY 0.7}
+        {ddgiPointZ 1.0}
+        {ddgiNormalX 0.0}
+        {ddgiNormalY 1.0}
+        {ddgiNormalZ 0.0}}}}}}}
+${cue "key" floatPoint}
+
+${cue "key" {' {callout "cage"}}}A point between probes reads the eight probes at the corners of its grid cell, its cage.
+
+${overText {' {ddgiPointXRange 0.45 1.1}} "As the point moves through the cell"}, the probes it moves toward count more.
+
+Each probe's weight is ${overText
+    {' {ddgiPointZRange 1.0 0.6}}
+    "the volume of the box between the point and the opposite corner"}, so the eight weights always add up to one.
+
+These are trilinear weights, and the point's irradiance is ${overText
+    {' {ddgiPointXRange 1.1 0.7}}
+    "the weighted sum"} of what the eight probes store for its normal.
+
+${cue "key" {' {glide cameraYaw 40.0 sentence}}}${cue "key" {' {callout "no-visibility"}}}The weights know only where the point is, and nothing about what stands between it and each probe.
+
+### Where the probes leak {#c2-leak kind=3d density=0.6}
+
+${cue "key" {opening demoProbes panelHidden {append baseRoom {append roomCamera classicProbes}}}}
+${cue "key" floatRoom}
+
+${cue "key" {' {glide cameraDistance 6.2 sentence}}}So a probe that a wall or the teapot hides from a point still lights that point.
+
+${cue "key" {' {callout "fig7"}}}The light of the sunlit probes ${overText
+    {' {ddgiSunAzimuthRange 12.0 -10.0}}
+    "seeps into the shadows"}, and the darkness of the shadowed probes seeps into the light.
+
+${overText
+    {'
+        {ddgiBackfaceRange 0.0 1.0}
+        {ddgiVisibilityRange 0.0 1.0}
+        {ddgiCrushRange 0.0 1.0}
+        {ddgiSqrtBlendRange 0.0 1.0}}
+    "With DDGI's weights, the probes a point cannot see drop out"}.
+
+### Light field probes {#c2-lfp kind=3d density=0.5}
+
+${cue "key" {opening demoAtlas panelHidden {append baseRoom {append roomCamera {'
+    {ddgiShowProbes 1.0}
+    {ddgiDistanceShow 0.0}}}}}}
+${cue "key" floatRoom}
+
+${cue "key" {' {callout "light-field-probes"}}}McGuire and colleagues fixed the leaks in static scenes with light field probes, which also store the distance to the nearest surface in every direction.
+
+${cue "key" {' {glide cameraYaw 32.0 sentence}}}With those distances, a lookup can tell whether a probe sees the point it lights.
+
+${cue "key" {' {glide cameraDistance 6.4 sentence}}}${cue "key" {' {callout "precomputed"}}}But light field probes are computed before the game runs, for fixed lighting and geometry.
+
+DDGI keeps their distances, and ${overText
+    {' {ddgiSunAzimuthRange 12.0 -20.0}}
+    "updates the probes every frame"}.
+
+### Octahedral maps {#c2-oct kind=3d density=0.6}
+
+${cue "key" {opening demoOctahedral panelHidden {append baseRoom {' {ddgiUnfold 0.0}}}}}
+
+${cue "key" {' {glide cameraYaw 24.0 sentence}}}A probe's map is a function on the sphere of directions, but a texture is a flat square.
+
+${cue "key" {' {callout "octahedral"}}}DDGI maps one onto the other with the octahedral map of Cigolle and colleagues.
+
+${overText {' {ddgiUnfoldRange 0.0 1.0}} "First, the sphere is pressed onto an octahedron"}, the shape where the coordinates' sizes add up to one.
+
+${overText {' {ddgiUnfoldRange 1.0 2.0}} "Then its lower half folds out over the diagonals"}, and the octahedron lies flat as a square.
+
+${cue "key" {' {glide cameraYaw 4.0 sentence}}}Every direction lands on one point of the square, and the texel there holds the probe's value for that direction.
+
+${cue "key" {' {glide cameraDistance 2.0 sentence}}}Compared with a cube map, this map distorts less, and its borders are simpler.
+
+### A question from shadow maps {#c2-cheb kind=3d density=0.5}
+
+${cue "key" {opening demoRays panelHidden {append baseRoom {append probeCamera {'
+    {ddgiShowProbes 0.0}}}}}}
+${cue "key" floatProbe}
+
+${cue "key" {' {glide cameraYaw 34.0 sentence}}}The last foundation answers the question every shadow map asks: is a point nearer to the light than what the light sees?
+
+${cue "key" {' {glide cameraDistance 3.8 sentence}}}A probe asks the same question about a point: is the point nearer than the surfaces its rays reached?
+
+But one texel of a probe ${overText {' {ddgiRaysRange 64.0 144.0}} "gathers many rays"}, and they stop at many distances.
+
+${cue "key" {' {callout "chebyshev"}}}Variance shadow maps, by Donnelly and Lauritzen, answer from just two numbers: the mean of those distances, and the mean of their squares.
+
+### Chebyshev's test, worked {#c2-cheb-math kind=2d density=0.8 math=chebyshevMath}
+
+${cue "key" {opening demoChebyshev panelHidden {' {ddgiChebyshevT 1.5} playChebyshevAt0}}}
+
+${overText {' playOverChebyshevStep1} "Here are one texel's rays"}, counted by how far each travelled.
+
+Most reach a wall about two metres away, and a quarter stop at an edge less than a metre away.
+
+${overText {' playOverChebyshevStep2} "The texel keeps only their mean"}, mu, and the mean of their squares.
+
+From those two it gets their spread, sigma: its square is the mean square minus the squared mean.
+
+${overText {' playOverChebyshevStep3} "Now put a receiver at a distance t from the probe"}, a point that the probe might light.
+
+The rays that travel ${overText {' {ddgiChebyshevTRange 1.5 1.9}} "at least that far"} are the ones that could reach it, and here that share is shown as P.
+
+${cue "key" {' playChebyshevStep4 {callout "chebyshev"}}}Chebyshev's one-tailed inequality bounds that share: ${formulaSaid f"{P(d \ge t) \le \dfrac{\sigma^2}{\sigma^2 + (t - \mu)^2}}" "at most sigma squared, over sigma squared plus the squared distance from t to mu"
+    {'}}.
+
+The bound is the upper curve, and it never falls below the true share.
+
+${overText {' {ddgiChebyshevTRange 1.5 2.6}} "As the receiver moves past the mean"}, the bound falls, and the receiver looks more and more hidden.
+
+${overText {' {ddgiChebyshevTRange 2.6 0.8}} "Up to the mean"}, the test calls the receiver fully visible.
+
+${cue "key" {' {ddgiChebyshevT 2.2}}}Because it is only a bound, the test can call a hidden receiver partly visible.
+
+${cue "key" {' {ddgiChebyshevT 1.9}}}${cue "key" {' {callout "code-cube"}}}The paper's reference code cubes the bound, the lowest curve, which makes the test sharper.
+
+DDGI applies this test to every probe a point reads, with the distances the probe stores.
+
+### Where to read it {#c2-sources kind=2d density=0 sources="ibl, proxies, screen-space, voxel-cone, silvennoinen, light-field-probes, octahedral, chebyshev, cage"}
+
+The paper discusses this related work in section two, and uses the test in section five.
+
+## The probe grid {#c3 number=3 target=55 summary="Where the probes go, the cage each point reads, and the steps of a frame." sources="grid, cage, frame-steps, all-active"}
+
+### Probes on a grid {#c3-grid kind=3d density=0.5}
+
+${cue "key" {opening demoProbes panelHidden {append baseRoom {append roomCamera {'
+    {ddgiShowProbes 1.0}}}}}}
+${cue "key" floatRoom}
+
+${cue "key" {' {callout "grid"}}}DDGI places its probes at the corners of a uniform grid in 3D.
+
+Along each axis the number of probes is a power of two, and each axis has its own spacing.
+
+${overText
+    {' {ddgiGridXRange 3.0 1.0} {ddgiGridYRange 2.0 1.0} {ddgiGridZRange 3.0 1.0}}
+    "Here the grid shrinks to two probes along each axis"}, and ${overText
+        {' {ddgiGridXRange 1.0 3.0} {ddgiGridYRange 1.0 2.0} {ddgiGridZRange 1.0 3.0}}
+        "grows back to eight by four by eight"}, the lab's default.
+
+${cue "key" {' {callout "cage"}}}The paper recommends at least one full cage in every room, and found one to two metres between probes enough at human scale.
+
+### The steps of a frame {#c3-steps kind=3d density=0.4}
+
+${cue "key" {opening demoRays panelHidden {append baseRoom {append roomCamera {'
+    {ddgiShowProbes 1.0}}}}}}
+${cue "key" floatRoom}
+
+${cue "key" {' {callout "frame-steps"}}}Each frame then runs three steps over the probes: trace their rays, shade the surfels, and blend them in.
+
+${cue "key" {' {glide cameraYaw 32.0 sentence}}}${cue "key" {' {callout "all-active"}}}In the paper's implementation, every probe takes all three steps every frame.
+
+${cue "key" {' {glide cameraDistance 6.4 sentence}}}The next three chapters follow those steps in order.
+
+### Where to read it {#c3-sources kind=2d density=0 sources="grid, cage, frame-steps, all-active"}
+
+The grid is section four point one, on pages eight and nine.
+
+## Probe rays {#c4 number=4 target=85 summary="The rays each probe traces: a spiral, rotated each frame, the same count for every probe, and what each ray keeps." sources="fibonacci, code-fibonacci, code-rotation, same-rays, contributions, frame-steps"}
+
+### A spiral of rays {#c4-spiral kind=3d density=0.7}
+
+${cue "key" {opening demoRays panelHidden {append baseRoom {append probeCamera {'
+    {ddgiRays 8.0}
+    {ddgiSeed 3.0}
+    {ddgiShowProbes 0.0}}}}}}
+${cue "key" floatProbe}
+
+${cue "key" {' {glide cameraYaw 32.0 sentence}}}${cue "key" {' {callout "fibonacci"}}}Each probe sends n rays from its centre.
+
+${overText {' {ddgiRaysRange 8.0 64.0}} "Their directions lie on a spherical Fibonacci spiral"}, which spreads any number of points evenly over the sphere.
+
+${cue "key" {' {callout "code-fibonacci"}}}The spiral steps evenly in height from the top of the sphere to the bottom, and turns by the golden angle at each step.
+
+Here ${overText {' {ddgiRaysRange 64.0 16.0}} "each probe traces"} ${overText
+    {' {ddgiRaysRange 16.0 64.0}}
+    "sixty-four rays"}.
+
+### A new rotation each frame {#c4-rotation kind=3d density=0.6}
+
+${cue "key" {opening demoRays panelHidden {append baseRoom {append probeCamera {'
+    {ddgiSeed 3.0}
+    {ddgiShowProbes 0.0}}}}}}
+${cue "key" floatProbe}
+
+${cue "key" {' {ddgiSeed 11.0}}}${cue "key" {' {callout "fibonacci"}}}The paper rotates the spiral at random.
+
+${cue "key" {' {ddgiSeed -1.0} {callout "code-rotation"}}}In its reference code, each frame turns the whole spiral by one random rotation, the same for every probe.
+
+${cue "key" {' {glide cameraDistance 3.8 sentence}}}So over many frames, the rays cover the sphere, not the same sixty-four directions again and again.
+
+### Every probe, every frame {#c4-all kind=3d density=0.4}
+
+${cue "key" {opening demoRays panelHidden {append baseRoom {append roomCamera {'
+    {ddgiShowProbes 1.0}}}}}}
+${cue "key" floatRoom}
+
+${cue "key" {' {glide cameraYaw 32.0 sentence}}}${cue "key" {' {callout "same-rays"}}}Every probe traces the same number of rays every frame.
+
+${cue "key" {' {callout "contributions"}}}So their cost depends on the number of probes and rays, and not on the screen's resolution.
+
+### What a ray keeps {#c4-surfels kind=3d density=0.6}
+
+${cue "key" {opening demoRays panelHidden {append baseRoom {append probeCamera {'
+    {ddgiShowProbes 0.0}}}}}}
+${cue "key" floatProbe}
+
+${cue "key" {' {glide cameraDistance 3.6 sentence}}}${cue "key" {' {callout "frame-steps"}}}Where a ray stops, it keeps a surfel: the hit's position, its normal, and its distance from the probe.
+
+The inset holds every probe's rays, one row per probe and one column per ray, with this probe's row outlined.
+
+${cue "key" {' {glide cameraYaw 12.0 sentence}}}Rays that leave through the door are dashed, and keep only their direction.
+
+### Where to read it {#c4-sources kind=2d density=0 sources="fibonacci, code-fibonacci, code-rotation, same-rays, contributions, frame-steps"}
+
+The rays are section four point two, on page nine, with the reference code's ray generation.
+
+## Shading surfels and blending them in {#c5 number=5 target=140 summary="How a probe's rays become irradiance: the surfels shaded, Eq. 1 on one texel, and the hysteresis that trades lag for flicker." sources="surfel-shading, previous-frame, eq1, code-weight, code-normalise, code-hysteresis, code-first-frame, storage"}
+
+### Shading a surfel {#c5-shade kind=3d density=0.5}
+
+${cue "key" {opening demoRays panelHidden {append baseRoom {append probeCamera {'
+    {ddgiShowProbes 0.0}}}}}}
+${cue "key" floatProbe}
+
+${cue "key" {' {glide cameraYaw 32.0 sentence}}}${cue "key" {' {callout "surfel-shading"}}}Each surfel is shaded by the same routine that shades the pixels on screen.
+
+${cue "key" {' {glide cameraDistance 3.6 sentence}}}Its view direction points back to the probe, as if the probe were the camera.
+
+${cue "key" {' {callout "previous-frame"}}}Its indirect light comes from the probes as they were last frame.
+
+Each ray's colour here is ${overText {' {ddgiSunAzimuthRange 12.0 -8.0}} "its surfel's radiance"}, the light the surfel sends back toward the probe.
+
+### One texel {#c5-texel kind=3d density=0.7}
+
+${cue "key" {opening demoUpdate panelValues {append baseRoom {append probeCamera {'
+    {ddgiShowProbes 0.0}}}}}}
+${cue "key" floatProbe}
+
+${cue "key" {' {callout "storage"}}}A probe's irradiance map has eight by eight texels, and each texel stands for one direction.
+
+The arrow from the probe is ${overText {' {ddgiTexelYRange 5.0 3.0}} "one texel's direction"}.
+
+${cue "key" {' {glide cameraYaw 34.0 sentence}}}${cue "key" {' {callout "code-weight"}}}Each ray counts toward that texel by the cosine between its direction and the texel's, and not at all from behind.
+
+${cue "key" {' {glide cameraDistance 3.8 sentence}}}So the rays drawn thick and bright count most, and the rays that face away count for nothing.
+
+${cue "key" {' {ddgiTexelY 5.0}}}${cue "key" {' {callout "code-normalise"}}}In the reference code, the rays' radiance averaged with those weights gives the texel's mean for this frame.
+
+${cue "key" {' {glide cameraYaw 20.0 sentence}}}That cosine-weighted mean, times pi, is the irradiance of a surface facing the texel's way.
+
+### Eq. 1 {#c5-eq1 kind=3d density=0.7}
+
+${cue "key" {opening demoUpdate panelValues {append baseRoom {append probeCamera {'
+    {ddgiShowProbes 0.0}}}}}}
+${cue "key" floatProbe}
+
+${cue "key" {' {callout "eq1"}}}The texel then blends that mean into what it held: it keeps a fraction alpha of its old value, and ${overText
+    {' {ddgiHysteresisRange 0.95 0.85}}
+    "takes one minus alpha of the new mean"}.
+
+Written as the lab runs it, that is ${formulaSaid f"{E'(\mathbf{t}) = \alpha\, E(\mathbf{t}) + (1 - \alpha)\, \dfrac{\sum_r w_r L_r}{\sum_r w_r}}" "the new value equals alpha times the old, plus one minus alpha times the weighted mean of the rays"
+    {' {card false}}}.
+
+The paper calls alpha the hysteresis, and uses values ${overText
+    {' {ddgiHysteresisRange 0.85 0.98}}
+    "from zero point eight five to zero point nine eight"}.
+
+${cue "key" {' {ddgiHysteresis 0.95} {glide cameraYaw 32.0 sentence}}}The panel follows this texel: its value before the frame, the rays' mean, and its value after.
+
+${cue "key" {' {glide cameraDistance 3.8 sentence}}}${cue "key" {' {callout "code-first-frame"}}}On a probe's very first frame, the reference code sets alpha to zero, so each texel takes its first rays whole.
+
+### Every texel, every probe {#c5-all kind=3d density=0.4}
+
+${cue "key" {opening demoAtlas panelHidden {append baseRoom {append roomCamera {'
+    {ddgiShowProbes 1.0}}}}}}
+${cue "key" floatRoom}
+
+The same blend runs for all sixty-four texels of the probe.
+
+${cue "key" {' {ddgiProbe 150.0}}}It runs for every probe in the grid, every frame, and the insets show their texels.
+
+### Stable or quick {#c5-hysteresis kind=3d density=0.6}
+
+${cue "key" {opening demoRoom panelHidden {append baseRoom {append roomCamera {'
+    {ddgiRays 16.0}}}}}}
+${cue "key" floatRoom}
+
+${cue "key" {' {callout "eq1"}}}A high alpha averages over many frames, so the probes are stable, but ${overText
+    {' {ddgiSunAzimuthRange 12.0 -30.0}}
+    "slow to follow a change"}.
+
+${overText {' {ddgiHysteresisRange 0.95 0.5}} "A low alpha follows quickly"}, but the few rays of each frame ${overText
+    {' {ddgiSunAzimuthRange -30.0 12.0}}
+    "make the light flicker"}.
+
+${cue "key" {' {ddgiHysteresis 0.95} {callout "previous-frame"}}}After a sudden change, the light flows into place over several frames, and the paper accepts that lag.
+
+### Where to read it {#c5-sources kind=2d density=0 sources="surfel-shading, previous-frame, eq1, code-weight, code-normalise, code-hysteresis, code-first-frame, storage"}
+
+Shading and Eq. 1 are sections four point three and four point four, on page ten.
+
+## The atlas and the distances {#c6 number=6 target=105 summary="What each probe stores and how: two atlases with gutters, distances with a sharper lobe, and why they can be small." sources="storage, atlas, code-atlas, cosine-lobe, code-sharpness, threshold, code-miss, code-max-distance, small-depth"}
+
+### Two atlases {#c6-atlas kind=3d density=0.6}
+
+${cue "key" {opening demoAtlas panelHidden {append baseRoom {append roomCamera {'
+    {ddgiShowProbes 1.0}}}}}}
+${cue "key" floatRoom}
+
+${cue "key" {' {glide cameraYaw 30.0 sentence}}}${cue "key" {' {callout "storage"}}}Each probe stores irradiance in eight by eight texels, and distance and squared distance in sixteen by sixteen.
+
+${cue "key" {' {callout "atlas"}}}All the probes' tiles are packed into one texture of each kind, called an atlas.
+
+${cue "key" {' {ddgiProbe 150.0}}}One probe's tile is outlined in both.
+
+${cue "key" {' {ddgiProbe 140.0}}}${cue "key" {' {callout "code-atlas"}}}Each tile has a border one texel wide, called its gutter.
+
+${cue "key" {' {glide cameraDistance 6.4 sentence}}}${cue "key" {' {callout "atlas"}}}The gutter duplicates texels from the tile's edges, so the texture's filtering has no seams.
+
+${cue "key" {' {glide cameraYaw 16.0 sentence}}}The lab stores both atlases as sixteen-bit floats in four channels, where the paper names a smaller format for irradiance.
+
+### The map around a probe {#c6-oct kind=3d density=0.5}
+
+${cue "key" {opening demoOctahedral panelHidden {append baseRoom {' {ddgiUnfold 2.0}}}}}
+
+Each tile is a probe's sphere, unfolded.
+
+${overText {' {ddgiUnfoldRange 2.0 0.0}} "Folded back"}, the probe's tile is its sphere of irradiance again.
+
+### Distances, sharpened {#c6-distance kind=3d density=0.6}
+
+${cue "key" {opening demoAtlas panelHidden {append baseRoom {append roomCamera {'
+    {ddgiShowProbes 1.0}
+    {ddgiDistanceShow 0.0}}}}}}
+${cue "key" floatRoom}
+
+${cue "key" {' {callout "cosine-lobe"}}}The distances come from the same rays as the irradiance.
+
+But each distance texel weights the rays by the cosine raised to a power, a much narrower lobe.
+
+${cue "key" {' {callout "code-sharpness"}}}The reference code uses a power of fifty.
+
+${overText {' {ddgiDepthSharpnessRange 50.0 1.0}} "With a power of one"}, each distance texel would average rays from half the sphere, and its edges would blur.
+
+${cue "key" {' {ddgiDepthSharpness 50.0} {callout "threshold"}}}Rays weighted below one thousandth are left out of a distance texel.
+
+${cue "key" {' {callout "code-max-distance"}}}In the reference code, a ray that leaves the room counts as the longest distance kept, about ${overText
+    {' {ddgiDistanceShowRange 0.0 1.0}}
+    "one and a half times a grid cell's diagonal"}.
+
+${cue "key" {' {callout "code-chebyshev"}}}From a texel's mean and mean square, ${overText
+    {' {ddgiDistanceShowRange 1.0 2.0}}
+    "the lookup gets its spread"}, which is what Chebyshev's test needs.
+
+${cue "key" {' {callout "small-depth"}}}The weights that read these distances make small tiles enough, so sixteen by sixteen texels at medium precision replace the large depth cube maps of earlier work.
+
+### Where to read it {#c6-sources kind=2d density=0 sources="storage, atlas, code-atlas, cosine-lobe, code-sharpness, threshold, code-miss, code-max-distance, small-depth"}
+
+The layout is section three and its Figure three; the distances are section four point four.
+
+## Reading the probes {#c7 number=7 target=185 summary="How a pixel reads its eight probes without leaks: the backface, visibility, and trilinear weights, the moved test point, and the crush." sources="weights, backface, code-backface, chebyshev, code-chebyshev, code-cube, bias, code-bias, crush, code-crush, trilinear, code-trilinear, code-sqrt, fig7, count-vs-resolution"}
+
+### The room without the weights {#c7-leak kind=3d density=0.5}
+
+${cue "key" {opening demoRoom panelHidden {append baseRoom {append roomCamera classicProbes}}}}
+${cue "key" floatRoom}
+
+${cue "key" {' {glide cameraYaw 30.0 sentence}}}${cue "key" {' {callout "fig7"}}}The paper shows its weights on a closed room lit only through its door, as this one is.
+
+${cue "key" {' {callout "trilinear"}}}Here every probe is weighted by its place in the cell alone, as classic probes are.
+
+${overText {' {ddgiSunAzimuthRange 12.0 -10.0}} "The light leaks"}
+wherever a point's cage reaches past a wall or an object.
+
+### What a pixel reads {#c7-inputs kind=3d density=0.6}
+
+${cue "key" {opening demoWeights panelValues {append baseRoom {append sphereCamera {append classicProbes
+    {' {ddgiShowProbes 1.0}}}}}}}
+${cue "key" floatSphere}
+
+${cue "key" {' {callout "weights"}}}A pixel reads the probes ${overText
+    {'
+        {ddgiPointXRange -1.272 -1.217}
+        {ddgiPointYRange 0.724 0.733}
+        {ddgiPointZRange -1.026 -1.095}
+        {ddgiNormalXRange 0.508 0.629}
+        {ddgiNormalYRange 0.609 0.629}
+        {ddgiNormalZRange 0.609 0.457}}
+    "at its point X"}, with its normal and the direction to the viewer.
+
+${cue "key" {' {glide cameraYaw 38.0 sentence}}}Each of the eight probes in X's cage gets a weight, from where it stands and which way it faces X.
+
+${cue "key" {' {glide cameraDistance 3.8 sentence}}}The lines link X to each probe, thicker for the probes that count more.
+
+### Facing {#c7-backface kind=3d density=0.7}
+
+${cue "key" {opening demoWeights panelValues {append baseRoom {append sphereCamera {append classicProbes
+    {' {ddgiShowProbes 1.0}}}}}}}
+${cue "key" floatSphere}
+
+${cue "key" {' {callout "backface"}}}The first weight asks whether the probe is in front of the surface.
+
+${overText {' {ddgiBackfaceRange 0.0 1.0}} "It falls off softly"}
+as the direction to the probe turns away from the normal.
+
+${cue "key" {' {callout "code-backface"}}}The reference code maps the cosine between them from zero to one, squares it, and adds zero point two.
+
+So even a probe behind the surface keeps a little weight.
+
+### Visibility {#c7-visibility kind=3d density=0.7}
+
+${cue "key" {opening demoWeights panelValues {append baseRoom {append sphereCamera {'
+    {ddgiVisibility 0.0}
+    {ddgiCrush 0.0}
+    {ddgiSqrtBlend 0.0}
+    {ddgiShowProbes 1.0}}}}}}
+
+${cue "key" {' {callout "chebyshev"}}}The second weight is Chebyshev's test, on the distances each probe recorded toward X.
+
+${cue "key" {' {glide cameraYaw 40.0 sentence}}}${cue "key" {' {callout "code-chebyshev"}}}The probe looks up the mean and mean square of its distances in the direction of X.
+
+${cue "key" {' {glide cameraDistance 2.4 sentence}}}If X is nearer than the mean, the probe sees it; if farther, the bound says how much it may still see.
+
+${overText {' {ddgiVisibilityRange 0.0 1.0}} "The probes that the sphere hides from X drop out"}.
+
+${cue "key" {' {callout "code-cube"}}}The reference code cubes the bound, as the second chapter showed.
+
+### A test point off the surface {#c7-bias kind=3d density=0.7}
+
+${cue "key" {opening demoWeights panelValues {append baseRoom {append sphereCamera {'
+    {ddgiBias 0.0}
+    {ddgiShowProbes 1.0}}}}}}
+${cue "key" floatSphere}
+
+${cue "key" {' {callout "bias"}}}Tested exactly at the surface, X sits right at the distances its probes recorded, so a probe can find X just beyond them and call it hidden.
+
+${cue "key" {' {callout "code-bias"}}}So the test point ${overText
+    {' {ddgiBiasRange 0.0 0.25}}
+    "moves off the surface"} by the normal plus three times the direction to the viewer, all scaled by a quarter of a metre.
+
+${cue "key" {' {glide cameraDistance 3.6 sentence}}}The small dot is the moved test point.
+
+${cue "key" {' {glide cameraYaw 40.0 sentence}}}${cue "key" {' {callout "bias"}}}The paper's text moves it toward the probes, but its figure and its code move it toward the viewer, and the lab follows the code.
+
+### Crush, trilinear, and the sum {#c7-crush kind=3d density=0.6}
+
+${cue "key" {opening demoWeights panelValues {append baseRoom {append sphereCamera {'
+    {ddgiCrush 0.0}
+    {ddgiSqrtBlend 0.0}
+    {ddgiShowProbes 1.0}}}}}}
+${cue "key" floatSphere}
+
+${cue "key" {' {callout "crush"}}}The paper then ${overText
+    {' {ddgiCrushRange 0.0 1.0}}
+    "pushes very small values down further"}, because the eye notices faint light in dark places.
+
+${cue "key" {' {glide cameraYaw 38.0 sentence}}}${cue "key" {' {callout "code-crush"}}}In the reference code, a weight below zero point two becomes its cube, divided by zero point zero four.
+
+${cue "key" {' {glide cameraYaw 24.0 sentence}}}${cue "key" {' {callout "code-trilinear"}}}Last, the trilinear weight multiplies in, and the eight weights are divided by their sum.
+
+${cue "key" {' {callout "code-sqrt"}}}Unless it is built for linear blending, the code ${overText
+    {' {ddgiSqrtBlendRange 0.0 1.0}}
+    "blends the probes' irradiance as square roots"}, and squares the result.
+
+${cue "key" {' {glide cameraDistance 3.8 sentence}}}The panel splits each probe's weight into those factors, and gives its share.
+
+### The room with the weights {#c7-whole kind=3d density=0.6}
+
+${cue "key" {opening demoRoom panelHidden {append baseRoom {append roomCamera classicProbes}}}}
+${cue "key" floatRoom}
+
+Back in the room, the lab switches the weights on one by one.
+
+${overText {' {ddgiBackfaceRange 0.0 1.0}} "Facing comes first"}, then ${overText
+    {' {ddgiVisibilityRange 0.0 1.0} {ddgiCrushRange 0.0 1.0}}
+    "visibility and the crush"}, then ${overText
+        {' {ddgiSqrtBlendRange 0.0 1.0}}
+        "the square-root blend"}.
+
+${cue "key" {' {glide cameraYaw 30.0 sentence}}}With every weight on, the light stays on the side of the walls it entered.
+
+### Count or resolution {#c7-count kind=3d density=0.5}
+
+${cue "key" {opening demoRoom panelHidden {append baseRoom roomCamera}}}
+${cue "key" floatRoom}
+
+${cue "key" {' {callout "count-vs-resolution"}}}The paper finds that the number of probes matters more than their resolution.
+
+${overText {' {ddgiGridXRange 3.0 1.0} {ddgiGridZRange 3.0 1.0}} "With too few probes"}, the light leaks again, more subtly.
+
+### Where to read it {#c7-sources kind=2d density=0 sources="weights, backface, code-backface, chebyshev, code-chebyshev, code-cube, bias, code-bias, crush, code-crush, trilinear, code-trilinear, code-sqrt, fig7, count-vs-resolution"}
+
+The weights are section five point two, on pages thirteen to fifteen, with Figures six and seven.
+
+## Bounces {#c8 number=8 target=38 summary="How the probes reach many bounces: each frame's surfels read the probes of the frame before." sources="bounces, previous-frame"}
+
+### A bounce a frame {#c8-bounces kind=3d density=0.6}
+
+${cue "key" {opening demoBounces panelHidden {append baseRoom {append roomCamera {'
+    {ddgiMultiBounce 0.0}}}}}}
+${cue "key" floatRoom}
+
+${cue "key" {' {glide cameraYaw 30.0 sentence}}}${cue "key" {' {callout "previous-frame"}}}The surfels are lit by the probes of the frame before.
+
+${cue "key" {' {glide cameraDistance 6.4 sentence}}}With that link cut, the probes carry one bounce: sunlight off one surface, to the probe.
+
+${cue "key" {' {callout "bounces"}}}${overText
+    {' {ddgiMultiBounceRange 0.0 1.0}}
+    "With the link restored"}, each frame adds one more bounce, because last frame's probes already held the bounces before.
+
+${cue "key" {' {glide cameraYaw 30.0 sentence}}}So the light reaches the room's far corners over the frames that follow.
+
+The paper notes that this lag shows most in still views.
+
+### Where to read it {#c8-sources kind=2d density=0 sources="bounces, previous-frame"}
+
+Bounces are section five point three, on page fifteen.
+
+## Where the code differs {#c9 number=9 target=105 summary="Where the paper's reference code says something other than its text, what each difference changes, and which the lab follows." sources="reference-code, eq1, code-normalise, threshold, backface, code-backface, crush, code-crush, chebyshev, code-cube, bias, code-bias, code-energy, code-scale, code-sqrt"}
+
+### Text and code {#c9-intro kind=3d density=0.4}
+
+${cue "key" {opening demoDivergence panelHidden {append baseRoom roomCamera}}}
+${cue "key" floatRoom}
+
+${cue "key" {' {glide cameraDistance 6.6 sentence}}}${cue "key" {' {callout "reference-code"}}}The paper leaves some details to its reference code, and in a few places the two say different things.
+
+### Eq. 1 {#c9-eq1 kind=3d density=0.5}
+
+${cue "key" {opening demoUpdate panelValues {append baseRoom {append probeCamera {'
+    {ddgiShowProbes 0.0}}}}}}
+${cue "key" floatProbe}
+
+${cue "key" {' {glide cameraYaw 32.0 sentence}}}${cue "key" {' {callout "eq1"}}}As printed, Eq. 1 sums the rays' weighted radiance, without dividing, and puts alpha on the new value.
+
+A raw sum would grow with the number of rays, and alpha on the new value contradicts the text beside it.
+
+${cue "key" {' {glide cameraDistance 3.8 sentence}}}${cue "key" {' {callout "code-normalise"}}}The code divides by the weights' sum, and, like the text, keeps alpha of the old value.
+
+The lab follows the text and the code.
+
+${cue "key" {' {glide cameraYaw 18.0 sentence}}}${cue "key" {' {callout "threshold"}}}A second difference is the threshold: for distance texels, the text skips rays weighted below one thousandth, where the code skips only those below one millionth.
+
+For irradiance the text names no threshold, so the lab uses the code's there.
+
+### The weights {#c9-weights kind=3d density=0.6}
+
+${cue "key" {opening demoDivergence panelHidden {append baseRoom roomCamera}}}
+${cue "key" floatRoom}
+
+${cue "key" {' {callout "code-backface"}}}The text describes a soft backface weight, and the code keeps it ${overText
+    {' {ddgiBackfaceRange 1.0 0.0}}
+    "above zero point two"}, so it never culls a probe.
+
+${cue "key" {' {ddgiBackface 1.0} {callout "code-crush"}}}The text crushes low irradiance, and the code ${overText
+    {' {ddgiCrushRange 1.0 0.0}}
+    "crushes low weights"}.
+
+${cue "key" {' {ddgiCrush 1.0} {callout "code-cube"}}}The text biases Chebyshev's test by its mean and variance, and the code instead ${overText
+    {' {ddgiVisibilityRange 1.0 0.0}}
+    "cubes the bound"}.
+
+${cue "key" {' {ddgiVisibility 1.0} {callout "code-sqrt"}}}The code also ${overText
+    {' {ddgiSqrtBlendRange 1.0 0.0}}
+    "blends square roots of irradiance"}, which the text never mentions.
+
+${cue "key" {' {ddgiSqrtBlend 1.0}}}The text gives these weights only in words, so the lab takes their exact form from the code.
+
+### Energy {#c9-energy kind=3d density=0.4}
+
+${cue "key" {opening demoDivergence panelHidden {append baseRoom roomCamera}}}
+${cue "key" floatRoom}
+
+${cue "key" {' {callout "code-energy"}}}The code scales every ray's radiance by zero point nine five.
+
+${cue "key" {' {glide cameraYaw 30.0 sentence}}}${cue "key" {' {callout "code-scale"}}}It scales the result by zero point eight five, and by pi over two.
+
+The text names none of these factors, and the lab leaves them out, so its irradiance is pi times the texels' mean.
+
+### Where to read it {#c9-sources kind=2d density=0 sources="reference-code, eq1, code-normalise, threshold, backface, code-backface, crush, code-crush, chebyshev, code-cube, bias, code-bias, code-energy, code-scale, code-sqrt"}
+
+The reference code is the paper's supplement, named in section five.
+
+## Experiments on this machine {#c10 number=10 target=65 summary="The paper's comparisons, run on this machine as the video is recorded." sources="fig7, count-vs-resolution, timings"}
+
+### The comparisons {#c10-methods kind=3d density=0.5}
+
+${cue "key" {opening demoRoom panelPerformance {append baseRoom {append roomCamera classicProbes}}}}
+${cue "key" floatRoom}
+
+With every part explained, it is time for the paper's comparisons.
+
+${cue "key" {' {glide cameraYaw 28.0 sentence}}}These are the experimentation data run on this current machine, the one that recorded this video.
+
+${cue "key" {' {callout "timings"}}}The panel on the right times the frame on this machine, as these frames render.
+
+${cue "key" {' {callout "fig7"}}}First come classic probes, and then ${overText
+    {'
+        {ddgiBackfaceRange 0.0 1.0}
+        {ddgiVisibilityRange 0.0 1.0}
+        {ddgiCrushRange 0.0 1.0}
+        {ddgiSqrtBlendRange 0.0 1.0}}
+    "DDGI's weights"}: watch the walls and the floor.
+
+${overText {' {ddgiRaysRange 64.0 256.0}} "With more rays per probe"}, each frame's estimate is less noisy, so the probes flicker less.
+
+${cue "key" {' {ddgiRays 64.0} {callout "count-vs-resolution"}}}${overText
+    {' {ddgiGridXRange 3.0 1.0} {ddgiGridZRange 3.0 1.0}}
+    "With fewer probes"}, the leaks come back.
+
+### Against a reference {#c10-reference kind=3d density=0.5}
+
+${cue "key" {opening demoReference panelHidden {append baseRoom {append roomCamera {'
+    {ddgiReference 1.0}}}}}}
+
+The lab can also path trace the room, following each pixel's light over four bounces.
+
+Averaged over many frames while nothing moves, it settles on the image every method estimates, called the reference.
+
+${overText {' {ddgiReferenceRange 1.0 0.0}} "Here is DDGI's image"}, and ${overText
+    {' {ddgiReferenceRange 0.0 1.0}}
+    "here the reference"}.
+
+An experiment that comes with this video measures how far each version's image is from the reference, on whichever machine runs it.
+
+### Where to read it {#c10-sources kind=2d density=0 sources="fig7, count-vs-resolution, timings"}
+
+The paper's own results are in section six.
+
+## Conclusion {#c11 number=11 target=100 summary="The frame once more, the paper's conclusion and limits, three takeaways, and the references." sources="conclusion, assumption, future, previous-frame"}
+
+### The frame once more {#c11-recap kind=3d density=0.5}
+
+${cue "key" {opening demoRays panelHidden {append baseRoom {append roomCamera {'
+    {ddgiShowProbes 1.0}}}}}}
+${cue "key" floatRoom}
+
+To close, here is one frame once more, step by step.
+
+Every probe traces sixty-four rays, on a spiral turned at random.
+
+Each ray's surfel is shaded with direct light and last frame's probes.
+
+Each texel blends in the cosine-weighted mean of its rays, keeping alpha of what it held.
+
+${cue "key" {opening demoAtlas panelHidden {append baseRoom {append roomCamera {'
+    {ddgiShowProbes 1.0}}}}}}Distances and squared distances are blended the same way, with a sharper lobe.
+
+${cue "key" {opening demoWeights panelHidden {append baseRoom {append sphereCamera {'
+    {ddgiShowProbes 1.0}}}}}}Each pixel reads its eight probes, weighted by facing, by Chebyshev's test, and by place.
+
+### What the paper concludes {#c11-paper kind=3d density=0.4}
+
+${cue "key" {opening demoRoom panelHidden {append baseRoom roomCamera}}}
+${cue "key" floatRoom}
+
+${cue "key" {' {callout "conclusion"}}}The authors conclude that the method avoids leaks of light and shadow, and gives dynamic global illumination at high speed.
+
+${cue "key" {' {callout "assumption"}}}It rests on one assumption: the light at a point is like the light at the surrounding probes that can see it.
+
+That assumption weakens ${overText
+    {' {ddgiGridXRange 3.0 1.0} {ddgiGridZRange 3.0 1.0}}
+    "as the probes grow sparser"}.
+
+${cue "key" {' {ddgiGridX 3.0} {ddgiGridZ 3.0} {callout "previous-frame"}}}Its light also lags ${overText
+    {' {ddgiSunAzimuthRange 12.0 -30.0}}
+    "behind sudden changes"}.
+
+${cue "key" {' {callout "future"}}}The authors leave choosing which probes to update, and other paths for glossy light, to future work.
+
+### Three things to remember {#c11-takeaways kind=3d density=0.3}
+
+${cue "key" {opening demoRoom panelHidden {append baseRoom {append roomCamera classicProbes}}}}
+${cue "key" floatRoom}
+
+${overText
+    {'
+        {ddgiBackfaceRange 0.0 1.0}
+        {ddgiVisibilityRange 0.0 1.0}
+        {ddgiCrushRange 0.0 1.0}
+        {ddgiSqrtBlendRange 0.0 1.0}}
+    "First, probes leak because they lack visibility, so DDGI stores distances and tests them"}.
+
+${cue "key" {' {ddgiShowProbes 1.0}}}Second, a few rays per probe each frame, blended over time, keep the probes current.
+
+${cue "key" {' {ddgiShowProbes 0.0}}}Third, the quality is won where the probes are read: by facing, by visibility, and from a test point moved off the surface.
+
+### Where to read it {#c11-sources kind=2d density=0 sources="conclusion, assumption, future, previous-frame"}
+
+The conclusion and its limits are in section seven.
+
+### References {#c11-references kind=2d density=0 references=true}
+
+These are the works this video cites, the paper itself among them.

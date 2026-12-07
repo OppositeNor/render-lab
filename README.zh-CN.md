@@ -45,6 +45,11 @@
   Bitterli 等人 2020 年的时空 reservoir 重采样：对每个像素的光源候选做流式 RIS，再做可见性、时间和空间复用（有偏与无偏），
   以 WGSL 通道在有 64 盏移动灯的房间中运行，每个通道都与 CPU 镜像核对，并重画了论文关于偏差的一维例子。
 
+- **论文：DDGI**（[`packages/paper_ddgi/src/paper/ddgi`](packages/paper_ddgi/src/paper/ddgi/README.zh-CN.md)）。按论文实现的
+  Majercik 等人 2019 年的动态漫反射全局光照：探针网格每帧追踪光线，混合进八面体辐照度图集和距离图集（公式 1），再用背面、
+  Chebyshev 可见性和三线性权重读取，以 WGSL 通道在一个只从门口透光的封闭房间中运行，每个通道都与 CPU 镜像核对，并在数学画布上
+  逐步演示 Chebyshev 检验。
+
 一个本仓库不提供的可选模块可以向 `packages/` 加入它自己的本地包（各有自己的 Cargo 工作区）。没有它时，实验室只包含公开的研究。
 
 ## 快速开始

@@ -1,0 +1,98 @@
+The DDGI story's cue groups
+===========================
+
+What the storyboard (`storyboard.lam`) says again and again, said once: the package `paper_ddgi_story`, which the
+storyboard imports (`$$[Import* paper_ddgi_story]`; tools/video/build.py gives it to the reader).
+
+$[Import* std]$[Import* content]$[Import* present]$[Import* render_lab]$[Import* paper_ddgi]
+
+A beat's opening keys: its demonstration and panel, the callout and the insets cleared; `more` are the beat's own.
+
+$[# {opening demo panel more} {append {' demo {callout ""} {inset ""} panel} more}]
+
+The method as the lab runs it: the paper's parameters (64 rays a probe, α 0.95, the distance lobe's power 50), the
+grid of 8 × 4 × 8 probes, every weight on, the probes updating with bounces, the sun in through the door, the probes
+hidden, the ceiling and the front wall cut away, X on the sphere's upper side (inside its cell of probes: the lowest
+probes stand 0.3 m above the floor, so no point of the floor or walls is), and the worked probe 140 beside the teapot.
+
+$[# baseRoom {'
+    {ddgiRays 64.0}
+    {ddgiHysteresis 0.95}
+    {ddgiDepthSharpness 50.0}
+    {ddgiGridX 3.0}
+    {ddgiGridY 2.0}
+    {ddgiGridZ 3.0}
+    {ddgiUpdate 1.0}
+    {ddgiMultiBounce 1.0}
+    {ddgiBackface 1.0}
+    {ddgiVisibility 1.0}
+    {ddgiBias 0.25}
+    {ddgiCrush 1.0}
+    {ddgiSqrtBlend 1.0}
+    {ddgiDirect 1.0}
+    {ddgiIndirect 1.0}
+    {ddgiShowProbes 0.0}
+    {ddgiProbeRadius 0.07}
+    {ddgiReference 0.0}
+    {ddgiWalls 0.0}
+    {ddgiSeed -1.0}
+    {ddgiSunAzimuth 12.0}
+    {ddgiSunElevation 32.0}
+    {ddgiSunIntensity 6.0}
+    {ddgiProbe 140.0}
+    {ddgiPointX -1.272}
+    {ddgiPointY 0.724}
+    {ddgiPointZ -1.026}
+    {ddgiNormalX 0.508}
+    {ddgiNormalY 0.609}
+    {ddgiNormalZ 0.609}}]
+
+Classic irradiance probes: weighted by their place in the cell alone (the trilinear weight), none of the others.
+
+$[# classicProbes {' {ddgiBackface 0.0} {ddgiVisibility 0.0} {ddgiCrush 0.0} {ddgiSqrtBlend 0.0}}]
+
+The room from outside its cut-away front, the door's light on the floor.
+
+$[# roomCamera {'
+    {cameraTarget {' 0.0 1.0 -0.2}}
+    {cameraYaw 22.0}
+    {cameraPitch 24.0}
+    {cameraDistance 7.2}}]
+
+Close on the worked probe (140, beside the teapot) and its rays.
+
+$[# probeCamera {'
+    {cameraTarget {' 0.4 1.0 0.3}}
+    {cameraYaw 24.0}
+    {cameraPitch 18.0}
+    {cameraDistance 4.6}}]
+
+Close on the floor in front of the teapot, where a point in the air between probes moves through its cell.
+
+$[# pointCamera {'
+    {cameraTarget {' 0.4 0.8 0.6}}
+    {cameraYaw 30.0}
+    {cameraPitch 26.0}
+    {cameraDistance 4.4}}]
+
+The camera floating slowly about a view, so the room keeps moving while a beat explains.
+
+$[# floatRoom {'
+    {motion {' {cameraPath {' {pose 22.0 24.0 7.2} {pose 30.0 26.0 7.0} {pose 16.0 22.0 7.3}}}}}}]
+
+$[# floatProbe {'
+    {motion {' {cameraPath {' {pose 24.0 18.0 4.6} {pose 32.0 20.0 4.4} {pose 18.0 17.0 4.7}}}}}}]
+
+$[# floatPoint {'
+    {motion {' {cameraPath {' {pose 30.0 26.0 4.4} {pose 38.0 28.0 4.2} {pose 24.0 25.0 4.5}}}}}}]
+
+Close on X on the sphere, and its cage.
+
+$[# sphereCamera {'
+    {cameraTarget {' -1.35 0.7 -1.05}}
+    {cameraYaw 30.0}
+    {cameraPitch 26.0}
+    {cameraDistance 3.4}}]
+
+$[# floatSphere {'
+    {motion {' {cameraPath {' {pose 30.0 26.0 3.4} {pose 38.0 28.0 3.2} {pose 24.0 25.0 3.5}}}}}}]

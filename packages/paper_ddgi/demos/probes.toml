@@ -1,0 +1,23 @@
+# Classic irradiance probes (§2): the grid shown, every probe weighted by position alone, so light leaks through the walls.
+
+key = "probes"
+title-text = "shot-probes_title"
+tab-text = "shot-probes"
+hint-text = "investigation-demo_hint"
+scene = "paper_ddgi.scene/ddgi-room"
+listing = "frame"
+resets-camera = true
+
+[camera]
+target = [0.0, 1.0, -0.2]
+yaw = 22.0
+pitch = 24.0
+distance = 7.2
+fov = 55.0
+
+[params]
+ddgiShowProbes = 1
+ddgiBackface = 0
+ddgiVisibility = 0
+ddgiCrush = 0
+ddgiProbe = 140

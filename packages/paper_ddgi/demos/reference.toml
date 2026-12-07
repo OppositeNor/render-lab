@@ -1,0 +1,20 @@
+# The lab's path-traced reference of the room (§6 compares against path tracing): one path per pixel each frame,
+# averaged while nothing moves.
+
+key = "reference"
+title-text = "shot-reference_title"
+tab-text = "shot-reference"
+hint-text = "investigation-demo_hint"
+scene = "paper_ddgi.scene/ddgi-room"
+listing = "frame"
+resets-camera = true
+
+[camera]
+target = [0.0, 1.0, -0.2]
+yaw = 22.0
+pitch = 24.0
+distance = 7.2
+fov = 55.0
+
+[params]
+ddgiReference = 1.0

@@ -1,0 +1,111 @@
+# DDGI's room: a closed room, six metres square and three high, built of thin boxes so every wall stops light (the
+# lab's planes do not), with one door in the front wall: the sun lights the room only through it, as the paper's
+# Fig. 7 room is lit through its door. The teapot and a sphere stand inside. The ceiling and the front wall are
+# hidden from the camera in a cut-away view (src/paper/ddgi/demos.rs `HIDDEN`) but still stop rays. The format is
+# the study room's (render_lab's scenes/).
+
+camera-clear = { room-margin = 0.2 }
+title-text = "scene-ddgi_room"
+
+# The lab's panel light is unused (dark, far above the room): the sun is the investigation's own (ddgi_shading.wgsl).
+[lighting]
+ambient = 1.0
+exposure = 1.0
+f0 = 0.04
+ggx-samples = 16
+light = "unused panel"
+reflection-strength = 0.0
+
+[[object]]
+albedo = [0.62, 0.6, 0.56]
+extent = [3.2, 0.05, 3.2]
+name = "floor"
+roughness = 1.0
+shape = "box"
+translation = [0.0, -0.05, 0.0]
+
+[[object]]
+albedo = [0.78, 0.78, 0.76]
+extent = [3.2, 0.05, 3.2]
+name = "ceiling"
+roughness = 1.0
+shape = "box"
+translation = [0.0, 3.05, 0.0]
+
+[[object]]
+albedo = [0.74, 0.72, 0.68]
+extent = [3.2, 1.6, 0.05]
+name = "back wall"
+roughness = 1.0
+shape = "box"
+translation = [0.0, 1.5, -3.05]
+
+[[object]]
+albedo = [0.72, 0.22, 0.16]
+extent = [0.05, 1.6, 3.2]
+name = "left wall"
+roughness = 1.0
+shape = "box"
+translation = [-3.05, 1.5, 0.0]
+
+[[object]]
+albedo = [0.18, 0.56, 0.42]
+extent = [0.05, 1.6, 3.2]
+name = "right wall"
+roughness = 1.0
+shape = "box"
+translation = [3.05, 1.5, 0.0]
+
+# The front wall, around the door (x from -0.5 to 0.5, up to 2.2 m).
+[[object]]
+albedo = [0.74, 0.72, 0.68]
+extent = [1.35, 1.6, 0.05]
+name = "front wall left"
+roughness = 1.0
+shape = "box"
+translation = [-1.85, 1.5, 3.05]
+
+[[object]]
+albedo = [0.74, 0.72, 0.68]
+extent = [1.35, 1.6, 0.05]
+name = "front wall right"
+roughness = 1.0
+shape = "box"
+translation = [1.85, 1.5, 3.05]
+
+[[object]]
+albedo = [0.74, 0.72, 0.68]
+extent = [0.5, 0.45, 0.05]
+name = "lintel"
+roughness = 1.0
+shape = "box"
+translation = [0.0, 2.65, 3.05]
+
+[[object]]
+albedo = [0.86, 0.84, 0.8]
+mesh = "teapot"
+movable = true
+name = "teapot"
+rotation = { y = -35.0 }
+roughness = 1.0
+shape = "mesh"
+translation = [0.35, 0.0, 0.4]
+
+[[object]]
+albedo = [0.25, 0.4, 0.82]
+extent = [0.45, 0.45, 0.45]
+movable = true
+name = "sphere"
+roughness = 1.0
+shape = "sphere"
+translation = [-1.5, 0.45, -1.3]
+
+[[object]]
+albedo = [0.0, 0.0, 0.0]
+emissive = [1.0, 1.0, 1.0]
+emissive-strength = 0.0
+extent = [0.1, 0.0, 0.1]
+name = "unused panel"
+roughness = 1.0
+shape = "panel"
+translation = [0.0, 60.0, 0.0]

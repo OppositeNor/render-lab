@@ -1,0 +1,205 @@
+# The DDGI investigation's frame (a `shading` resource of its package, read by the lab at run time). The format is
+# in lab/src/shading_file.rs; the functions it names are in src/paper/ddgi/gpu.rs (`HOOKS`).
+#
+# The frame is the paper's per-frame update (Majercik et al. 2019, §4, p8): trace n rays from every probe and keep
+# their hits as surfels; shade the surfels with last frame's probes; blend the shading and the distances into each
+# probe's octahedral texels (Eq. 1); frame each tile with its gutter. The scene pass then shades every pixel with the
+# sun and the probes' irradiance (§5.2).
+
+module = "paper_ddgi.shader/ddgi-shading"
+
+# §4.2: the probe rays and their surfels.
+[[node]]
+kind = "program"
+name = "ddgiTrace"
+compute = "ddgiTraceCS"
+workgroup = [8, 8, 1]
+uses = [
+    { binding = 1, resource = "surfelPosition", access = "write" },
+    { binding = 2, resource = "surfelNormal", access = "write" },
+]
+
+# §4.3: the surfels shaded, with last frame's probes.
+[[node]]
+kind = "program"
+name = "ddgiShade"
+compute = "ddgiShadeCS"
+workgroup = [8, 8, 1]
+uses = [
+    { binding = 1, resource = "surfelPosition", access = "load" },
+    { binding = 2, resource = "surfelNormal", access = "load" },
+    { binding = 3, resource = "irradiance", access = "load" },
+    { binding = 4, resource = "distance", access = "load" },
+    { binding = 5, resource = "surfelRadiance", access = "write" },
+]
+
+# §4.4, Eq. 1: the irradiance texels.
+[[node]]
+kind = "program"
+name = "ddgiUpdateIrradiance"
+compute = "ddgiUpdateIrradianceCS"
+workgroup = [8, 8, 1]
+uses = [
+    { binding = 2, resource = "surfelRadiance", access = "load" },
+    { binding = 3, resource = "irradiance", access = "load" },
+    { binding = 4, resource = "irradianceNew", access = "write" },
+]
+
+# §4.4: the distance texels, the mean distance and the mean squared distance.
+[[node]]
+kind = "program"
+name = "ddgiUpdateDistance"
+compute = "ddgiUpdateDistanceCS"
+workgroup = [8, 8, 1]
+uses = [
+    { binding = 1, resource = "surfelPosition", access = "load" },
+    { binding = 3, resource = "distance", access = "load" },
+    { binding = 4, resource = "distanceNew", access = "write" },
+]
+
+# Fig. 3: the tiles framed by their gutters, into the atlases the next passes read.
+[[node]]
+kind = "program"
+name = "ddgiGuttersIrradiance"
+compute = "ddgiGuttersCS"
+workgroup = [8, 8, 1]
+uses = [
+    { binding = 1, resource = "irradianceNew", access = "load" },
+    { binding = 2, resource = "irradiance", access = "write" },
+]
+
+[[node]]
+kind = "program"
+name = "ddgiGuttersDistance"
+compute = "ddgiGuttersCS"
+workgroup = [8, 8, 1]
+uses = [
+    { binding = 1, resource = "distanceNew", access = "load" },
+    { binding = 2, resource = "distance", access = "write" },
+]
+
+# The query at the points the plan names (the picked point, the selftest's points).
+[[node]]
+kind = "program"
+name = "ddgiPick"
+compute = "ddgiPickCS"
+workgroup = [64, 1, 1]
+uses = [
+    { binding = 1, resource = "irradiance", access = "load" },
+    { binding = 2, resource = "distance", access = "load" },
+    { binding = 3, resource = "ddgiPoints", access = "read" },
+    { binding = 4, resource = "ddgiPickOut", access = "read-write" },
+]
+
+# §6's comparison: the lab's path-traced reference, averaged while nothing changes.
+[[node]]
+kind = "program"
+name = "ddgiReference"
+compute = "ddgiReferenceCS"
+workgroup = [8, 8, 1]
+uses = [
+    { binding = 1, resource = "referenceR", access = "read-write" },
+    { binding = 2, resource = "referenceG", access = "read-write" },
+    { binding = 3, resource = "referenceB", access = "read-write" },
+]
+
+[[node]]
+kind = "scene"
+entry = "ddgiForwardFS"
+reads = ["irradiance", "distance", "referenceR", "referenceG", "referenceB"]
+
+[program]
+plan = "plan"
+# A frame drawn alone first draws the shot this many times, so the probes have converged as they have in the live
+# view (α = 0.95 keeps under 1% of the first frame after 90 frames; the bounces need more).
+warmup = 160
+# A recording builds each frame of a beat on the one before it, as the live view does.
+record-history = true
+scene-uses = [
+    { binding = 1, resource = "irradiance", access = "load" },
+    { binding = 2, resource = "distance", access = "load" },
+    { binding = 3, resource = "referenceR", access = "load" },
+    { binding = 4, resource = "referenceG", access = "load" },
+    { binding = 5, resource = "referenceB", access = "load" },
+]
+
+# The surfels (§4.2), one texel per ray: rays across (at most 256), probes down (at most 8 × 8 × 8). Position and
+# distance (-1: a miss); normal and object; the shaded radiance.
+[[program.image]]
+name = "surfelPosition"
+kind = "2d"
+size = [256, 512, 1]
+format = "rgba32float"
+
+[[program.image]]
+name = "surfelNormal"
+kind = "2d"
+size = [256, 512, 1]
+format = "rgba32float"
+
+[[program.image]]
+name = "surfelRadiance"
+kind = "2d"
+size = [256, 512, 1]
+format = "rgba32float"
+
+# The irradiance atlas (§3, Fig. 3): 8 × 8 octahedral texels per probe in a 10 × 10 tile, 64 tiles a row at most,
+# 8 rows, a one-texel border: what every pass reads, and the update's output before its gutters are filled.
+[[program.image]]
+name = "irradiance"
+kind = "2d"
+size = [642, 82, 1]
+format = "rgba16float"
+
+[[program.image]]
+name = "irradianceNew"
+kind = "2d"
+size = [642, 82, 1]
+format = "rgba16float"
+
+# The distance atlas: the mean distance and the mean squared distance (§3), 16 × 16 texels per probe in 18 × 18
+# tiles.
+[[program.image]]
+name = "distance"
+kind = "2d"
+size = [1154, 146, 1]
+format = "rgba16float"
+
+[[program.image]]
+name = "distanceNew"
+kind = "2d"
+size = [1154, 146, 1]
+format = "rgba16float"
+
+# The points the pick pass evaluates (gpu.rs `PICK_POINTS`): position, normal, direction to the viewer, each a vec4.
+[[program.buffer]]
+name = "ddgiPoints"
+bytes = 3072
+
+# Its results: per point the irradiance, then two vectors per cage probe (ddgi_passes.wgsl `DDGI_PICK_STRIDE`).
+[[program.buffer]]
+name = "ddgiPickOut"
+bytes = 17408
+
+# The path-traced reference's running mean, one channel each (r32float can be read and written in one pass), the
+# view's size.
+[[program.image]]
+name = "referenceR"
+kind = "2d"
+size = [1024, 1024, 1]
+format = "r32float"
+viewport = 1
+
+[[program.image]]
+name = "referenceG"
+kind = "2d"
+size = [1024, 1024, 1]
+format = "r32float"
+viewport = 1
+
+[[program.image]]
+name = "referenceB"
+kind = "2d"
+size = [1024, 1024, 1]
+format = "r32float"
+viewport = 1

@@ -1,0 +1,833 @@
+{
+  "schema": 1,
+  "engine": {
+    "name": "DDGI supplemental reference code (JCGT supplement.zip)",
+    "version": "2019",
+    "commit": "51cbd6ba49cccb6f"
+  },
+  "paper": {
+    "key": "majercik2019",
+    "short": "Majercik et al. 2019",
+    "title": "Dynamic Diffuse Global Illumination with Ray-Traced Irradiance Fields",
+    "venue": "JCGT 8(2)",
+    "doi": "http://jcgt.org/published/0008/02/01/",
+    "sha256": "d5e27ff2eb43ab197127f2911f1fac49e475274e1effed9d9a28a4ed8eab411d",
+    "note": "Pages are the article's printed pages, 1 to 30 (page n of the PDF). Code entries cite the paper's supplemental reference code (supplement.zip, its files in supplement/code/), which the paper names for its exact details (p11). quoteHash is the first 16 hex digits of the SHA-256 of the quote with its whitespace collapsed; lineHash of the cited line, trimmed."
+  },
+  "references": [
+    {
+      "key": "akenine2018",
+      "apa": "Akenine-Möller, T., Haines, E., Hoffman, N., Pesce, A., Iwanicki, M., & Hillaire, S. (2018). Real-time rendering (4th ed.). A K Peters/CRC Press."
+    },
+    {
+      "key": "cigolle2014",
+      "apa": "Cigolle, Z. H., Donow, S., Evangelakos, D., Mara, M., McGuire, M., & Meyer, Q. (2014). A survey of efficient representations for independent unit vectors. Journal of Computer Graphics Techniques, 3(2), 1–30. http://jcgt.org/published/0003/02/01/"
+    },
+    {
+      "key": "crassin2011",
+      "apa": "Crassin, C., Neyret, F., Sainz, M., Green, S., & Eisemann, E. (2011). Interactive indirect illumination using voxel cone tracing. Computer Graphics Forum, 30(7), 1921–1930. https://doi.org/10.1111/j.1467-8659.2011.02063.x"
+    },
+    {
+      "key": "donnelly2006",
+      "apa": "Donnelly, W., & Lauritzen, A. (2006). Variance shadow maps. In Proceedings of the 2006 Symposium on Interactive 3D Graphics and Games (pp. 161–165). ACM. https://doi.org/10.1145/1111411.1111440"
+    },
+    {
+      "key": "hooker2016",
+      "apa": "Hooker, J. (2016). Volumetric global illumination at Treyarch [Conference presentation]. Advances in Real-Time Rendering, SIGGRAPH 2016, Anaheim, CA, United States."
+    },
+    {
+      "key": "lagarde2012",
+      "apa": "Lagarde, S., & Zanuttini, A. (2012). Local image-based lighting with parallax-corrected cubemap. In ACM SIGGRAPH 2012 Talks (Article 36). ACM."
+    },
+    {
+      "key": "majercik2019",
+      "apa": "Majercik, Z., Guertin, J.-P., Nowrouzezahrai, D., & McGuire, M. (2019). Dynamic diffuse global illumination with ray-traced irradiance fields. Journal of Computer Graphics Techniques, 8(2), 1–30. http://jcgt.org/published/0008/02/01/"
+    },
+    {
+      "key": "martin2010",
+      "apa": "Martin, S., & Einarsson, P. (2010). A real time radiosity architecture for video games [Conference presentation]. Advances in Real-Time Rendering, SIGGRAPH 2010, Los Angeles, CA, United States."
+    },
+    {
+      "key": "mcguire2017",
+      "apa": "McGuire, M., Mara, M., Nowrouzezahrai, D., & Luebke, D. (2017). Real-time global illumination using precomputed light field probes. In Proceedings of the 21st ACM SIGGRAPH Symposium on Interactive 3D Graphics and Games (Article 2). ACM. https://doi.org/10.1145/3023368.3023378"
+    },
+    {
+      "key": "silvennoinen2017",
+      "apa": "Silvennoinen, A., & Lehtinen, J. (2017). Real-time global illumination by precomputed local reconstruction from sparse radiance probes. ACM Transactions on Graphics, 36(6), Article 230. https://doi.org/10.1145/3130800.3130852"
+    },
+    {
+      "key": "valient2013",
+      "apa": "Valient, M. (2013). Killzone Shadow Fall demo postmortem [Conference presentation]. Sony Devstation 2013."
+    }
+  ],
+  "entries": {
+    "name": {
+      "page": "1",
+      "symbol": "Title",
+      "quote": "Dynamic Diffuse Global Illumination with Ray-Traced Irradiance Fields",
+      "quoteHash": "89f2924d950d4013",
+      "inspect": "The paper: Majercik, Guertin, Nowrouzezahrai, and McGuire, JCGT 8(2), 2019.",
+      "details": []
+    },
+    "abstract": {
+      "page": "1",
+      "symbol": "Abstract",
+      "quote": "We extend classic irradiance probes to a compact encoding of the full irradiance field",
+      "quoteHash": "cba31d638b6a0c08",
+      "inspect": "Classic irradiance probes extended to the full irradiance field: updated by ray tracing, read by a visibility-aware, moment-based interpolant.",
+      "details": []
+    },
+    "leaks": {
+      "page": "2",
+      "symbol": "Section 1",
+      "quote": "The most significant of these artifacts is light- and shadow-leaking",
+      "quoteHash": "ea8372aaba4be9a9",
+      "inspect": "Lightmaps, probes, and voxels all leak light and shadow in areas of complex visibility, from undersampling and reconstruction.",
+      "details": [],
+      "section": "1"
+    },
+    "precomputed": {
+      "page": "2",
+      "symbol": "Section 1",
+      "quote": "only fixed lighting and geometric conditions are handled",
+      "quoteHash": "17278a6209ad00ca",
+      "inspect": "Light field probes are precomputed, so they handle only fixed lighting and geometry.",
+      "details": [],
+      "section": "1"
+    },
+    "no-visibility": {
+      "page": "3",
+      "symbol": "Section 1",
+      "quote": "the techniques lack visibility information",
+      "quoteHash": "54d138facd93d5c2",
+      "inspect": "The core problem: the representations are fine, but they lack visibility, so they cannot encode the irradiance field taking occlusion into account.",
+      "details": [],
+      "section": "1"
+    },
+    "contributions": {
+      "page": "4",
+      "symbol": "Section 1",
+      "quote": "The specific contributions of this work are",
+      "quoteHash": "df4bdc60806dbf3e",
+      "inspect": "The contributions: dynamic occlusion-aware probes with a GPU layout; probe ray tracing independent of screen resolution; a robust interpolant; an evaluation against path tracing; reference shaders.",
+      "details": [],
+      "section": "1"
+    },
+    "ibl": {
+      "page": "4",
+      "symbol": "Section 2",
+      "quote": "Image-based lighting methods form the basis",
+      "quoteHash": "b36d83c193e96c5f",
+      "inspect": "Image-based lighting: probes placed densely, each a spherical (ir)radiance map, prefiltered for diffuse and glossy queries.",
+      "details": [],
+      "section": "2"
+    },
+    "proxies": {
+      "page": "4",
+      "symbol": "Section 2",
+      "quote": "manually-placed convex proxy geometry sets",
+      "quoteHash": "82335a9894e30f47",
+      "inspect": "Artist-placed proxies warp probe lookups and bound the blending between probes, to reduce leaks.",
+      "details": [],
+      "section": "2"
+    },
+    "screen-space": {
+      "page": "5",
+      "symbol": "Section 2",
+      "quote": "some engines rely instead on screen-space ray tracing",
+      "quoteHash": "e1e371d14a39513d",
+      "inspect": "Screen-space ray tracing fails when the reflected object is not visible from the camera.",
+      "details": [],
+      "section": "2"
+    },
+    "light-field-probes": {
+      "page": "5",
+      "symbol": "Section 2",
+      "quote": "Light field probes [McGuire et al. 2017b] automatically resolve these issues",
+      "quoteHash": "63599741bcbf65c1",
+      "inspect": "Light field probes add the scene's geometry to spherical probes and fix leaks, for static geometry and lighting; DDGI extends them to dynamic scenes.",
+      "details": [],
+      "section": "2"
+    },
+    "silvennoinen": {
+      "page": "5",
+      "symbol": "Section 2",
+      "quote": "only supports coarse dynamic occluders",
+      "quoteHash": "ef2bf026fe6dd6d5",
+      "inspect": "Silvennoinen and Lehtinen 2017: dynamic lighting from sparse probes, but only coarse dynamic occluders and placement from static geometry.",
+      "details": [],
+      "section": "2"
+    },
+    "voxel-cone": {
+      "page": "5",
+      "symbol": "Section 2",
+      "quote": "Our work is motivated by another such solution: voxel cone tracing",
+      "quoteHash": "be1bc86582b8ecce",
+      "inspect": "Voxel cone tracing motivates the work; DDGI stores explicit distances instead of an octree, which avoids its leaks.",
+      "details": [],
+      "section": "2"
+    },
+    "octahedral": {
+      "page": "6",
+      "symbol": "Section 2",
+      "quote": "octahedral mapping from the sphere to the unit square",
+      "quoteHash": "233e18d09339136b",
+      "inspect": "Spherical data stored with Cigolle et al.'s octahedral map: less distortion and simpler borders than cube maps.",
+      "details": [],
+      "section": "2"
+    },
+    "storage": {
+      "page": "6",
+      "symbol": "Section 3",
+      "quote": "at 8 × 8 octahedral resolution",
+      "quoteHash": "fbcd905273c60e62",
+      "inspect": "Each probe stores irradiance at 8 × 8 octahedral texels (R11G11B10F), and distance and squared distance at 16 × 16 (RG16F).",
+      "details": [],
+      "section": "3"
+    },
+    "atlas": {
+      "page": "6",
+      "symbol": "Section 3",
+      "quote": "with duplicated gutter regions to allow bilinear interpolation",
+      "quoteHash": "4c862520db91971b",
+      "inspect": "All probes packed into one atlas per kind, with duplicated gutters so bilinear filtering has no seams (Fig. 3).",
+      "details": [],
+      "section": "3"
+    },
+    "frame-steps": {
+      "page": "8",
+      "symbol": "Section 4",
+      "quote": "we follow a multi-step process to update probe information",
+      "quoteHash": "f29c9cb5dc219dcb",
+      "inspect": "Each frame: trace n rays from each of m probes into a surfel buffer, shade the surfels, blend the results into the probes' texels.",
+      "details": [],
+      "section": "4"
+    },
+    "all-active": {
+      "page": "8",
+      "symbol": "Section 4",
+      "quote": "set all the probes in a scene to active",
+      "quoteHash": "50dc3265a28ea252",
+      "inspect": "All probes are active every frame, so the paper's timings are an upper bound.",
+      "details": [],
+      "section": "4"
+    },
+    "previous-frame": {
+      "page": "8",
+      "symbol": "Section 4",
+      "quote": "relies on lighting and probe data from the previous frame",
+      "quoteHash": "deed9742b6db7050",
+      "inspect": "Surfel shading reads last frame's probes: bounces amortise over frames and changes blend smoothly; the cost is light that lags behind sudden changes.",
+      "details": [],
+      "section": "4"
+    },
+    "grid": {
+      "page": "8",
+      "symbol": "Section 4.1",
+      "quote": "We place probes in the volume of the scene at the vertices of an axis-uniform 3D grid",
+      "quoteHash": "3580d20a367e179d",
+      "inspect": "Probes at the vertices of a uniform 3D grid, a power of two per axis, each axis with its own spacing.",
+      "details": [],
+      "section": "4.1"
+    },
+    "cage": {
+      "page": "9",
+      "symbol": "Section 4.1",
+      "quote": "Every point in space is associated with a cage of vertices",
+      "quoteHash": "6f21caac3fc2466d",
+      "inspect": "Each point uses the eight probes of its grid cell; at least one full cage per room; one to two metres apart for human-scale scenes.",
+      "details": [],
+      "section": "4.1"
+    },
+    "fibonacci": {
+      "page": "9",
+      "symbol": "Section 4.2",
+      "quote": "stochastically-rotated Fibonacci spiral pattern",
+      "quoteHash": "8d162f6697b8c7d3",
+      "inspect": "n directions per probe on a randomly rotated spherical Fibonacci spiral, from the probe's centre, all probes in one batch.",
+      "details": [],
+      "section": "4.2"
+    },
+    "same-rays": {
+      "page": "9",
+      "symbol": "Section 4.2",
+      "quote": "updates every probe at every frame",
+      "quoteHash": "bbd45ca0e7a85514",
+      "inspect": "The reference implementation updates every probe every frame with the same number of rays.",
+      "details": [],
+      "section": "4.2"
+    },
+    "surfel-shading": {
+      "page": "10",
+      "symbol": "Section 4.3",
+      "quote": "We employ a unified shading model for both probe updates and final rendering",
+      "quoteHash": "4d8e30324b950f2b",
+      "inspect": "Surfels are shaded by the same routine as camera pixels, the view direction pointing to the probe.",
+      "details": [],
+      "section": "4.3"
+    },
+    "eq1": {
+      "page": "10",
+      "symbol": "Eq. 1",
+      "quote": "alpha-blending in the new shading results at a rate of",
+      "quoteHash": "1168b9ad5ffdbd79",
+      "inspect": "Eq. 1: each texel blends in its rays' radiance, weighted by max(0, texel · ray), at the rate 1 − α; α between 0.85 and 0.98.",
+      "details": [],
+      "section": "4.4"
+    },
+    "cosine-lobe": {
+      "page": "10",
+      "symbol": "Section 4.4",
+      "quote": "We update irradiance and depth texels against a cosine lobe distribution",
+      "quoteHash": "2db370c822492e7c",
+      "inspect": "Texels are updated against a cosine lobe; the distances are sharpened with a cosine-power lobe.",
+      "details": [],
+      "section": "4.4"
+    },
+    "threshold": {
+      "page": "11",
+      "symbol": "Section 4.4",
+      "quote": "We do not update texels weighted below a threshold",
+      "quoteHash": "0865cd7cd528516f",
+      "inspect": "Texels weighted below 0.001 in the cosine-power lobe are not updated.",
+      "details": [],
+      "section": "4.4"
+    },
+    "weights": {
+      "page": "13",
+      "symbol": "Section 5.2",
+      "quote": "we compute interpolation weights for each irradiance probe from its position and direction",
+      "quoteHash": "3bb98fb5f22d7c5c",
+      "inspect": "The query: the eight probes of the point's cage, each weighted by its position and direction relative to the point (Fig. 6).",
+      "details": [],
+      "section": "5.2"
+    },
+    "backface": {
+      "page": "13",
+      "symbol": "Section 5.2",
+      "quote": "we backface-cull probes that lie below the shading point",
+      "quoteHash": "8b812609186ad90b",
+      "inspect": "A soft backface test: the weight falls off as the normal turns away from the probe.",
+      "details": [],
+      "section": "5.2"
+    },
+    "no-ao-surfels": {
+      "page": "13",
+      "symbol": "Section 5.2",
+      "quote": "we do not include this local occlusion when computing surfel shading updates",
+      "quoteHash": "0a3f1038db50213b",
+      "inspect": "Screen-space AO, optional for camera pixels, is left out of the surfels' shading.",
+      "details": [],
+      "section": "5.2"
+    },
+    "crush": {
+      "page": "14",
+      "symbol": "Section 5.2",
+      "quote": "we reduce the contribution of very low-irradiance values",
+      "quoteHash": "53990a3814049f7b",
+      "inspect": "Very low values (below 5% of the range) are reduced by a decreasing curve, as the eye notices faint light in dark regions.",
+      "details": [],
+      "section": "5.2"
+    },
+    "chebyshev": {
+      "page": "14",
+      "symbol": "Section 5.2",
+      "quote": "we apply mean- and variance-biased Chebyshev interpolants",
+      "quoteHash": "949a5632f5c316b3",
+      "inspect": "Visibility: Chebyshev's bound on the probe's distance moments, as variance shadow maps do.",
+      "details": [],
+      "section": "5.2"
+    },
+    "bias": {
+      "page": "14",
+      "symbol": "Section 5.2",
+      "quote": "we offset the shading point according to a bias proportional to the shading normal",
+      "quoteHash": "731acebdedef492f",
+      "inspect": "The test point is moved off the surface, by a bias along the normal and (text) toward the probes, (Fig. 6) toward the viewer.",
+      "details": [],
+      "section": "5.2"
+    },
+    "trilinear": {
+      "page": "14",
+      "symbol": "Section 5.2",
+      "quote": "we then perform a standard trilinear interpolation",
+      "quoteHash": "46b749671add239f",
+      "inspect": "Trilinear weights from the point's place in the cell, multiplied by the other weights.",
+      "details": [],
+      "section": "5.2"
+    },
+    "fig7": {
+      "page": "14",
+      "symbol": "Fig. 7",
+      "quote": "Irradiance interpolation and sampling in a closed room scene",
+      "quoteHash": "656d1f8a7d45863b",
+      "inspect": "Fig. 7: a closed room lit only through its door; classic probes leak, and each weight removes part of it.",
+      "details": [],
+      "section": "5.2"
+    },
+    "small-depth": {
+      "page": "15",
+      "symbol": "Section 5.2",
+      "quote": "scale down to 16 × 16 medium-precision depth values",
+      "quoteHash": "2b12e0d814858e6c",
+      "inspect": "The weights let 16 × 16 medium-precision distances replace 128 × 128 × 6 cube maps.",
+      "details": [],
+      "section": "5.2"
+    },
+    "bounces": {
+      "page": "15",
+      "symbol": "Section 5.3",
+      "quote": "We compute multiple bounces of indirect illumination recursively, across frames",
+      "quoteHash": "1823e6e9a839d08b",
+      "inspect": "Bounces accumulate across frames, the surfels lit by last frame's probes; the lag shows most in static views.",
+      "details": [],
+      "section": "5.3"
+    },
+    "glossy-to-matte": {
+      "page": "16",
+      "symbol": "Section 6",
+      "quote": "adding the energy from the glossy portion of the BRDF to the matte portion",
+      "quoteHash": "92738bfb98146beb",
+      "inspect": "On surfaces the probes see, the glossy part of the BRDF is added to the matte part.",
+      "details": [],
+      "section": "6"
+    },
+    "count-vs-resolution": {
+      "page": "19",
+      "symbol": "Section 6.1",
+      "quote": "probe count plays a larger role than probe resolution",
+      "quoteHash": "e779fb406575be9b",
+      "inspect": "Probe count matters more than probe resolution; too few probes leak subtly.",
+      "details": [],
+      "section": "6.1"
+    },
+    "timings": {
+      "page": "19",
+      "symbol": "Table 2",
+      "quote": "Timings for the indirect light components of a single frame render",
+      "quoteHash": "69ff3517a285fac9",
+      "inspect": "Table 2: the time of each pass, ray generation to sampling, on the paper's hardware.",
+      "details": [],
+      "section": "6.2"
+    },
+    "formats": {
+      "page": "21",
+      "symbol": "Section 6.3",
+      "quote": "strike a good balance between precision and storage",
+      "quoteHash": "0e26042927ddc63f",
+      "inspect": "Texel formats: 11-bit floats keep the fidelity of 16-bit at less storage.",
+      "details": [],
+      "section": "6.3"
+    },
+    "conclusion": {
+      "page": "25",
+      "symbol": "Section 7",
+      "quote": "Our method does not suffer from light- or shadow-leaking artifacts",
+      "quoteHash": "f85aa29000b5a719",
+      "inspect": "The conclusion: no light or shadow leaks; dynamic diffuse, glossy, and specular GI at high performance.",
+      "details": [],
+      "section": "7"
+    },
+    "assumption": {
+      "page": "25",
+      "symbol": "Section 7",
+      "quote": "we assume that the incident light at a shade point is similar to the incident light at the probes that surround it",
+      "quoteHash": "8962eab992f316c2",
+      "inspect": "The assumption: the light at a point is like the light at the surrounding probes it sees; the error grows as probes get sparser.",
+      "details": [],
+      "section": "7"
+    },
+    "future": {
+      "page": "25",
+      "symbol": "Section 7.1",
+      "quote": "adaptive selection for probe updates",
+      "quoteHash": "c39d44e5c0867638",
+      "inspect": "Future work: alternative glossy paths, and adaptive selection of the probes to update.",
+      "details": [],
+      "section": "7.1"
+    },
+    "reference-code": {
+      "page": "11",
+      "symbol": "Section 5",
+      "quote": "we provide a full source reference implementation as a supplemental reference",
+      "quoteHash": "246094359b5e8b26",
+      "inspect": "The paper does not give every detail or parameter: its supplemental reference code holds them.",
+      "details": [],
+      "section": "5"
+    },
+    "code-fibonacci": {
+      "path": "IrradianceField_generateRandomRays.pix",
+      "line": 46,
+      "symbol": "sphericalFibonacci",
+      "lineHash": "b0455ae4402d756c",
+      "inspect": "The spiral: cos θ = 1 − (2i + 1)/n, φ = 2π · frac(i(Φ − 1)).",
+      "details": []
+    },
+    "code-rotation": {
+      "path": "IrradianceField.cpp",
+      "line": 388,
+      "symbol": "generateIrradianceRays",
+      "lineHash": "3d62831c80debb04",
+      "inspect": "One random rotation per frame, a random axis and angle, shared by every probe.",
+      "details": []
+    },
+    "code-weight": {
+      "path": "IrradianceField_updateIrradianceProbe.pix",
+      "line": 96,
+      "symbol": "main",
+      "lineHash": "f2aaa04b690f5e83",
+      "inspect": "A ray's weight for an irradiance texel: max(0, texel · ray).",
+      "details": []
+    },
+    "code-sharpness": {
+      "path": "IrradianceField_updateIrradianceProbe.pix",
+      "line": 98,
+      "symbol": "main",
+      "lineHash": "8abbaf28b15f94e2",
+      "inspect": "A ray's weight for a distance texel: the cosine to the power depthSharpness (50 by default).",
+      "details": []
+    },
+    "code-normalise": {
+      "path": "IrradianceField_updateIrradianceProbe.pix",
+      "line": 115,
+      "symbol": "main",
+      "lineHash": "b244bbf38ed5ed70",
+      "inspect": "The weighted sum divided by the weights' sum: the texel takes the weighted mean, not Eq. 1's sum.",
+      "details": []
+    },
+    "code-hysteresis": {
+      "path": "IrradianceField_updateIrradianceProbe.pix",
+      "line": 116,
+      "symbol": "main",
+      "lineHash": "b0e57972d362420d",
+      "inspect": "The new mean blended in at 1 − α by the GPU's blend; the old value keeps α.",
+      "details": []
+    },
+    "code-miss": {
+      "path": "IrradianceField_updateIrradianceProbe.pix",
+      "line": 90,
+      "symbol": "main",
+      "lineHash": "7ccf0b01200f1c28",
+      "inspect": "A ray that misses counts as the longest distance kept.",
+      "details": []
+    },
+    "code-max-distance": {
+      "path": "IrradianceField.cpp",
+      "line": 166,
+      "symbol": "loadNewScene",
+      "lineHash": "91df83ccdf1c0426",
+      "inspect": "The longest distance kept: 1.5 times the grid cell's diagonal.",
+      "details": []
+    },
+    "code-bias": {
+      "path": "sampleIrradianceField.pix",
+      "line": 140,
+      "symbol": "sampleIrradianceField",
+      "lineHash": "66ecf47efc530639",
+      "inspect": "The test point moved along the normal and three times as far toward the viewer, by the normal bias (0.25).",
+      "details": []
+    },
+    "code-backface": {
+      "path": "sampleIrradianceField.pix",
+      "line": 171,
+      "symbol": "sampleIrradianceField",
+      "lineHash": "a93ed2375cc8b32c",
+      "inspect": "The backface weight: ((n · d + 1) / 2)² + 0.2, never below 0.2 (a wrapped cosine, not a cull).",
+      "details": []
+    },
+    "code-chebyshev": {
+      "path": "sampleIrradianceField.pix",
+      "line": 190,
+      "symbol": "sampleIrradianceField",
+      "lineHash": "813f0aa473f0a932",
+      "inspect": "Chebyshev's bound σ² / (σ² + (d − μ)²), with σ² = |μ² − E[d²]|.",
+      "details": []
+    },
+    "code-cube": {
+      "path": "sampleIrradianceField.pix",
+      "line": 193,
+      "symbol": "sampleIrradianceField",
+      "lineHash": "a438a886c39780d3",
+      "inspect": "The bound cubed, for contrast; 1 when the point is nearer than the mean.",
+      "details": []
+    },
+    "code-crush": {
+      "path": "sampleIrradianceField.pix",
+      "line": 216,
+      "symbol": "sampleIrradianceField",
+      "lineHash": "6aa6e3e909cb896f",
+      "inspect": "Weights below 0.2 crushed to w³ / 0.04, before the trilinear weight.",
+      "details": []
+    },
+    "code-trilinear": {
+      "path": "sampleIrradianceField.pix",
+      "line": 220,
+      "symbol": "sampleIrradianceField",
+      "lineHash": "550b28fca0f05cd9",
+      "inspect": "The trilinear weight multiplied in last.",
+      "details": []
+    },
+    "code-sqrt": {
+      "path": "sampleIrradianceField.pix",
+      "line": 227,
+      "symbol": "sampleIrradianceField",
+      "lineHash": "de4b51e92da2df5b",
+      "inspect": "The probes' irradiance blended as its square root, squared back after.",
+      "details": []
+    },
+    "code-scale": {
+      "path": "sampleIrradianceField.pix",
+      "line": 242,
+      "symbol": "sampleIrradianceField",
+      "lineHash": "f73f18b2e210c12d",
+      "inspect": "The result scaled by π/2 (after an energy factor of 0.85).",
+      "details": []
+    },
+    "code-energy": {
+      "path": "IrradianceField_updateIrradianceProbe.pix",
+      "line": 70,
+      "symbol": "main",
+      "lineHash": "e0a2ed50847dbc74",
+      "inspect": "Every ray's radiance scaled by 0.95 before it is blended in.",
+      "details": []
+    },
+    "code-first-frame": {
+      "path": "IrradianceField.cpp",
+      "line": 499,
+      "symbol": "updateIrradianceProbe",
+      "lineHash": "0ba3105bd3bc57be",
+      "inspect": "On the first frame α is 0: the probes take the first rays whole.",
+      "details": []
+    },
+    "code-atlas": {
+      "path": "IrradianceField.cpp",
+      "line": 569,
+      "symbol": "generateIrradianceProbes",
+      "lineHash": "6819649ea24436f4",
+      "inspect": "The atlas: a tile of side + 2 texels per probe, x · y tiles a row, plus a one-texel border.",
+      "details": []
+    }
+  },
+  "chapters": [
+    {
+      "number": 1,
+      "title": "Introduction",
+      "reading": [
+        "name",
+        "abstract",
+        "leaks",
+        "no-visibility",
+        "precomputed",
+        "contributions"
+      ]
+    },
+    {
+      "number": 2,
+      "title": "Related work",
+      "reading": [
+        "ibl",
+        "proxies",
+        "screen-space",
+        "voxel-cone",
+        "silvennoinen",
+        "light-field-probes",
+        "octahedral"
+      ]
+    },
+    {
+      "number": 3,
+      "title": "The probe grid",
+      "reading": [
+        "grid",
+        "cage",
+        "frame-steps",
+        "all-active"
+      ]
+    },
+    {
+      "number": 4,
+      "title": "Probe rays",
+      "reading": [
+        "fibonacci",
+        "code-fibonacci",
+        "code-rotation",
+        "same-rays"
+      ]
+    },
+    {
+      "number": 5,
+      "title": "Shading surfels and blending them in",
+      "reading": [
+        "surfel-shading",
+        "previous-frame",
+        "eq1",
+        "code-weight",
+        "code-normalise",
+        "code-hysteresis",
+        "code-first-frame"
+      ]
+    },
+    {
+      "number": 6,
+      "title": "The atlas and the distances",
+      "reading": [
+        "storage",
+        "atlas",
+        "code-atlas",
+        "cosine-lobe",
+        "code-sharpness",
+        "threshold",
+        "code-miss",
+        "code-max-distance",
+        "small-depth"
+      ]
+    },
+    {
+      "number": 7,
+      "title": "Reading the probes: the weights",
+      "reading": [
+        "weights",
+        "backface",
+        "code-backface",
+        "chebyshev",
+        "code-chebyshev",
+        "code-cube",
+        "bias",
+        "code-bias",
+        "crush",
+        "code-crush",
+        "trilinear",
+        "code-trilinear",
+        "code-sqrt",
+        "fig7",
+        "count-vs-resolution"
+      ]
+    },
+    {
+      "number": 8,
+      "title": "Bounces",
+      "reading": [
+        "bounces",
+        "previous-frame"
+      ]
+    },
+    {
+      "number": 9,
+      "title": "Divergence",
+      "reading": [
+        "reference-code",
+        "eq1",
+        "code-normalise",
+        "threshold",
+        "backface",
+        "code-backface",
+        "crush",
+        "code-crush",
+        "chebyshev",
+        "code-cube",
+        "bias",
+        "code-bias",
+        "code-energy",
+        "code-scale"
+      ]
+    },
+    {
+      "number": 10,
+      "title": "Experiments on this machine",
+      "reading": [
+        "fig7",
+        "count-vs-resolution",
+        "timings",
+        "formats"
+      ]
+    },
+    {
+      "number": 11,
+      "title": "Conclusion",
+      "reading": [
+        "conclusion",
+        "assumption",
+        "future"
+      ]
+    }
+  ],
+  "demos": {
+    "room": [
+      "frame-steps",
+      "eq1",
+      "weights",
+      "fig7"
+    ]
+  },
+  "mappings": [
+    {
+      "lab": "Probe atlas",
+      "engineShort": "probe textures (irradiance; distance, distance²)",
+      "engineName": "Each probe's octahedral irradiance (8 × 8) and distance moments (16 × 16), packed into atlases with gutters (§3, Fig. 3)",
+      "relationship": "same layout, different formats",
+      "sources": [
+        "storage",
+        "atlas",
+        "code-atlas"
+      ],
+      "exact": "Irradiance R11G11B10F 8 × 8 and distance, distance² RG16F 16 × 16 per probe, one atlas each, one-texel gutters, padding to 4 × 4 write boundaries.",
+      "labLayout": "The same tiles and gutters in the reference code's layout (side + 2 per tile, a one-texel border, no 4 × 4 padding), both atlases Rgba16Float (WGSL cannot write R11G11B10F or RG16F storage textures)."
+    }
+  ],
+  "passes": [
+    {
+      "lab": "ddgiTrace",
+      "engine": "§4 step 1: n rays per probe into the surfel buffer",
+      "sources": [
+        "frame-steps",
+        "fibonacci"
+      ]
+    },
+    {
+      "lab": "ddgiShade",
+      "engine": "§4 step 2: the surfels shaded with last frame's probes",
+      "sources": [
+        "frame-steps",
+        "surfel-shading",
+        "previous-frame"
+      ]
+    },
+    {
+      "lab": "ddgiUpdateIrradiance",
+      "engine": "§4 step 3, Eq. 1: the irradiance texels",
+      "sources": [
+        "eq1",
+        "code-normalise"
+      ]
+    },
+    {
+      "lab": "ddgiUpdateDistance",
+      "engine": "§4 step 3: the distance texels, cosine-power lobe",
+      "sources": [
+        "cosine-lobe",
+        "code-sharpness"
+      ]
+    },
+    {
+      "lab": "ddgiGuttersIrradiance",
+      "engine": "Fig. 3: the gutters",
+      "sources": [
+        "atlas"
+      ]
+    },
+    {
+      "lab": "ddgiGuttersDistance",
+      "engine": "Fig. 3: the gutters",
+      "sources": [
+        "atlas"
+      ]
+    },
+    {
+      "lab": "ddgiPick",
+      "engine": "§5.2: the query, at the points the demonstration names",
+      "sources": [
+        "weights"
+      ]
+    }
+  ]
+}

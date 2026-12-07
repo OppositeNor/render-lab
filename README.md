@@ -56,6 +56,12 @@ whose license allows publishing code derived from them:
   pixel's light candidates, visibility, temporal, and spatial reuse, biased and unbiased, in WGSL passes over a room
   of 64 moving lights, each pass checked against a CPU mirror, and the paper's 1D example of bias redrawn.
 
+- **Papers: DDGI** ([`packages/paper_ddgi/src/paper/ddgi`](packages/paper_ddgi/src/paper/ddgi/README.md)).
+  Majercik et al.'s 2019 dynamic diffuse global illumination, implemented from the paper: a grid of probes tracing
+  rays every frame, blended into octahedral irradiance and distance atlases (Eq. 1), and read with the backface,
+  Chebyshev visibility, and trilinear weights, in WGSL passes over a closed room lit through its door, each pass
+  checked against a CPU mirror, and Chebyshev's test worked on the math canvas.
+
 An optional module, not provided in this repo, can add local packages of its own to `packages/` (each with its own Cargo
 workspace). Without it the lab runs with the public investigations alone.
 

@@ -1,0 +1,16 @@
+# DDGI in the closed room: the sun in through the door, every surface lit by the probes' indirect light.
+
+key = "room"
+title-text = "shot-room_title"
+tab-text = "shot-room"
+hint-text = "investigation-demo_hint"
+scene = "paper_ddgi.scene/ddgi-room"
+listing = "frame"
+resets-camera = true
+
+[camera]
+target = [0.0, 1.0, -0.2]
+yaw = 22.0
+pitch = 24.0
+distance = 7.2
+fov = 55.0
