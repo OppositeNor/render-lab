@@ -58,5 +58,5 @@ DDGI_PAPER_PDF=/path/to/paper.pdf DDGI_SUPPLEMENT_DIR=/path/to/supplement python
 python3 tools/video/build.py --package paper_ddgi --snapshots-only
 ```
 
-`DDGI_SUPPLEMENT_DIR` is the folder holding `supplement/code/`; keep the archive `supplement.zip` beside it, since a full
-video build (`--video`) verifies its SHA-256 there.
+`DDGI_SUPPLEMENT_DIR` is the folder holding `supplement/code/`; keep the archive in that folder too
+(`$DDGI_SUPPLEMENT_DIR/supplement.zip`), since a full video build (`--video`) verifies its SHA-256 there.
