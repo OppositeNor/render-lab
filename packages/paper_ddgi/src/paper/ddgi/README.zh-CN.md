@@ -49,3 +49,5 @@ cargo run --release -- --package paper_ddgi selftest --report /tmp/ddgi.json
 DDGI_PAPER_PDF=/path/to/paper.pdf DDGI_SUPPLEMENT_DIR=/path/to/supplement python3 packages/paper_ddgi/src/paper/ddgi/source_index.py
 python3 tools/video/build.py --package paper_ddgi --snapshots-only
 ```
+
+`DDGI_SUPPLEMENT_DIR` 是存放 `supplement/code/` 的文件夹；请把压缩包 `supplement.zip` 也留在其中，完整的视频构建（`--video`）会在那里核对它的 SHA-256。

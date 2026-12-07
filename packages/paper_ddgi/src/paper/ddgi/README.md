@@ -57,3 +57,6 @@ cargo run --release -- --package paper_ddgi selftest --report /tmp/ddgi.json
 DDGI_PAPER_PDF=/path/to/paper.pdf DDGI_SUPPLEMENT_DIR=/path/to/supplement python3 packages/paper_ddgi/src/paper/ddgi/source_index.py
 python3 tools/video/build.py --package paper_ddgi --snapshots-only
 ```
+
+`DDGI_SUPPLEMENT_DIR` is the folder holding `supplement/code/`; keep the archive `supplement.zip` beside it, since a full
+video build (`--video`) verifies its SHA-256 there.

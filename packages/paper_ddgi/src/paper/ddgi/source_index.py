@@ -6,7 +6,8 @@ equation or figure it rests on, and keeps a short quote that locates the passage
 page in the PDF's text (`pdftotext`, reading order) and records its hash. Each code entry cites a file and line of the
 supplement (the G3D shaders the paper names for its exact details, p11), found by a token on that line, with the
 line's hash. Neither drifts by hand. The PDF and the supplement are wherever the user keeps them: `DDGI_PAPER_PDF` and
-`DDGI_SUPPLEMENT_DIR` (the folder holding `supplement/code/`), or asked. Run from anywhere:
+`DDGI_SUPPLEMENT_DIR` (the folder holding `supplement/code/`), or asked. Keep the archive `supplement.zip` in that
+folder beside what was extracted from it: a full video's verification checks its SHA-256 there. Run from anywhere:
 
     DDGI_PAPER_PDF=/path/to/paper.pdf DDGI_SUPPLEMENT_DIR=/path/to/supplement python3 packages/paper_ddgi/src/paper/ddgi/source_index.py
 """

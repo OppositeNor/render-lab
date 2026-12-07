@@ -15,6 +15,8 @@ use lab::fetch::{Region, Source};
 use lab::frame::{FLAG_ARROW, FLAG_DASHED, FrameContent, Readout};
 use lab::palette;
 use lab::shot::ShotState;
+use lab::view::ViewId;
+use std::sync::Mutex;
 
 /// One cage probe as the pick pass wrote it.
 struct Cage {
@@ -43,12 +45,16 @@ pub fn draw(state: &ShotState, content: &mut FrameContent) {
         content.draw.point(test, 6.0, palette::VIEW, 1.0);
     }
     let bytes = (4 * 4 * PICK_STRIDE) as u64;
-    let Some(f) = super::read(
+    let now = inputs(state);
+    asked(gpu::generation(), &now);
+    let read = super::read(
         content,
         "ddgi-weights-pick",
         Source::buffer("ddgiPickOut"),
         Region::bytes(0, bytes),
-    ) else {
+    );
+    // Only a pick asked with the inputs shown now: after a change, the last one holds the old grid's probes.
+    let Some(f) = read.filter(|f| answered(f.tag, &now)) else {
         waiting(content);
         return;
     };
@@ -123,6 +129,40 @@ pub fn draw(state: &ShotState, content: &mut FrameContent) {
         formula_lit: None,
         rows,
     });
+}
+
+/// What a pick's result depends on besides the probes' data: the grid, the picked point and its normal, and the
+/// weights' settings (not the camera, which moves the result only through the bias, and would hold it back while
+/// the view orbits).
+fn inputs(state: &ShotState) -> Vec<u32> {
+    let [x, n, _] = gpu::picked(state);
+    let mut v: Vec<f32> = Grid::of(state).counts.iter().map(|&c| c as f32).collect();
+    v.extend(x.to_array());
+    v.extend(n.to_array());
+    v.extend(["ddgiBias", "ddgiBackface", "ddgiVisibility", "ddgiCrush"].map(|k| state.p(k)));
+    v.into_iter().map(f32::to_bits).collect()
+}
+
+/// The picks asked lately, each view's: the program frame each was asked in (its read's tag) and its inputs.
+static ASKED: Mutex<Vec<(ViewId, u64, Vec<u32>)>> = Mutex::new(Vec::new());
+
+/// The pick asked in program frame `tag` with `inputs`, remembered (the last 64 asks).
+fn asked(tag: u64, inputs: &[u32]) {
+    let view = lab::view::current();
+    let mut all = ASKED.lock().expect("the picks asked");
+    if !all.iter().any(|(v, t, _)| *v == view && *t == tag) {
+        all.push((view, tag, inputs.to_vec()));
+    }
+    let extra = all.len().saturating_sub(64);
+    all.drain(..extra);
+}
+
+/// Whether the pick read in program frame `tag` was asked with `inputs`.
+fn answered(tag: u64, inputs: &[u32]) -> bool {
+    let view = lab::view::current();
+    let all = ASKED.lock().expect("the picks asked");
+    all.iter()
+        .any(|(v, t, i)| *v == view && *t == tag && i == inputs)
 }
 
 /// A probe's colour by its share of the weights: dim blue when it hardly counts, the accent when it carries the point.

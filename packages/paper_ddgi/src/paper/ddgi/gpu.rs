@@ -9,8 +9,9 @@ use glam::{Mat3, Vec3};
 use lab::investigation::{Element, ProgramCommand, ProgramFrame};
 use lab::shot::ShotState;
 use lab::utility::program;
+use lab::view::ViewId;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// The functions shading.toml names.
 pub static HOOKS: &[(&str, lab::investigation::ShadingHook)] = &[(
@@ -55,13 +56,25 @@ const REFERENCE_KEYS: &[&str] = &[
 /// (which the passes change every frame) is asked again while the view holds still.
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 
-/// The rays per probe of the last frame that traced them: what the surfel images hold while the probes are frozen,
-/// whatever the slider says now (0 before any).
-static TRACED_RAYS: AtomicU32 = AtomicU32::new(0);
+/// The rays per probe of each view's last frame that traced them: what its surfel images hold while its probes are
+/// frozen, whatever the slider says now. Each view has a program, and images, of its own (lab/src/view.rs).
+static TRACED_RAYS: Mutex<Vec<(ViewId, u32)>> = Mutex::new(Vec::new());
 
-/// The rays per probe the surfel images hold, once a frame has traced them.
+/// The rays per probe the current view's surfel images hold, once a frame has traced them.
 pub fn traced_rays() -> Option<u32> {
-    Some(TRACED_RAYS.load(Ordering::Relaxed)).filter(|&n| n > 0)
+    let view = lab::view::current();
+    let traced = TRACED_RAYS.lock().expect("the rays traced");
+    traced.iter().find(|(v, _)| *v == view).map(|&(_, n)| n)
+}
+
+/// The current view's frame traced `rays` per probe.
+fn traced(rays: u32) {
+    let view = lab::view::current();
+    let mut traced = TRACED_RAYS.lock().expect("the rays traced");
+    match traced.iter_mut().find(|(v, _)| *v == view) {
+        Some(entry) => entry.1 = rays,
+        None => traced.push((view, rays)),
+    }
 }
 
 /// The program frame the probes' data is of (`GENERATION`).
@@ -198,7 +211,7 @@ impl Plan {
             || !self.live && self.since_reset < BAKE_FRAMES;
         if update {
             self.since_reset = self.since_reset.saturating_add(1);
-            TRACED_RAYS.store(rays, Ordering::Relaxed);
+            traced(rays);
             let w = words(rays, probes, first, rotation, sun);
             out.push(dispatch("ddgiTrace", [rays, probes], 8, &w));
             out.push(dispatch("ddgiShade", [rays, probes], 8, &w));
