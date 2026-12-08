@@ -1,4 +1,4 @@
-//! Sound through an `ffplay` child process: the viewer's narration track,
+//! Sound through an `ffplay` process: the viewer's narration track,
 //! started at the timeline's position and stopped when the viewer pauses,
 //! seeks, or quits, and the homepage's music, looping while it is shown.
 //! Each plays at a gain (the user's `Volume`, src/volume.rs); FFplay takes
@@ -6,8 +6,11 @@
 //! The lab has no audio stack of its own; FFplay ships with the video
 //! build's Conda environment (or `FFPLAY` / PATH).
 
+mod process;
+
+use process::Player;
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
 
 pub struct AudioPlayer {
     ffplay: PathBuf,
@@ -18,7 +21,8 @@ pub struct AudioPlayer {
     gain: f32,
     /// How fast it plays (1 the track's own speed), its pitch kept (FFmpeg's `atempo`).
     speed: f32,
-    child: Option<Child>,
+    /// The playing process tree, ended when this player is dropped or restarted.
+    player: Option<Player>,
 }
 
 impl AudioPlayer {
@@ -43,7 +47,7 @@ impl AudioPlayer {
             looping: None,
             gain: 1.0,
             speed: 1.0,
-            child: None,
+            player: None,
         })
     }
 
@@ -76,24 +80,23 @@ impl AudioPlayer {
         }
         let mut filter = format!("volume={:.2}", self.gain);
         filter.push_str(&atempo(self.speed));
-        let mut options = Vec::new();
+        let mut args: Vec<OsString> = vec![
+            "-nodisp".into(),
+            "-autoexit".into(),
+            "-loglevel".into(),
+            "quiet".into(),
+            "-ss".into(),
+            format!("{:.3}", seconds.max(0.0)).into(),
+        ];
         if let Some(fade) = self.looping {
-            options.extend(["-loop".to_string(), "0".to_string()]);
+            args.extend(["-loop".into(), "0".into()]);
             filter.push_str(&format!(",afade=t=in:d={fade:.1}"));
         }
-        options.extend(["-af".to_string(), filter]);
-        let child = Command::new(&self.ffplay)
-            .args(["-nodisp", "-autoexit", "-loglevel", "quiet", "-ss"])
-            .arg(format!("{:.3}", seconds.max(0.0)))
-            .args(&options)
-            .arg(&self.track)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn();
-        match child {
-            Ok(c) => {
-                self.child = Some(c);
+        args.extend(["-af".into(), filter.into()]);
+        args.push(self.track.as_os_str().to_owned());
+        match Player::spawn(&self.ffplay, &args) {
+            Ok(player) => {
+                self.player = Some(player);
                 true
             }
             Err(_) => false,
@@ -101,10 +104,8 @@ impl AudioPlayer {
     }
 
     pub fn stop(&mut self) {
-        if let Some(mut c) = self.child.take() {
-            let _ = c.kill();
-            let _ = c.wait();
-        }
+        // Dropping the player ends it and everything it started.
+        self.player = None;
     }
 }
 
