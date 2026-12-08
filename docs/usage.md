@@ -14,8 +14,9 @@ again, in the new language, whenever a saved setting changes the language.
   watched as its narrated video, explored in its demonstrations, experimented with, and, when its package has one,
   taken as a quiz (**Take the quiz**): multiple-choice questions on its story, each at the right of a live view of the
   demonstration it asks about, which can be turned, clicked, and changed to find the answer; the score at the end.
-- **Config** edits the settings in `~/.config/render-lab/config.toml` (`$XDG_CONFIG_HOME/render-lab/config.toml` when
-  set; `%APPDATA%\render-lab\config.toml` on Windows), a tab per category:
+- **Config** edits the settings in `~/.config/render-lab/config.toml`. An absolute `$XDG_CONFIG_HOME` is used instead
+  when it is set (a relative one is ignored); on Windows, `%APPDATA%\render-lab\config.toml` is the fallback. A tab
+  per category:
   - **Interface**: the **Language** (English or 中文: the homepage's text, and the narrated edition the selection page
     offers first, English when a feature has none in it; the demonstrations follow it too) and the **Theme**, the colours
     of the homepage and the viewer (below).
@@ -34,7 +35,8 @@ again, in the new language, whenever a saved setting changes the language.
   The lab reads them at run time from `themes/` beside the binary, where the build puts the ones it offers (from
   [`themes/`](../themes): **One Dark Pro**, **Tokyo Night**, and **VS Code**), and from the settings folder's
   `themes/` (`~/.config/render-lab/themes/`; `%APPDATA%\render-lab\themes\` on Windows), whose files take the place of
-  the binary's of the same name. A theme names itself and
+  the binary's of the same name. The folder follows the settings file's precedence: an absolute `$XDG_CONFIG_HOME` is
+  used instead, then `%APPDATA%` on Windows. A theme names itself and
   sets every colour of the interface; [`themes/one-dark-pro.toml`](../themes/one-dark-pro.toml) describes each key. The
   lab's own colours are the built-in theme **Render Lab**, the default, which recordings always use, so a recorded frame never depends
   on the settings.
