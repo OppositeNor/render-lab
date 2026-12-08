@@ -52,17 +52,19 @@ mod windows {
     use std::mem::size_of;
     use std::os::windows::ffi::OsStrExt;
     use std::path::{Path, PathBuf};
-    use std::time::{Duration, Instant};
-    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows_sys::Win32::Foundation::{CloseHandle, ERROR_MORE_DATA, HANDLE};
     use windows_sys::Win32::System::JobObjects::{
         AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
         JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
         SetInformationJobObject, TerminateJobObject,
     };
     use windows_sys::Win32::System::Threading::{
-        CREATE_NO_WINDOW, CREATE_SUSPENDED, CreateProcessW, PROCESS_INFORMATION, ResumeThread,
-        STARTUPINFOW, TerminateProcess,
+        CREATE_NO_WINDOW, CREATE_SUSPENDED, CreateProcessW, OpenProcess, PROCESS_INFORMATION,
+        PROCESS_SYNCHRONIZE, ResumeThread, STARTUPINFOW, TerminateProcess, WaitForMultipleObjects,
     };
+
+    /// The most handles one wait takes (Win32's `MAXIMUM_WAIT_OBJECTS`).
+    const MAX_WAITED: usize = 64;
 
     pub(in crate::audio) struct Player {
         job: Option<HANDLE>,
@@ -98,15 +100,52 @@ mod windows {
             }
         }
 
-        /// Waits, up to `timeout`, until the job holds no process: terminating a job does not wait for its tree to end.
-        fn wait_until_empty(&self, timeout: Duration) {
-            let started = Instant::now();
-            while self.active_processes() > 0 && started.elapsed() < timeout {
-                std::thread::sleep(Duration::from_millis(5));
+        /// The job's processes (at most `MAX_WAITED`), each opened to be waited on: terminating a job does
+        /// not wait for its tree to end, and the handles taken before it outlive a reused process id.
+        fn open_processes(&self) -> Vec<HANDLE> {
+            use windows_sys::Win32::System::JobObjects::{
+                JOBOBJECT_BASIC_PROCESS_ID_LIST, JobObjectBasicProcessIdList,
+                QueryInformationJobObject,
+            };
+            /// The list's header and room for the ids after its first.
+            #[repr(C)]
+            struct IdList {
+                header: JOBOBJECT_BASIC_PROCESS_ID_LIST,
+                rest: [usize; MAX_WAITED - 1],
             }
+            let Some(job) = self.job else {
+                return Vec::new();
+            };
+            let mut list: IdList = unsafe { std::mem::zeroed() };
+            // SAFETY: `job` is a live handle and `list` is the class's structure with room for the ids it can hold.
+            let queried = unsafe {
+                QueryInformationJobObject(
+                    job,
+                    JobObjectBasicProcessIdList,
+                    std::ptr::addr_of_mut!(list).cast(),
+                    size_of::<IdList>() as u32,
+                    std::ptr::null_mut(),
+                )
+            };
+            if queried == 0
+                && io::Error::last_os_error().raw_os_error() != Some(ERROR_MORE_DATA as i32)
+            {
+                // A full list fails with ERROR_MORE_DATA yet holds the ids it had room for; any other failure, none.
+                return Vec::new();
+            }
+            let count = (list.header.NumberOfProcessIdsInList as usize).min(MAX_WAITED);
+            let ids = std::iter::once(list.header.ProcessIdList[0]).chain(list.rest);
+            ids.take(count)
+                .filter_map(|id| {
+                    // SAFETY: opening a process by id takes no pointers; a process gone already gives null.
+                    let process = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, id as u32) };
+                    (!process.is_null()).then_some(process)
+                })
+                .collect()
         }
 
-        /// The processes the job holds.
+        /// The processes the job holds, for the tests.
+        #[cfg(test)]
         fn active_processes(&self) -> u32 {
             use windows_sys::Win32::System::JobObjects::{
                 JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, JobObjectBasicAccountingInformation,
@@ -138,8 +177,19 @@ mod windows {
         /// Ends the player and everything it started, as Unix does before it returns: the job kills its whole tree and
         /// waits for it to end, a plain child is killed and waited on.
         fn drop(&mut self) {
+            let processes = self.open_processes();
             self.terminate();
-            self.wait_until_empty(Duration::from_secs(2));
+            if !processes.is_empty() {
+                // The tree's processes are signalled as they exit, whoever else still holds them open.
+                // SAFETY: `processes` are live handles opened above, no more than a wait takes.
+                unsafe {
+                    WaitForMultipleObjects(processes.len() as u32, processes.as_ptr(), 1, 2000)
+                };
+            }
+            for process in processes {
+                // SAFETY: each handle was opened by `open_processes` and is closed once.
+                unsafe { CloseHandle(process) };
+            }
             if let Some(job) = self.job.take() {
                 // SAFETY: the handle is the one `in_job` made and this player owns.
                 unsafe { CloseHandle(job) };
@@ -365,6 +415,7 @@ mod windows {
     #[cfg(test)]
     mod tests {
         use super::*;
+        use std::time::{Duration, Instant};
 
         #[test]
         fn a_program_with_a_path_is_taken_as_it_is() {
@@ -401,8 +452,8 @@ mod windows {
             assert_eq!(line("ffplay", &[r"a\\b"]), r"ffplay a\\b");
         }
 
-        #[test]
-        fn the_job_ends_the_players_whole_tree() {
+        /// A jobbed player whose tree has grown past its first process: cmd waiting for ping.
+        fn a_player_with_a_tree() -> Player {
             let comspec = std::env::var_os("ComSpec").expect("ComSpec names cmd.exe");
             let args: Vec<OsString> = ["/c", "ping", "-n", "60", "127.0.0.1"]
                 .into_iter()
@@ -416,6 +467,12 @@ mod windows {
                 std::thread::sleep(Duration::from_millis(50));
             }
             assert!(player.active_processes() > 1, "the job holds the tree");
+            player
+        }
+
+        #[test]
+        fn the_job_ends_the_players_whole_tree() {
+            let player = a_player_with_a_tree();
             player.terminate();
             let started = Instant::now();
             while player.active_processes() > 0 && started.elapsed() < Duration::from_secs(5) {
@@ -426,6 +483,22 @@ mod windows {
                 0,
                 "stopping the player ends its whole tree"
             );
+        }
+
+        #[test]
+        fn dropping_the_player_returns_once_its_tree_has_exited() {
+            use windows_sys::Win32::Foundation::WAIT_OBJECT_0;
+            use windows_sys::Win32::System::Threading::WaitForSingleObject;
+            let player = a_player_with_a_tree();
+            let processes = player.open_processes();
+            assert!(processes.len() > 1, "the tree's processes are opened");
+            drop(player);
+            for process in processes {
+                // SAFETY: each handle was opened by `open_processes` and is closed once.
+                let exited = unsafe { WaitForSingleObject(process, 0) } == WAIT_OBJECT_0;
+                unsafe { CloseHandle(process) };
+                assert!(exited, "every process has exited when the drop returns");
+            }
         }
     }
 }
