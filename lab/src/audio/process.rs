@@ -1,0 +1,345 @@
+//! The player process: one `ffplay` per sound (`src/audio.rs`). Unix starts it as a child and kills it; Windows starts
+//! it suspended in a job object with kill-on-close, so a wrapper on `PATH` (a package manager's shim starts the real
+//! `ffplay` as its own child) dies with the player, and so does everything the player starts.
+
+#[cfg(unix)]
+use std::ffi::OsString;
+#[cfg(unix)]
+use std::io;
+#[cfg(unix)]
+use std::path::Path;
+
+#[cfg(unix)]
+use std::process::{Child, Command, Stdio};
+
+/// A started player on Unix: its child, killed when the player is dropped.
+#[cfg(unix)]
+pub(super) struct Player {
+    child: Child,
+}
+
+#[cfg(unix)]
+impl Player {
+    /// Starts `program` with `args`, silent.
+    pub(super) fn spawn(program: &Path, args: &[OsString]) -> io::Result<Player> {
+        let child = Command::new(program)
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()?;
+        Ok(Player { child })
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Player {
+    /// Ends the child; a shell wrapper's own children are not stopped.
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+#[cfg(windows)]
+pub(in crate::audio) use windows::Player;
+
+/// A started player on Windows: the job that owns its whole tree, or a plain child when no job could be made.
+#[cfg(windows)]
+mod windows {
+    use std::ffi::{OsStr, OsString};
+    use std::io;
+    use std::mem::size_of;
+    use std::os::windows::ffi::OsStrExt;
+    use std::path::Path;
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows_sys::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
+        SetInformationJobObject, TerminateJobObject,
+    };
+    use windows_sys::Win32::System::Threading::{
+        CREATE_NO_WINDOW, CREATE_SUSPENDED, CreateProcessW, PROCESS_INFORMATION, ResumeThread,
+        STARTUPINFOW, TerminateProcess,
+    };
+
+    pub(in crate::audio) struct Player {
+        job: Option<HANDLE>,
+        child: Option<std::process::Child>,
+    }
+
+    impl Player {
+        /// Starts `program` with `args` windowless and in a job of its own; without a job, as a plain child.
+        pub(in crate::audio) fn spawn(program: &Path, args: &[OsString]) -> io::Result<Player> {
+            match in_job(program, args) {
+                Ok(player) => Ok(player),
+                Err(jobbed) => match plain(program, args) {
+                    Ok(player) => {
+                        // Nothing keeps the wrapper's own children in: the player is stopped alone, as before.
+                        log::warn!(
+                            "the player has no job ({jobbed}); its own children will not be stopped"
+                        );
+                        Ok(player)
+                    }
+                    Err(e) => Err(e),
+                },
+            }
+        }
+
+        /// Ends the tree, leaving the job open (the tests ask it how many processes are left).
+        fn terminate(&self) {
+            if let Some(job) = self.job {
+                // SAFETY: `job` is the live handle `in_job` made and this player owns.
+                unsafe { TerminateJobObject(job, 1) };
+            }
+        }
+
+        /// The processes the job holds, for the tests.
+        #[cfg(test)]
+        fn active_processes(&self) -> u32 {
+            use windows_sys::Win32::System::JobObjects::{
+                JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, JobObjectBasicAccountingInformation,
+                QueryInformationJobObject,
+            };
+            let Some(job) = self.job else {
+                return 0;
+            };
+            let mut info: JOBOBJECT_BASIC_ACCOUNTING_INFORMATION = unsafe { std::mem::zeroed() };
+            // SAFETY: `job` is a live handle and `info` is the structure of the class asked for.
+            let queried = unsafe {
+                QueryInformationJobObject(
+                    job,
+                    JobObjectBasicAccountingInformation,
+                    std::ptr::addr_of_mut!(info).cast(),
+                    size_of::<JOBOBJECT_BASIC_ACCOUNTING_INFORMATION>() as u32,
+                    std::ptr::null_mut(),
+                )
+            };
+            if queried == 0 {
+                0
+            } else {
+                info.ActiveProcesses
+            }
+        }
+    }
+
+    impl Drop for Player {
+        /// Ends the player and everything it started: the job kills its whole tree, a plain child is killed.
+        fn drop(&mut self) {
+            self.terminate();
+            if let Some(job) = self.job.take() {
+                // SAFETY: the handle is the one `in_job` made and this player owns.
+                unsafe { CloseHandle(job) };
+            }
+            if let Some(mut child) = self.child.take() {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+        }
+    }
+
+    /// Starts `program` suspended in a job with kill-on-close; the job, once returned, owns the whole tree.
+    fn in_job(program: &Path, args: &[OsString]) -> io::Result<Player> {
+        // The job comes first: the child is assigned while suspended, so nothing it starts can escape it.
+        // SAFETY: no attributes are wanted, and an unnamed job takes no name.
+        let job = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+        if job.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        // SAFETY: `job` is live and `limits` is a fully initialized structure of the class asked for.
+        let set = unsafe {
+            SetInformationJobObject(
+                job,
+                JobObjectExtendedLimitInformation,
+                std::ptr::addr_of!(limits).cast(),
+                size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            )
+        };
+        if set == 0 {
+            let e = io::Error::last_os_error();
+            // SAFETY: `job` is the handle made above, and nothing else uses it.
+            unsafe { CloseHandle(job) };
+            return Err(e);
+        }
+        let mut line = command_line(program, args);
+        let mut startup: STARTUPINFOW = unsafe { std::mem::zeroed() };
+        startup.cb = size_of::<STARTUPINFOW>() as u32;
+        let mut process: PROCESS_INFORMATION = unsafe { std::mem::zeroed() };
+        // SAFETY: `line` is a NUL-terminated command line that outlives the call, and the other pointers are null
+        // or live structures, as `CreateProcessW` takes them.
+        let started = unsafe {
+            CreateProcessW(
+                std::ptr::null(),
+                line.as_mut_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                0,
+                CREATE_SUSPENDED | CREATE_NO_WINDOW,
+                std::ptr::null(),
+                std::ptr::null(),
+                &startup,
+                &mut process,
+            )
+        };
+        if started == 0 {
+            let e = io::Error::last_os_error();
+            // SAFETY: `job` is the handle made above, and nothing else uses it.
+            unsafe { CloseHandle(job) };
+            return Err(e);
+        }
+        // SAFETY: the process is still suspended, so nothing it starts has run: its whole tree joins the job now.
+        let assigned = unsafe { AssignProcessToJobObject(job, process.hProcess) };
+        if assigned == 0 {
+            let e = io::Error::last_os_error();
+            // SAFETY: the handles are the ones `CreateProcessW` made and the job above; each is closed once.
+            unsafe {
+                TerminateProcess(process.hProcess, 1);
+                CloseHandle(process.hThread);
+                CloseHandle(process.hProcess);
+                CloseHandle(job);
+            }
+            return Err(e);
+        }
+        // SAFETY: the thread handle is the one `CreateProcessW` made and is live until closed below.
+        if unsafe { ResumeThread(process.hThread) } == u32::MAX {
+            let e = io::Error::last_os_error();
+            // SAFETY: as above; the job ends the process the resume left suspended.
+            unsafe {
+                TerminateJobObject(job, 1);
+                CloseHandle(process.hThread);
+                CloseHandle(process.hProcess);
+                CloseHandle(job);
+            }
+            return Err(e);
+        }
+        // SAFETY: the job owns the process now; the handles `CreateProcessW` made are no longer needed.
+        unsafe {
+            CloseHandle(process.hThread);
+            CloseHandle(process.hProcess);
+        }
+        Ok(Player {
+            job: Some(job),
+            child: None,
+        })
+    }
+
+    /// Starts `program` as a plain child without a console window, for when a job cannot be made.
+    fn plain(program: &Path, args: &[OsString]) -> io::Result<Player> {
+        use std::os::windows::process::CommandExt;
+        use std::process::{Command, Stdio};
+        let child = Command::new(program)
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()?;
+        Ok(Player {
+            job: None,
+            child: Some(child),
+        })
+    }
+
+    /// The command line `CreateProcessW` takes: the program is its first token, so a bare `ffplay` is still looked up
+    /// on `PATH` (a program name given as the application name is not).
+    fn command_line(program: &Path, args: &[OsString]) -> Vec<u16> {
+        let mut line = Vec::new();
+        push_quoted(&mut line, program.as_os_str());
+        for arg in args {
+            line.push(b' ' as u16);
+            push_quoted(&mut line, arg);
+        }
+        line.push(0);
+        line
+    }
+
+    /// Appends `arg` to a command line, quoted and escaped as the C runtime splits it again.
+    fn push_quoted(line: &mut Vec<u16>, arg: &OsStr) {
+        let wide: Vec<u16> = arg.encode_wide().collect();
+        let quote = wide.is_empty()
+            || wide
+                .iter()
+                .any(|&c| c == b' ' as u16 || c == b'\t' as u16 || c == b'"' as u16);
+        if quote {
+            line.push(b'"' as u16);
+        }
+        // The backslashes before a quote are literal after it, so they double; a quote is escaped.
+        let mut slashes = 0;
+        for &c in &wide {
+            if c == b'\\' as u16 {
+                slashes += 1;
+                continue;
+            }
+            line.extend(std::iter::repeat_n(b'\\' as u16, slashes));
+            if c == b'"' as u16 {
+                line.push(b'\\' as u16);
+                line.push(c);
+            } else {
+                line.push(c);
+            }
+            slashes = 0;
+        }
+        if quote {
+            // The closing quote takes the trailing backslashes doubled, so it is not escaped.
+            line.extend(std::iter::repeat_n(b'\\' as u16, slashes * 2));
+            line.push(b'"' as u16);
+        } else {
+            line.extend(std::iter::repeat_n(b'\\' as u16, slashes));
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use std::time::{Duration, Instant};
+
+        #[test]
+        fn a_command_line_quotes_what_create_process_splits() {
+            let line = |program: &str, args: &[&str]| {
+                let args: Vec<OsString> = args.iter().map(OsString::from).collect();
+                let wide = command_line(Path::new(program), &args);
+                String::from_utf16(&wide[..wide.len() - 1]).expect("UTF-16")
+            };
+            assert_eq!(line("ffplay", &["-nodisp"]), "ffplay -nodisp");
+            assert_eq!(
+                line(r"C:\Program Files\ffmpeg\ffplay.exe", &[]),
+                r#""C:\Program Files\ffmpeg\ffplay.exe""#
+            );
+            assert_eq!(
+                line("ffplay", &[r"C:\a b\c.ogg"]),
+                r#"ffplay "C:\a b\c.ogg""#
+            );
+            assert_eq!(line("ffplay", &[r#""quoted""#]), r#"ffplay "\"quoted\"""#);
+            assert_eq!(line("ffplay", &["C:\\a b\\"]), r#"ffplay "C:\a b\\""#);
+        }
+
+        #[test]
+        fn the_job_ends_the_players_whole_tree() {
+            let comspec = std::env::var_os("ComSpec").expect("ComSpec names cmd.exe");
+            let args: Vec<OsString> = ["/c", "ping", "-n", "60", "127.0.0.1"]
+                .into_iter()
+                .map(OsString::from)
+                .collect();
+            let player = Player::spawn(Path::new(&comspec), &args).expect("a player");
+            assert!(player.job.is_some(), "a job, not the fallback");
+            // cmd waits for ping: the job comes to hold the two of them, and the console host besides.
+            let started = Instant::now();
+            while player.active_processes() <= 1 && started.elapsed() < Duration::from_secs(5) {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            assert!(player.active_processes() > 1, "the job holds the tree");
+            player.terminate();
+            let started = Instant::now();
+            while player.active_processes() > 0 && started.elapsed() < Duration::from_secs(5) {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            assert_eq!(
+                player.active_processes(),
+                0,
+                "stopping the player ends its whole tree"
+            );
+        }
+    }
+}

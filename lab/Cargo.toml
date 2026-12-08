@@ -70,6 +70,9 @@ libc = "0.2"
 # macOS. Cargo adds these features to the wgpu above.
 [target.'cfg(windows)'.dependencies]
 wgpu = { version = "=30.0.1", default-features = false, features = ["dx12"] }
+# The audio player's process tree (src/audio/process.rs): a job object with kill-on-close, and the windowless
+# suspended CreateProcessW that puts a wrapper's own child in it. Already vendored.
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 wgpu = { version = "=30.0.1", default-features = false, features = ["metal"] }
