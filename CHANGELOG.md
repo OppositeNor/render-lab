@@ -4,6 +4,12 @@ Notable changes to Render Lab. The format follows [Keep a Changelog](https://kee
 
 ## [Unreleased]
 
+### Fixed
+
+- Windows: the settings file is `%APPDATA%\render-lab\config.toml`, so **Save and Apply** writes it and the next launch
+  restores the language, the theme, the volumes, and the viewer's layout. Windows does not set the `HOME` the lab
+  looked for, so every setting lasted one session; user themes and experiment presets now use the same folder.
+
 ## [0.0.10] - 2026-12-07
 
 ### Added
