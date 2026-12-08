@@ -4,6 +4,13 @@ Notable changes to Render Lab. The format follows [Keep a Changelog](https://kee
 
 ## [Unreleased]
 
+### Fixed
+
+- Windows: a sound's player is stopped with its whole process tree (`lab/src/audio/process.rs`), in a job object that
+  also ends it when the lab exits. A package manager's `ffplay` shim, which starts the real `ffplay` as its own child,
+  no longer keeps playing — and holding the console window open — after the window closes; the player also starts
+  without a console window of its own.
+
 ## [0.0.10] - 2026-12-07
 
 ### Added
