@@ -52,6 +52,7 @@ mod windows {
     use std::mem::size_of;
     use std::os::windows::ffi::OsStrExt;
     use std::path::{Path, PathBuf};
+    use std::time::{Duration, Instant};
     use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
     use windows_sys::Win32::System::JobObjects::{
         AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
@@ -76,9 +77,12 @@ mod windows {
                 Err(jobbed) => match plain(program, args) {
                     Ok(player) => {
                         // Nothing keeps the wrapper's own children in: the player is stopped alone, as before.
-                        log::warn!(
-                            "the player has no job ({jobbed}); its own children will not be stopped"
-                        );
+                        static WARNED: std::sync::Once = std::sync::Once::new();
+                        WARNED.call_once(|| {
+                            log::warn!(
+                                "the player has no job ({jobbed}); its own children will not be stopped"
+                            );
+                        });
                         Ok(player)
                     }
                     Err(e) => Err(e),
@@ -94,8 +98,15 @@ mod windows {
             }
         }
 
-        /// The processes the job holds, for the tests.
-        #[cfg(test)]
+        /// Waits, up to `timeout`, until the job holds no process: terminating a job does not wait for its tree to end.
+        fn wait_until_empty(&self, timeout: Duration) {
+            let started = Instant::now();
+            while self.active_processes() > 0 && started.elapsed() < timeout {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+
+        /// The processes the job holds.
         fn active_processes(&self) -> u32 {
             use windows_sys::Win32::System::JobObjects::{
                 JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, JobObjectBasicAccountingInformation,
@@ -124,9 +135,11 @@ mod windows {
     }
 
     impl Drop for Player {
-        /// Ends the player and everything it started: the job kills its whole tree, a plain child is killed.
+        /// Ends the player and everything it started, as Unix does before it returns: the job kills its whole tree and
+        /// waits for it to end, a plain child is killed and waited on.
         fn drop(&mut self) {
             self.terminate();
+            self.wait_until_empty(Duration::from_secs(2));
             if let Some(job) = self.job.take() {
                 // SAFETY: the handle is the one `in_job` made and this player owns.
                 unsafe { CloseHandle(job) };
@@ -144,9 +157,9 @@ mod windows {
         // and a planted `ffplay.exe` there must not run.
         let program = resolve_program(program)
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "the player was not found"))?;
-        // A batch launcher runs through cmd.exe, which splits its arguments by cmd's rules, not the C runtime's:
-        // `Command` knows them, so the player is started by the fallback; a job here would need the same rules.
         if is_batch(&program) {
+            // A batch launcher runs through cmd.exe, which splits its arguments by cmd's rules, not the C runtime's:
+            // `Command` knows them, so the player is started by the fallback; a job here would need the same rules.
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "a batch launcher",
@@ -325,20 +338,19 @@ mod windows {
         if quote {
             line.push(b'"' as u16);
         }
-        // The backslashes before a quote are literal after it, so they double; a quote is escaped.
         let mut slashes = 0;
         for &c in &wide {
+            // Backslashes wait for the character after them: before a quote they double and escape it, else stay.
             if c == b'\\' as u16 {
                 slashes += 1;
                 continue;
             }
-            line.extend(std::iter::repeat_n(b'\\' as u16, slashes));
             if c == b'"' as u16 {
-                line.push(b'\\' as u16);
-                line.push(c);
+                line.extend(std::iter::repeat_n(b'\\' as u16, slashes * 2 + 1));
             } else {
-                line.push(c);
+                line.extend(std::iter::repeat_n(b'\\' as u16, slashes));
             }
+            line.push(c);
             slashes = 0;
         }
         if quote {
@@ -353,7 +365,6 @@ mod windows {
     #[cfg(test)]
     mod tests {
         use super::*;
-        use std::time::{Duration, Instant};
 
         #[test]
         fn a_program_with_a_path_is_taken_as_it_is() {
@@ -386,6 +397,8 @@ mod windows {
             );
             assert_eq!(line("ffplay", &[r#""quoted""#]), r#"ffplay "\"quoted\"""#);
             assert_eq!(line("ffplay", &["C:\\a b\\"]), r#"ffplay "C:\a b\\""#);
+            assert_eq!(line("ffplay", &[r#"a\"b"#]), r#"ffplay "a\\\"b""#);
+            assert_eq!(line("ffplay", &[r"a\\b"]), r"ffplay a\\b");
         }
 
         #[test]
