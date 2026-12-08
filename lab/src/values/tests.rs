@@ -1250,3 +1250,32 @@ fn beats_accept_only_3d_and_2d_scene_types() {
         serde_json::json!("2d")
     );
 }
+
+#[test]
+fn a_channel_wraps_or_refuses_its_range() {
+    // A yaw wraps into -180..180; a pitch is refused outside -85..85; a target component has no range.
+    assert_eq!(channel("camera.yaw", 370.0), Ok(10.0));
+    assert_eq!(channel("camera.yaw", 190.0), Ok(-170.0));
+    assert!(channel("camera.pitch", -100.0).is_err());
+    assert_eq!(channel("camera.x", 1000.0), Ok(1000.0));
+}
+
+#[test]
+fn known_names_the_cameras_and_refuses_unknown_keys() {
+    with_test(|| {
+        assert!(known("camera.yaw"));
+        assert!(known("freeCamera.on"));
+        assert!(known("probe.radius"));
+        assert!(!known("no.such.key"));
+    });
+}
+
+#[test]
+fn try_set_refuses_an_unknown_key_instead_of_panicking() {
+    with_test(|| {
+        let mut s = shot();
+        assert!(s.try_set("camera.yaw", 30.0).is_ok());
+        assert_eq!(s.camera.yaw, 30.0);
+        assert!(s.try_set("no.such.key", 1.0).is_err());
+    });
+}

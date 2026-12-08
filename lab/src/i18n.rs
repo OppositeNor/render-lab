@@ -194,9 +194,13 @@ pub fn current() -> Locale {
 pub struct Table {
     /// The resources' id without the locale (`o3de_lighting.text`).
     prefix: &'static str,
-    /// Each locale's texts, in the registry's order; None for a draft locale without a file yet.
-    texts: OnceLock<Vec<Option<Texts>>>,
+    /// Each locale's texts, in the registry's order; None for a draft locale without a file yet. A live reload
+    /// replaces them.
+    texts: std::sync::Mutex<Option<Tables>>,
 }
+
+/// One table's locales, read at one resources generation.
+type Tables = &'static [Option<Texts>];
 
 /// One locale's messages: its bundle, and each message's text without values.
 struct Texts {
@@ -209,7 +213,7 @@ impl Table {
     pub const fn new(prefix: &'static str) -> Table {
         Table {
             prefix,
-            texts: OnceLock::new(),
+            texts: std::sync::Mutex::new(None),
         }
     }
 
@@ -251,19 +255,30 @@ impl Table {
     }
 
     fn get_or_load(&'static self) -> &'static [Option<Texts>] {
-        self.texts.get_or_init(|| {
-            Locale::all()
-                .into_iter()
-                .map(|locale| {
-                    let id = format!("{}/{}", self.prefix, locale.code().to_lowercase());
-                    match resources::find(&id) {
-                        Some(r) => Some(load(&id, r.text(), locale.code())),
-                        None if !locale.entry().complete => None,
-                        None => panic!("no resource {id}: every complete locale has a text table"),
-                    }
-                })
-                .collect()
-        })
+        {
+            let slot = self.texts.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(texts) = *slot {
+                return texts;
+            }
+        }
+        // A table that no longer parses (a broken edit, before `reload` validated it) keeps the run's behavior:
+        // this is the first read outside a reload, and the editor's file must be fixed.
+        let texts = load_all(self).unwrap_or_else(|e| panic!("{e}"));
+        *self.texts.lock().unwrap_or_else(|e| e.into_inner()) = Some(texts);
+        texts
+    }
+
+    /// Reads the table again after `resources::commit_content`, keeping the old texts when the new ones do not
+    /// parse (a later lookup then still has a working table).
+    pub fn reload(&'static self) -> Result<(), String> {
+        let mut slot = self.texts.lock().unwrap_or_else(|e| e.into_inner());
+        match load_all(self) {
+            Ok(texts) => {
+                *slot = Some(texts);
+                Ok(())
+            }
+            Err(e) => Err(e),
+        }
     }
 
     /// The text of `key` with its values filled in (`args!`).
@@ -307,11 +322,29 @@ fn value_of(text: String) -> FluentValue<'static> {
     }
 }
 
+/// Every locale's table for `table`, read into a leaked slice: `None` for a draft locale without a file.
+fn load_all(table: &'static Table) -> Result<&'static [Option<Texts>], String> {
+    let mut out: Vec<Option<Texts>> = Vec::new();
+    for locale in Locale::all() {
+        let id = format!("{}/{}", table.prefix, locale.code().to_lowercase());
+        match resources::find(&id) {
+            Some(resource) => out.push(Some(load(&id, resource.text(), locale.code())?)),
+            None if !locale.entry().complete => out.push(None),
+            None => {
+                return Err(format!(
+                    "no resource {id}: every complete locale has a text table"
+                ));
+            }
+        }
+    }
+    Ok(Box::leak(out.into_boxed_slice()))
+}
+
 /// A locale's bundle from its Fluent file, with the rich text's functions,
 /// and its messages' texts without values.
-fn load(id: &str, source: &str, locale: &str) -> Texts {
+fn load(id: &str, source: &str, locale: &str) -> Result<Texts, String> {
     let resource = FluentResource::try_new(source.to_string())
-        .unwrap_or_else(|(_, e)| panic!("{id}: not a Fluent file: {e:?}"));
+        .map_err(|(_, e)| format!("{id}: not a Fluent file: {e:?}"))?;
     let keys: Vec<String> = resource
         .entries()
         .filter_map(|e| match e {
@@ -319,9 +352,8 @@ fn load(id: &str, source: &str, locale: &str) -> Texts {
             _ => None,
         })
         .collect();
-    let mut bundle = FluentBundle::new_concurrent(vec![
-        locale.parse().unwrap_or_else(|e| panic!("{locale}: {e}")),
-    ]);
+    let parsed = locale.parse().map_err(|e| format!("{locale}: {e}"))?;
+    let mut bundle = FluentBundle::new_concurrent(vec![parsed]);
     // The lab lays text out itself: no bidirectional isolation marks around values.
     bundle.set_use_isolating(false);
     for name in crate::rich_text::FUNCTIONS {
@@ -333,25 +365,23 @@ fn load(id: &str, source: &str, locale: &str) -> Texts {
     }
     bundle
         .add_resource(resource)
-        .unwrap_or_else(|e| panic!("{id}: {e:?}"));
-    let plain = keys
-        .into_iter()
-        .map(|key| {
-            let pattern = bundle
-                .get_message(&key)
-                .and_then(|m| m.value())
-                .unwrap_or_else(|| panic!("{id}: {key} has no value"));
-            // Without values, a message's variables read as Fluent writes a missing one (`{$seconds}`).
-            let text: &'static str = Box::leak(
-                bundle
-                    .format_pattern(pattern, None, &mut Vec::new())
-                    .into_owned()
-                    .into_boxed_str(),
-            );
-            (key, text)
-        })
-        .collect();
-    Texts { bundle, plain }
+        .map_err(|e| format!("{id}: {e:?}"))?;
+    let mut plain = HashMap::new();
+    for key in keys {
+        let pattern = bundle
+            .get_message(&key)
+            .and_then(|m| m.value())
+            .ok_or_else(|| format!("{id}: {key} has no value"))?;
+        // Without values, a message's variables read as Fluent writes a missing one (`{$seconds}`).
+        let text: &'static str = Box::leak(
+            bundle
+                .format_pattern(pattern, None, &mut Vec::new())
+                .into_owned()
+                .into_boxed_str(),
+        );
+        plain.insert(key, text);
+    }
+    Ok(Texts { bundle, plain })
 }
 
 /// The values of a text's placeholders: `args!(seconds = 10, mip = m)`.
@@ -516,18 +546,22 @@ pub fn source_texts(package: &str) -> Vec<(&'static str, &'static str)> {
     out.into_iter().collect()
 }
 
+/// The source tables read so far, by package and language.
+type SourceTables = Vec<((String, Locale), Option<&'static Texts>)>;
+static SOURCE_TABLES: std::sync::Mutex<SourceTables> = std::sync::Mutex::new(Vec::new());
+
 /// A package's source table in `locale`, read once (None without one).
 fn source_table(package: &str, locale: Locale) -> Option<&'static Texts> {
-    /// By package and language.
-    type Cache = Vec<((String, Locale), Option<&'static Texts>)>;
-    static TABLES: std::sync::Mutex<Cache> = std::sync::Mutex::new(Vec::new());
-    let mut tables = TABLES.lock().unwrap();
+    let mut tables = SOURCE_TABLES.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((_, t)) = tables.iter().find(|(k, _)| k.0 == package && k.1 == locale) {
         return *t;
     }
     let id = format!("{package}.sources/{}", locale.code().to_lowercase());
-    let table =
-        resources::find(&id).map(|r| &*Box::leak(Box::new(load(&id, r.text(), locale.code()))));
+    let table = resources::find(&id).map(|r| {
+        &*Box::leak(Box::new(
+            load(&id, r.text(), locale.code()).unwrap_or_else(|e| panic!("{e}")),
+        ))
+    });
     tables.push(((package.to_string(), locale), table));
     table
 }
@@ -537,13 +571,15 @@ pub fn try_package_text(package: &str, key: &str) -> Option<&'static str> {
     package_table(package).try_get(key)
 }
 
+/// The package tables made so far (`render_lab`'s own is `TEXT`).
+static PACKAGE_TABLES: std::sync::Mutex<Vec<&'static Table>> = std::sync::Mutex::new(Vec::new());
+
 fn package_table(package: &str) -> &'static Table {
     if package == "render_lab" {
         return &TEXT;
     }
-    static TABLES: std::sync::Mutex<Vec<&'static Table>> = std::sync::Mutex::new(Vec::new());
     let prefix = format!("{package}.text");
-    let mut tables = TABLES.lock().unwrap();
+    let mut tables = PACKAGE_TABLES.lock().unwrap_or_else(|e| e.into_inner());
     match tables.iter().find(|t| t.prefix == prefix) {
         Some(t) => t,
         None => {
@@ -553,6 +589,38 @@ fn package_table(package: &str) -> &'static Table {
             t
         }
     }
+}
+
+/// Reads every text table again (the lab's, every package's, and the source tables already read), after
+/// `resources::reload_content`. Each table validates before swapping and keeps its old texts on an error; the
+/// returned errors name the table and what failed.
+pub fn reload() -> Vec<String> {
+    let mut errors = Vec::new();
+    if let Err(e) = TEXT.reload() {
+        errors.push(e);
+    }
+    {
+        let tables = PACKAGE_TABLES.lock().unwrap_or_else(|e| e.into_inner());
+        for table in tables.iter() {
+            if let Err(e) = table.reload() {
+                errors.push(e);
+            }
+        }
+    }
+    {
+        let mut tables = SOURCE_TABLES.lock().unwrap_or_else(|e| e.into_inner());
+        for ((package, locale), table) in tables.iter_mut() {
+            let id = format!("{package}.sources/{}", locale.code().to_lowercase());
+            let Some(resource) = resources::find(&id) else {
+                continue;
+            };
+            match load(&id, resource.text(), locale.code()) {
+                Ok(texts) => *table = Some(Box::leak(Box::new(texts))),
+                Err(e) => errors.push(e),
+            }
+        }
+    }
+    errors
 }
 
 /// The lab's text of `key`, with its values (`args!`).
@@ -614,7 +682,8 @@ mod tests {
             "test",
             "back = back { $seconds } s\nbraces = { \"{\" }x{ \"}\" } = { $x }\nlead = { \"  \" }= r g b\nlines =\n    one\n    { \"  \" }two\n",
             "en",
-        );
+        )
+        .expect("a Fluent table");
         assert_eq!(format(&t, "test", "back", args!(seconds = 10)), "back 10 s");
         assert_eq!(
             format(&t, "test", "back", args!(seconds = "0.50")),
@@ -632,12 +701,13 @@ mod tests {
             "test",
             "n = { $n ->\n    [one] one cluster\n   *[other] { $n } clusters\n}\nzh = { $n } 个 cluster\n",
             "en",
-        );
+        )
+        .expect("a Fluent table");
         assert_eq!(format(&t, "test", "n", args!(n = 1)), "one cluster");
         assert_eq!(format(&t, "test", "n", args!(n = 3)), "3 clusters");
         assert_eq!(format(&t, "test", "zh", args!(n = 3)), "3 个 cluster");
         let f = r#"see { FORMULA("a \\cdot b", display: "yes") } and { CODE("Name") }"#;
-        let t = load("test", &format!("f = {f}\n"), "en");
+        let t = load("test", &format!("f = {f}\n"), "en").expect("a Fluent table");
         assert_eq!(t.plain["f"], f);
     }
 }

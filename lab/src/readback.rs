@@ -130,17 +130,22 @@ pub fn read_buffer(
     data
 }
 
-pub fn write_png(path: &Path, width: u32, height: u32, rgba: &[u8]) -> Result<()> {
-    let file = std::io::BufWriter::new(
-        std::fs::File::create(path).with_context(|| format!("create {}", path.display()))?,
-    );
-    let mut encoder = png::Encoder::new(file, width, height);
+/// An RGBA frame as a PNG's bytes, with the colour settings the lab's files use.
+pub fn png_bytes(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    let mut encoder = png::Encoder::new(&mut bytes, width, height);
     encoder.set_color(png::ColorType::Rgba);
     encoder.set_depth(png::BitDepth::Eight);
     encoder.set_source_srgb(png::SrgbRenderingIntent::Perceptual);
     let mut writer = encoder.write_header()?;
     writer.write_image_data(rgba)?;
-    Ok(())
+    writer.finish()?;
+    Ok(bytes)
+}
+
+pub fn write_png(path: &Path, width: u32, height: u32, rgba: &[u8]) -> Result<()> {
+    std::fs::write(path, png_bytes(width, height, rgba)?)
+        .with_context(|| format!("write {}", path.display()))
 }
 
 /// F11 in a window: the frame about to be presented (a swapchain texture

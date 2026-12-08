@@ -12,6 +12,27 @@ pub fn snapshot(options: ViewerOptions, demo: Option<&str>, png: &std::path::Pat
     snapshot_page(options, demo, None, png)
 }
 
+/// The values a demonstration's page spec names, by key.
+type PageValues = Vec<(String, serde_json::Value)>;
+
+/// A demonstration's page spec `key?<value>=<json>&…`: the key and the values to set after the viewer has
+/// settled, as the dock's sliders would (`home --snapshot … --page viewer:<demo>?quality=1`).
+fn split_values(spec: &str) -> Result<(Option<&str>, PageValues)> {
+    let Some((demo, query)) = spec.split_once('?') else {
+        return Ok((Some(spec).filter(|s| !s.is_empty()), Vec::new()));
+    };
+    let mut values = Vec::new();
+    for token in query.split('&').filter(|token| !token.is_empty()) {
+        let (key, raw) = token
+            .split_once('=')
+            .ok_or_else(|| anyhow::anyhow!("`{token}` is not <value>=<json>"))?;
+        let value = serde_json::from_str(raw)
+            .unwrap_or_else(|_| serde_json::Value::String(raw.to_string()));
+        values.push((key.to_string(), value));
+    }
+    Ok((Some(demo).filter(|s| !s.is_empty()), values))
+}
+
 /// A 2D scene a snapshot pauses the timeline on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PausedPage {
@@ -20,6 +41,9 @@ pub enum PausedPage {
     /// The first sources card (`--page viewer-sources`).
     Sources,
 }
+
+/// How many frames an offscreen viewer settles before a still is read (the RPC session opens the same way).
+pub(super) const SETTLE_FRAMES: usize = 16;
 
 /// `frames` frames of an offscreen viewer drawn into `buffer`, each half a
 /// second after the one before (at 60 fps), so what eases in has settled.
@@ -37,6 +61,18 @@ pub(super) fn offscreen_app(
     options: ViewerOptions,
     demo: Option<&str>,
 ) -> Result<(App, Gpu, [u32; 2])> {
+    let gpu = Gpu::new(gpu::instance(None), None)?;
+    let (app, size) = load_app(gpu.clone(), options, demo)?;
+    Ok((app, gpu, size))
+}
+
+/// The viewer without a window, on `demo` (its key) or the first demonstration, on `gpu` (the RPC session
+/// keeps one device; a snapshot makes its own): its scene loaded, the clocks ready. The caller settles it.
+pub(super) fn load_app(
+    gpu: Gpu,
+    options: ViewerOptions,
+    demo: Option<&str>,
+) -> Result<(App, [u32; 2])> {
     let size = [options.width.max(64), options.height.max(64)];
     let mut app = App::new(ViewerOptions {
         audio: None,
@@ -51,14 +87,13 @@ pub(super) fn offscreen_app(
             .find(|d| d.key() == key)
             .ok_or_else(|| anyhow::anyhow!("no demonstration `{key}`"))?;
     }
-    let gpu = Gpu::new(gpu::instance(None), None)?;
     let scene = investigation::current().demo_scene(app.state.demo);
-    let mut renderer = Loading::start(investigation::current(), gpu.clone(), scene, size).wait()?;
+    let mut renderer = Loading::start(investigation::current(), gpu, scene, size).wait()?;
     renderer.ui_scale = app.options.ui_scale;
     app.renderer = Some(renderer);
     // The scene is loaded: the clocks start now, as the windowed viewer's do.
     app.last_tick = std::time::Instant::now();
-    Ok((app, gpu, size))
+    Ok((app, size))
 }
 
 /// The viewer offscreen on a feature's tab (src/feature/), as its homepage button opens it, at a snapshot page
@@ -563,6 +598,10 @@ pub fn snapshot_page(
     png: &std::path::Path,
 ) -> Result<()> {
     use crate::readback::{read_rgba, readback_buffer, write_png};
+    let (demo, values) = match demo {
+        Some(spec) => split_values(spec)?,
+        None => (None, Vec::new()),
+    };
     let playing = options.timeline.is_some() && paused.is_none();
     let (mut app, gpu, size) = offscreen_app(options, demo)?;
     if playing {
@@ -594,7 +633,14 @@ pub fn snapshot_page(
     let buffer = readback_buffer(&gpu.device, size[0], size[1]);
     // egui sizes its areas on the first passes, and fades them in over its
     // clock; a still view's history (FrameRequest::history) fills over 16 frames.
-    settle(&mut app, &buffer, 16)?;
+    settle(&mut app, &buffer, SETTLE_FRAMES)?;
+    // The page's values go in as the dock would set them once the viewer has settled, and settle again, so the
+    // page is the same still the RPC session draws after `values.set` and `step`.
+    if !values.is_empty() {
+        let map: serde_json::Map<String, serde_json::Value> = values.iter().cloned().collect();
+        super::session::apply_values(&mut app, &map).map_err(|e| anyhow::anyhow!("{e}"))?;
+        settle(&mut app, &buffer, SETTLE_FRAMES)?;
+    }
     write_png(
         png,
         size[0],

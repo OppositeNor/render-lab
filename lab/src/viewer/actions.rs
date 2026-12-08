@@ -370,7 +370,7 @@ impl App {
 
     /// Set a value of the live state, as its dock slider does: taking hold of an animated value stops the
     /// animation where it is; the values linked to it follow.
-    pub(super) fn set_live_value(&mut self, name: &'static str, value: f32) {
+    pub(super) fn set_live_value(&mut self, name: &str, value: f32) {
         if self.playing && self.animated(name) {
             self.stop();
         }
@@ -378,6 +378,30 @@ impl App {
         for (k, v) in investigation::current().linked_params(name, value) {
             self.state.set(k, v);
         }
+    }
+
+    /// Set a value by key, as the dock's slider for it does: the same code path, so the RPC session's
+    /// `values.set` and the dock cannot set a value differently.
+    pub fn set_value(&mut self, name: &str, value: f32) {
+        self.set_live_value(name, value);
+    }
+
+    /// The cameras the frame shows: the main one and the free one.
+    pub fn cameras(&self) -> (crate::camera::OrbitCamera, crate::camera::FreeCamera) {
+        let state = self.render_state();
+        (state.camera, state.free_camera)
+    }
+
+    /// Places the main camera as the dock's camera sliders do: the intro and any play stop.
+    pub fn place_camera(&mut self, camera: crate::camera::OrbitCamera) {
+        self.focus = ViewId::MAIN;
+        self.apply(ViewerAction::SetCamera(camera));
+    }
+
+    /// Places the free camera, its `on` showing the scene from it (or hiding it again).
+    pub fn place_free_camera(&mut self, free: crate::camera::FreeCamera) {
+        self.free_view = Some(free);
+        self.state.free_camera = free;
     }
 }
 

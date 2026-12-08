@@ -84,14 +84,10 @@ fn values(json: bool, label: Option<String>, scope: Option<String>) -> Result<()
         })
     };
     if json {
-        let list: Vec<serde_json::Value> = entries
-            .iter()
-            .map(|e| {
-                serde_json::json!({"key": e.key, "type": e.ty.name(), "default": e.default.map(|v| v.components()), "range": e.range.map(|r| [r.0, r.1]), "componentRanges": e.component_ranges.iter().map(|r| [r.0, r.1]).collect::<Vec<_>>(),
-                    "step": e.step, "unit": format!("{:?}", e.unit), "wrap": e.wrap, "labels": e.labels, "text": e.text.map(|_| e.label_text()), "doc": e.doc, "engine": e.engine, "help": e.help.map(|_| e.help_text()), "components": e.components, "choices": e.choices.map(|c| c.options.iter().map(|o| o.name).collect::<Vec<_>>())})
-            })
-            .collect();
-        println!("{}", serde_json::to_string_pretty(&list)?);
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&crate::values::json(&entries))?
+        );
     } else {
         for e in entries {
             let channels = if e.components.is_empty() {
@@ -287,105 +283,69 @@ fn images() -> Result<()> {
 
 /// `packages`: each package's metadata, imports, exports, library, demos, series, and fields.
 fn packages(json: bool) -> Result<()> {
-    let packages = crate::resources::packages();
-    // Its library: the file, and its handles or why it is not loaded.
-    type Loaded = Result<(Vec<String>, Vec<String>), String>;
-    let library = |m: &crate::packages::Package| -> Option<(String, Loaded)> {
-        let (name, _) = m.library.as_ref()?;
-        let loaded = investigations::libraries()
-            .iter()
-            .find(|l| l.package == m.name)?;
-        Some((
-            crate::packages::library_path(m, name).display().to_string(),
-            loaded
-                .loaded
-                .as_ref()
-                .map(|h| {
-                    // The C functions it resolved in its imports' libraries, each `package: symbol`.
-                    let resolved = h
-                        .resolved
-                        .iter()
-                        .filter(|(_, s)| !s.ends_with("_signature"));
-                    (
-                        h.names().map(String::from).collect(),
-                        resolved.map(|(p, s)| format!("{p}: {s}")).collect(),
-                    )
-                })
-                .map_err(Clone::clone),
-        ))
-    };
     if json {
-        let list: Vec<serde_json::Value> = packages
-            .iter()
-            .map(|m| {
-                let demos: Vec<serde_json::Value> = m.demos.iter().map(|d| serde_json::json!({"key": d.key, "title": d.title, "timeline": d.timeline, "audio": d.audio, "for": d.narrates})).collect();
-                let library = library(m).map(|(file, loaded)| match loaded {
-                    Ok((handles, imports)) => serde_json::json!({"file": file, "handles": handles, "imports": imports}),
-                    Err(error) => serde_json::json!({"file": file, "error": error}),
-                });
-                let fields: Vec<serde_json::Value> = m.fields.iter().map(|f| serde_json::json!({"key": f.key, "title": f.title, "summary": f.summary, "icon": f.icon, "order": f.order})).collect();
-                serde_json::json!({"name": m.name, "author": m.author, "contact": m.contact, "license": m.license, "manifest": m.manifest, "import": m.imports, "export": m.exports, "library": library, "demos": demos, "fields": fields, "field": m.field})
-            })
-            .collect();
-        println!("{}", serde_json::to_string_pretty(&list)?);
-    } else {
-        for m in packages {
-            let contact = m
-                .contact
-                .as_deref()
-                .map(|c| format!(" <{c}>"))
-                .unwrap_or_default();
-            println!(
-                "{}  by {}{contact}, {}  ({})",
-                m.name, m.author, m.license, m.manifest
-            );
-            println!(
-                "    import: {}",
-                if m.imports.is_empty() {
-                    "-".to_string()
-                } else {
-                    m.imports.join(", ")
-                }
-            );
-            println!(
-                "    export: {}",
-                if m.exports.is_empty() {
-                    "-".to_string()
-                } else {
-                    m.exports.join(", ")
-                }
-            );
-            match library(m) {
-                Some((file, Ok((handles, imports)))) => {
-                    println!("    library: {file}, handles: {}", handles.join(", "));
-                    if !imports.is_empty() {
-                        println!("    resolved: {}", imports.join(", "));
-                    }
-                }
-                Some((file, Err(_))) => println!("    library: {file}, not loaded (above)"),
-                None => {}
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&crate::packages::report_json())?
+        );
+        return Ok(());
+    }
+    for m in crate::resources::packages() {
+        let contact = m
+            .contact
+            .as_deref()
+            .map(|c| format!(" <{c}>"))
+            .unwrap_or_default();
+        println!(
+            "{}  by {}{contact}, {}  ({})",
+            m.name, m.author, m.license, m.manifest
+        );
+        println!(
+            "    import: {}",
+            if m.imports.is_empty() {
+                "-".to_string()
+            } else {
+                m.imports.join(", ")
             }
-            for d in &m.demos {
-                let narrates = d.narrates.as_ref().map(|p| format!(" (for {p})"));
-                println!(
-                    "    demo {}{}: {}, {} + {}",
-                    d.key,
-                    narrates.unwrap_or_default(),
-                    d.title,
-                    d.timeline,
-                    d.audio
-                );
+        );
+        println!(
+            "    export: {}",
+            if m.exports.is_empty() {
+                "-".to_string()
+            } else {
+                m.exports.join(", ")
             }
-            for s in &m.series {
-                println!(
-                    "    series {}: {}, parts {}",
-                    s.key,
-                    s.title_in("en"),
-                    s.parts.join(" -> ")
-                );
+        );
+        match crate::packages::library_report(m) {
+            Some((file, Ok((handles, imports)))) => {
+                println!("    library: {file}, handles: {}", handles.join(", "));
+                if !imports.is_empty() {
+                    println!("    resolved: {}", imports.join(", "));
+                }
             }
-            field_lines(m);
+            Some((file, Err(_))) => println!("    library: {file}, not loaded (above)"),
+            None => {}
         }
+        for d in &m.demos {
+            let narrates = d.narrates.as_ref().map(|p| format!(" (for {p})"));
+            println!(
+                "    demo {}{}: {}, {} + {}",
+                d.key,
+                narrates.unwrap_or_default(),
+                d.title,
+                d.timeline,
+                d.audio
+            );
+        }
+        for s in &m.series {
+            println!(
+                "    series {}: {}, parts {}",
+                s.key,
+                s.title_in("en"),
+                s.parts.join(" -> ")
+            );
+        }
+        field_lines(m);
     }
     Ok(())
 }

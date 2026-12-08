@@ -162,12 +162,51 @@ fn mount() -> Result<Registry> {
         }
         add_timelines(&mut timelines, package, &resources)?;
     }
+    remember_sources(&resources);
     Ok(Registry {
         packages,
         resources,
         shaders,
         timelines,
     })
+}
+
+/// The source of every editable resource as the run read it, hashed: an in-place editor write changes a hard
+/// linked built file and its source together, so bytes alone cannot tell an edit; the hash recorded here can.
+static SOURCE_HASHES: std::sync::Mutex<Vec<(String, u64)>> = std::sync::Mutex::new(Vec::new());
+
+/// Whether `source` is editable content, which an explicit `reload` reads again.
+fn editable(source: &str) -> bool {
+    [".wgsl", ".ftl", ".lam", ".toml"]
+        .iter()
+        .any(|extension| source.ends_with(extension))
+}
+
+/// Hashes the source of every editable resource now (the loader calls this once, after mounting), so a later
+/// edit is seen even when the source and its hard-linked built file changed together.
+fn remember_sources(resources: &[Resource]) {
+    if sources_dir().is_none() {
+        return;
+    }
+    let mut hashes = SOURCE_HASHES.lock().unwrap_or_else(|e| e.into_inner());
+    hashes.clear();
+    for resource in resources {
+        if resource.decl.built || !editable(&resource.decl.source) {
+            continue;
+        }
+        let Ok(bytes) = std::fs::read(root().join(&resource.decl.source)) else {
+            continue;
+        };
+        hashes.push((resource.decl.id.clone(), hash(&bytes)));
+    }
+}
+
+/// A stable hash of a resource's source.
+fn hash(bytes: &[u8]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    bytes.hash(&mut hasher);
+    hasher.finish()
 }
 
 /// Adds `package`'s demos to the demos of the packages they narrate: its own, or the one each names with `for`.
@@ -568,6 +607,79 @@ pub fn reload_changed() -> Vec<String> {
         GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
     changed
+}
+
+/// An editable resource whose source differs from what the run reads now: its id, source path, and new bytes.
+pub struct Content {
+    pub id: String,
+    pub source: String,
+    pub bytes: Vec<u8>,
+}
+
+/// The editable resources (WGSL, Fluent, Lamlet, TOML) whose source differs from what the run reads now, and
+/// the files that could not be read. Nothing is committed or leaked: `commit_content` publishes them.
+pub fn content_candidates() -> (Vec<Content>, Vec<String>) {
+    let (mut content, mut errors) = (Vec::new(), Vec::new());
+    if sources_dir().is_none() {
+        return (content, errors);
+    }
+    for resource in all() {
+        if resource.decl.built || !editable(&resource.decl.source) {
+            continue;
+        }
+        let path = root().join(&resource.decl.source);
+        match std::fs::read(&path) {
+            Ok(bytes) if std::str::from_utf8(&bytes).is_ok() => {
+                let remembered = SOURCE_HASHES
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .iter()
+                    .find(|(id, _)| *id == resource.decl.id)
+                    .map(|(_, hash)| *hash);
+                if remembered == Some(hash(&bytes)) {
+                    continue;
+                }
+                content.push(Content {
+                    id: resource.decl.id.clone(),
+                    source: resource.decl.source.clone(),
+                    bytes,
+                });
+            }
+            Ok(_) => errors.push(format!(
+                "{}: {} is not UTF-8",
+                resource.decl.id, resource.decl.source
+            )),
+            Err(e) => errors.push(format!(
+                "{}: read {}: {e}",
+                resource.decl.id, resource.decl.source
+            )),
+        }
+    }
+    (content, errors)
+}
+
+/// Publishes content candidates (their bytes live for the run), bumps the resources' generation, and returns the
+/// ids. Only content that changed is read or leaked, so a reload with no edits changes nothing.
+pub fn commit_content(content: Vec<Content>) -> Vec<String> {
+    if content.is_empty() {
+        return Vec::new();
+    }
+    let mut ids = Vec::new();
+    {
+        let mut reloaded = RELOADED.lock().unwrap_or_else(|e| e.into_inner());
+        for candidate in content {
+            let source_hash = hash(&candidate.bytes);
+            let bytes: &'static [u8] = Box::leak(candidate.bytes.into_boxed_slice());
+            reloaded.retain(|(id, _)| *id != candidate.id);
+            let mut hashes = SOURCE_HASHES.lock().unwrap_or_else(|e| e.into_inner());
+            hashes.retain(|(id, _)| *id != candidate.id);
+            hashes.push((candidate.id.clone(), source_hash));
+            reloaded.push((candidate.id.clone(), bytes));
+            ids.push(candidate.id);
+        }
+    }
+    GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    ids
 }
 
 /// A resource's processed bytes, read by `Resource::load`.

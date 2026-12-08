@@ -82,6 +82,8 @@ pub mod resources;
 /// The environment's encoding, which the resource pipeline builds with.
 pub mod rgb9e5;
 pub mod rich_text;
+/// The JSON-RPC session interface (`render-lab rpc`): one offscreen viewer kept alive between calls.
+pub mod rpc;
 pub mod scene;
 pub mod script;
 pub mod shader_data;

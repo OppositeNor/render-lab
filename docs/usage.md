@@ -79,6 +79,45 @@ command takes `--package PACKAGE` (default: the first one listed):
 cargo run --release -- --package o3de_lighting selftest --report o3de.json   # the port against its CPU mirror, frames, sources
 ```
 
+## Driving the lab from another program (`render-lab rpc`)
+
+`render-lab rpc` speaks newline-delimited JSON-RPC 2.0 on stdin/stdout and keeps one offscreen viewer alive between
+calls: open a demonstration once, set its values and camera, step frames, read images and inspected resources, query
+the frame graph and GPU times, reload edited content, and run experiments and self-tests as jobs. Logs go to stderr;
+`describe` lists every method with its parameters and result as JSON Schemas. The interface is generic: it takes
+package, investigation, demonstration, and value names as strings and reads what is installed at run time.
+
+```bash
+printf '%s\n' \
+  '{"jsonrpc":"2.0","id":1,"method":"describe"}' \
+  '{"jsonrpc":"2.0","id":2,"method":"open","params":{"package":"o3de_lighting:o3de/lighting","demo":"room"}}' \
+  '{"jsonrpc":"2.0","id":3,"method":"step","params":{"frames":16}}' \
+  '{"jsonrpc":"2.0","id":4,"method":"read","params":{"target":"viewport","maxSide":800}}' |
+  cargo run --release -- rpc
+```
+
+- **Methods:** `describe`, `investigations`, `packages` (what `--list` and `packages --json` show), `open`, `step`,
+  `read`, `values.list`, `values.set`, `camera.get`, `camera.set`, `graph` (as `graph --json`), `perf` (GPU time per
+  pass), `reload`, `experiment`, `selftest`, `job.status`, `job.cancel`.
+- **`read`** returns a base64 PNG or raw RGBA of the whole `frame`, the `viewport`, a named `view:<name>`, or the
+  inspector's image of `<node>.<resource>` after that node; `maxSide` downscales it. `rect` is in the source
+  frame's pixels, `frame` counts the frames the session has drawn (16 after `open`'s settle), and reading an
+  inspector image advances it by two. `open` settles the scene as the snapshot pages do, so `read` after `open` is the frame
+  `home --snapshot --page viewer:<demo>` draws with the session's fixed settings (English, the default layout): a
+  snapshot taken under a custom settings file draws that file's layout and language instead. A
+  `viewer:<demo>?<key>=<value>&…` page sets the same values through the dock's own path, for comparing.
+- **`reload`** re-cooks the checkout's packages and reads edited **shaders, text, scripts, and scenes** again,
+  reopening the current demonstration with its values and camera kept. A broken edit is reported and the last good
+  content keeps running. Package manifests, package code, `params.toml`/`demos/`, tagged WGSL values and struct
+  layouts, `shading.toml`, and the environment/teapot/terrain decodes still need a restart.
+- **`experiment` and `selftest`** run as child processes and answer a job id at once; `job.progress` and
+  `job.finished` notifications report them, `job.status` carries their result (the self-test's report, the
+  experiment's manifest and results), and `job.cancel` ends a run (the child's process group on Unix; on Windows
+  the child alone, so a grandchild can outlive it). One GPU job runs at a time: while one does, drawing and loading
+  methods answer `busy`. Their results go under `build/rpc/` unless a folder is named.
+- **Checks:** `python3 tools/rpc_check.py --all` (GPU) drives a session and compares its frames with the CLI's own
+  stills; `tools/rpc_check.py --phase session|values|inspect|reload|jobs` runs one phase.
+
 ## Narrated videos
 
 An investigation's narrated video is built by [`tools/video`](../tools/video/README.md) from its storyboard:

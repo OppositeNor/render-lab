@@ -38,7 +38,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 mod clips;
 mod math;
@@ -1016,10 +1016,22 @@ pub fn set_strict(strict: bool) {
     STRICT.store(strict, Ordering::Relaxed);
 }
 
+/// How many content reloads have asked the scripts to be read again (a generation each thread's cache checks).
+static GENERATION: AtomicU64 = AtomicU64::new(0);
+
+/// Each investigation's runtime on this thread, with the generation it was loaded at.
+type Runtimes = BTreeMap<String, (u64, Result<Option<Runtime>, String>)>;
+
 thread_local! {
-    /// Each investigation's runtime on this thread, by its path: None when it has no scripts, an error when they
-    /// did not check.
-    static RUNTIMES: RefCell<BTreeMap<String, Result<Option<Runtime>, String>>> = const { RefCell::new(BTreeMap::new()) };
+    /// Each investigation's runtime on this thread, by its path, with the generation it was loaded at: None when
+    /// it has no scripts, an error when they did not check.
+    static RUNTIMES: RefCell<Runtimes> = const { RefCell::new(BTreeMap::new()) };
+}
+
+/// Asks every thread to read its scripts again on their next use (the RPC session's `reload`); each thread
+/// reloads its own runtime when it draws next.
+pub fn reload() {
+    GENERATION.fetch_add(1, Ordering::Relaxed);
 }
 
 /// Runs `f` with the current investigation's runtime, loading it the first time; None when it has no scripts
@@ -1030,24 +1042,38 @@ fn with_runtime<R>(f: impl FnOnce(&mut Runtime) -> R) -> Result<Option<R>, Strin
     if investigation.package().is_none_or(|p| p == "render_lab") {
         return Ok(None);
     }
+    let generation = GENERATION.load(Ordering::Relaxed);
     RUNTIMES.with(|all| {
         let mut all = all.borrow_mut();
         let entry = all.entry(investigation.path()).or_insert_with(|| {
             let loaded = Runtime::load(investigation);
-            if let Err(e) = &loaded {
-                if STRICT.load(Ordering::Relaxed) {
-                    panic!("the scripts of {}: {e}", investigation.path());
-                }
-                eprintln!("the scripts of {}: {e}", investigation.path());
-            }
-            loaded
+            report_load(investigation, &loaded);
+            (generation, loaded)
         });
-        match entry {
+        if entry.0 != generation {
+            let loaded = Runtime::load(investigation);
+            report_load(investigation, &loaded);
+            *entry = (generation, loaded);
+        }
+        match &mut entry.1 {
             Ok(Some(runtime)) => Ok(Some(f(runtime))),
             Ok(None) => Ok(None),
             Err(e) => Err(e.clone()),
         }
     })
+}
+
+/// A runtime that did not check: a strict run (a recording, a selftest) fails, the viewer reports it once.
+fn report_load(
+    investigation: &'static dyn crate::investigation::Investigation,
+    loaded: &Result<Option<Runtime>, String>,
+) {
+    if let Err(e) = loaded {
+        if STRICT.load(Ordering::Relaxed) {
+            panic!("the scripts of {}: {e}", investigation.path());
+        }
+        eprintln!("the scripts of {}: {e}", investigation.path());
+    }
 }
 
 /// Checks the current investigation's scripts now (a selftest, `render-lab script check`): the error when they do

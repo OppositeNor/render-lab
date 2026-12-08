@@ -641,5 +641,59 @@ pub fn component(entry: &Entry, key: &str) -> usize {
     entry.components.iter().position(|c| *c == key).unwrap_or(0)
 }
 
+/// A channel outside its declared range: the key, its value, and the range it should be in.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OutOfRange {
+    pub key: String,
+    pub value: f32,
+    pub range: (f32, f32),
+}
+
+/// Checks one resolved channel against its entry's declared range. A wrapping entry (a yaw) is normalised into
+/// its range; any other outside it is an error. A channel without a declared range passes.
+pub fn channel(key: &str, value: f32) -> Result<f32, OutOfRange> {
+    let Some(entry) = entry(key) else {
+        return Ok(value);
+    };
+    let Some(range) = entry.range_of(component(entry, key)) else {
+        return Ok(value);
+    };
+    if entry.wrap {
+        let span = range.1 - range.0;
+        if span > 0.0 {
+            return Ok(range.0 + (value - range.0).rem_euclid(span));
+        }
+    }
+    if value < range.0 || value > range.1 {
+        return Err(OutOfRange {
+            key: key.to_string(),
+            value,
+            range,
+        });
+    }
+    Ok(value)
+}
+
+/// Whether `name` names a value: a whole one, a component, a camera channel, a view's, a clip's progress, or
+/// a movable object's.
+pub fn known(name: &str) -> bool {
+    entry(name).is_some()
+        || investigation::current().param_default(name).is_some()
+        || crate::shot::view_key(name).is_some()
+        || name.starts_with(crate::clip::PROGRESS)
+        || crate::entity::is_key(name)
+}
+
+/// The entries as the `values --json` report: what `render-lab rpc`'s `values.list` returns.
+pub fn json(entries: &[&Entry]) -> Vec<serde_json::Value> {
+    entries
+        .iter()
+        .map(|e| {
+            serde_json::json!({"key": e.key, "type": e.ty.name(), "default": e.default.map(|v| v.components()), "range": e.range.map(|r| [r.0, r.1]), "componentRanges": e.component_ranges.iter().map(|r| [r.0, r.1]).collect::<Vec<_>>(),
+                "step": e.step, "unit": format!("{:?}", e.unit), "wrap": e.wrap, "labels": e.labels, "text": e.text.map(|_| e.label_text()), "doc": e.doc, "engine": e.engine, "help": e.help.map(|_| e.help_text()), "components": e.components, "choices": e.choices.map(|c| c.options.iter().map(|o| o.name).collect::<Vec<_>>())})
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests;
