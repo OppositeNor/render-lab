@@ -8,8 +8,13 @@ English | [简体中文](README.zh-CN.md)
   <img src="media/o3de-attenuation-radius.jpg" alt="O3DE's simple point light: its irradiance across the study room as a heat map, fading to zero at the attenuation radius, beside the falloff formula and its values" width="100%">
 </p>
 
-A lab for rendering demonstrations and experiments, organised as **investigations of game-engine features**. Each
-investigation rebuilds parts of one engine feature on prepared data and shows the data involved, step by step, in an
+A lab where **AI coding agents investigate rendering algorithms, reimplement them, and demonstrate them**. Give an
+agent a game engine's source or a paper, and it follows the lab's skills from start to finish. It researches the
+feature in the code or the method in the paper, reimplements it in WGSL with a CPU mirror that checks its passes, and
+builds an interactive demonstration and a narrated video that show the data step by step. Every claim is traced back to
+a line of the engine's source or a passage of the paper.
+
+Each such **investigation** rebuilds one engine feature or one paper's method on prepared data. It runs in the lab's
 interactive viewer and in narrated videos that the lab records frame by frame.
 
 > [!WARNING]
@@ -28,10 +33,56 @@ It uses **wgpu 30.0.1** on Vulkan (or, where wgpu picks them, Direct3D 12 on Win
   <img src="media/o3de-ggx-specular.jpg" alt="O3DE's GGX specular: a metallic sphere with its N, L, V, and H vectors and specular lobe, beside the D, G, and F formulas and their values" width="49%">
 </p>
 
+## Investigating with AI agents
+
+The repository is set up for coding agents. [`AGENTS.md`](AGENTS.md) holds the rules every agent follows, and the
+skills in [`.agents/skills/`](.agents/skills) (the Agent Skills layout, linked from `.claude/skills/` for Claude Code)
+guide each kind of task through its steps. One request takes an agent through the whole investigation:
+
+1. **Research.** For an engine, the agent reads the feature in the engine's source at a recorded commit and writes a
+   source index that maps each step to its file and line. For a paper, it reads the contributions, the related work,
+   and the method, and when the authors' code is available, checks it against the paper and records each divergence.
+2. **Reimplementation.** It ports the feature's passes to WGSL, together with a CPU mirror and a self-test that compare
+   them, and declares the frame as a render graph whose reads and writes are checked against the shaders.
+3. **Demonstration.** It builds interactive demonstrations with values to tune, a frame graph to inspect, and
+   experiments to measure. It also writes a narrated story in English and Chinese, with animations cued to the
+   narration's words, formulas worked on a math canvas, and a quiz.
+4. **Review and validation.** It fact-checks the narration against the source, builds without warnings, runs the
+   tests and the frame identity check, and looks at offscreen renders of what it changed.
+
+| Skill | Guides |
+|---|---|
+| `new-investigation` | A new investigation, a port to WGSL, its demonstrations, and the precision standard its claims meet |
+| `new-story`, `new-story-engine`, `new-story-paper` | The narrated story: outline, sentences, cues, reviews, and both editions |
+| `render-graph` | A frame's passes and resources, the inspector, and the frame graph |
+| `render-lab-math` | Math scenes: formulas, plots, tables, and graphs on the canvas |
+| `render-lab-lamlet` | Storyboards and live scripts in Lamlet |
+| `experiments` | Comparisons, sweeps, ablations, and measurements of quality and cost |
+| `knowledge-graph` | The prerequisites a story needs and its audience |
+| `packages` | Manifests, resources, libraries, and loading |
+
+To start an investigation of an engine's feature, ask an agent:
+
+```text
+Please investigate on <investigation-topic>, for <engine-name>. The source of the engine is at <engine-source-path>.
+Please utilize <source-index-utility-name> for indexing code.   (optional)
+```
+
+Only engines whose license allows publishing derived code belong in the public repository; see `AGENTS.md`.
+
+To investigate a paper:
+
+```text
+Please investigate on <paper-title>. The paper is at <pdf-path>. Its source code is at <code-path>.   (optional)
+```
+
+The paper's story is told in six kinds of chapter, from the introduction and the related work to experiments run on
+your machine and the references.
+
 ## What this repository contains
 
 The shared lab (the homepage, the settings, and the code an investigation builds on) and the investigations of engines
-whose license allows publishing code derived from them:
+whose license allows publishing code derived from them, and of papers:
 
 - **Open 3D Engine: Lighting model** ([`packages/o3de_lighting/src/o3de/lighting`](packages/o3de_lighting/src/o3de/lighting/README.md)). How O3DE 26.05's Atom
   renderer lights a frame, with its shader code ported to WGSL and run as its default pipeline does: the depth
@@ -78,35 +129,6 @@ cargo run --release
 
 The homepage's **Play** opens installed investigations; **Config** sets the language, theme, volumes, and display options.
 See [Using Render Lab](docs/usage.md) for the controls.
-
-## Working with AI agents
-
-The repository includes skills written for AI coding agents, in [`.agents/skills/`](.agents/skills) (the Agent Skills
-layout, linked from `.claude/skills/` for Claude Code), with the rules every agent follows in [`AGENTS.md`](AGENTS.md).
-Each skill guides one kind of task: `new-investigation`, `new-story` (with `new-story-engine` and `new-story-paper`;
-it also holds how every explanation is written), `packages`, `render-graph`, `knowledge-graph`, `experiments`, and `render-lab-lamlet`.
-
-To start a new investigation, ask an agent:
-
-```text
-Please investigate on <investigation-topic>, for <engine-name>. The source of the engine is at <engine-source-path>.
-Please utilize <source-index-utility-name> for indexing code.   (optional)
-```
-
-The agent loads `new-investigation` (and `new-story` for the narrated video) and follows its pipeline: research in the
-engine's source, the package and its WGSL port, review, and validation. Only engines whose license allows publishing
-derived code belong in the public repository; see `AGENTS.md`.
-
-To investigate a paper instead:
-
-```text
-Please investigate on <paper-title>. The paper is at <pdf-path>. Its source code is at <code-path>.   (optional)
-```
-
-The agent loads `new-story-paper` with `new-story` and `new-investigation`: it reads the paper (its contributions, its
-related work, its method), checks the authors' code against it when there is one, implements the method as the paper
-describes it, and tells it in six kinds of chapter, from the introduction to the experiments run on your machine and
-the references.
 
 ## Documentation
 

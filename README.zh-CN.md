@@ -8,8 +8,12 @@
   <img src="media/o3de-attenuation-radius.jpg" alt="O3DE 的 simple point light：它在书房中的辐照度以热力图显示，在衰减半径处降为零，旁边是衰减公式及其数值" width="100%">
 </p>
 
-一个用于渲染演示与实验的实验室，按**游戏引擎功能的研究**（investigation）组织。每项研究在预先准备的数据上重建某个引擎功能的一部分，
-并逐步展示其中涉及的数据：既在交互式查看器中，也在实验室逐帧录制的旁白视频中。
+一个让 **AI 编程智能体研究、重新实现并演示渲染算法**的实验室。把游戏引擎的源码或一篇论文交给智能体，它就按实验室的技能从头做到尾：
+在代码中研究功能，或在论文中研究方法；用 WGSL 重新实现它，并配上核对各个 pass 的 CPU 镜像；再制作交互式演示和旁白视频，逐步展示其中的数据。
+每一条论断都能追溯到引擎源码的某一行或论文的某一段。
+
+每项这样的**研究**（investigation）在预先准备的数据上重建一个引擎功能或一篇论文的方法，
+既在实验室的交互式查看器中运行，也在实验室逐帧录制的旁白视频中呈现。
 
 > [!WARNING]
 > Render Lab 仍处于非常早期的开发阶段。它的 API 与格式（`Investigation` trait、包清单、故事板与脚本的词汇、命令行）
@@ -26,9 +30,49 @@
   <img src="media/o3de-ggx-specular.jpg" alt="O3DE 的 GGX 高光：一个金属球及其 N、L、V、H 向量和高光波瓣，旁边是 D、G、F 公式及其数值" width="49%">
 </p>
 
+## 用 AI 智能体做研究
+
+仓库是为编程智能体准备的。[`AGENTS.md`](AGENTS.md) 是所有智能体遵循的规则，[`.agents/skills/`](.agents/skills) 中的技能
+（Agent Skills 布局，Claude Code 通过 `.claude/skills/` 中的链接使用）逐步指导每一类任务。一个请求就能让智能体完成整项研究：
+
+1. **研究。** 对引擎，智能体在记录下的提交上阅读该功能的源码，并写出源码索引，把每一步对应到文件和行号。对论文，它阅读贡献、
+   相关工作和方法；有作者代码时，逐步核对代码与论文，并记录每一处分歧。
+2. **重新实现。** 它把功能的各个 pass 移植到 WGSL，配上 CPU 镜像和比较两者的自检，并把一帧声明为渲染图，其读写与着色器相互核对。
+3. **演示。** 它制作交互式演示：可调的数值、可检查的帧图和可测量的实验。它还用中英文写出旁白故事：动画按旁白的字词触发，
+   公式在数学画布上逐步推演，最后附上测验。
+4. **审查与验证。** 它对照源码核实旁白，确保构建没有警告，运行测试和帧一致性检查，并查看它所改动内容的离屏渲染。
+
+| 技能 | 指导 |
+|---|---|
+| `new-investigation` | 新研究、移植到 WGSL、它的演示，以及其论断要达到的精度标准 |
+| `new-story`、`new-story-engine`、`new-story-paper` | 旁白故事：大纲、句子、提示（cue）、审查和两种语言版本 |
+| `render-graph` | 一帧的 pass 与资源、检查器和帧图 |
+| `render-lab-math` | 数学场景：画布上的公式、函数图、表格和图 |
+| `render-lab-lamlet` | Lamlet 写的分镜和实时脚本 |
+| `experiments` | 对比、参数扫描、消融，以及质量与开销的测量 |
+| `knowledge-graph` | 故事需要的前置知识和它的观众 |
+| `packages` | 清单、资源、库和加载 |
+
+研究某个引擎的功能时，可以这样告诉智能体：
+
+```text
+Please investigate on <investigation-topic>, for <engine-name>. The source of the engine is at <engine-source-path>.
+Please utilize <source-index-utility-name> for indexing code.   (optional)
+```
+
+只有许可证允许发布衍生代码的引擎才能放入公开仓库，详见 `AGENTS.md`。
+
+研究一篇论文时：
+
+```text
+Please investigate on <paper-title>. The paper is at <pdf-path>. Its source code is at <code-path>.   (optional)
+```
+
+论文的故事用六类章节讲述，从引言和相关工作，到在你的机器上运行的实验和参考文献。
+
 ## 仓库内容
 
-共享的实验室（主页、设置，以及研究所依赖的代码），以及那些许可证允许发布其衍生代码的引擎的研究：
+共享的实验室（主页、设置，以及研究所依赖的代码），以及那些许可证允许发布其衍生代码的引擎的研究和论文的研究：
 
 - **Open 3D Engine：光照模型**（[`packages/o3de_lighting/src/o3de/lighting`](packages/o3de_lighting/src/o3de/lighting/README.zh-CN.md)）。O3DE 26.05 的 Atom 渲染器如何照亮
   一帧，其着色器代码已移植到 WGSL，并按默认管线的方式运行：depth pre-pass、分块光源剔除、太阳的级联阴影及其屏幕空间缓冲、forward pass
@@ -63,31 +107,6 @@ cargo run --release
 ```
 
 主页的**开始**打开已安装的研究，**设置**调整语言、主题、音量和显示选项。详细操作见[使用 Render Lab](docs/usage.zh-CN.md)。
-
-## 与 AI 智能体协作
-
-仓库包含为 AI 编程智能体编写的技能（skills），位于 [`.agents/skills/`](.agents/skills)（Agent Skills 布局，Claude Code
-通过 `.claude/skills/` 中的链接使用），所有智能体遵循的规则见 [`AGENTS.md`](AGENTS.md)。每个技能指导一类任务：
-`new-investigation`、`new-story`（及 `new-story-engine` 和 `new-story-paper`，它也说明每段讲解该怎样写）、`packages`、`render-graph`、`knowledge-graph`、`experiments` 和 `render-lab-lamlet`。
-
-开始一项新研究时，可以这样告诉智能体：
-
-```text
-Please investigate on <investigation-topic>, for <engine-name>. The source of the engine is at <engine-source-path>.
-Please utilize <source-index-utility-name> for indexing code.   (optional)
-```
-
-智能体会加载 `new-investigation`（制作讲解视频时还有 `new-story`）并按其流程进行：研究引擎源码、创建包并将着色器移植到
-WGSL、审查和验证。只有许可证允许发布衍生代码的引擎才能放入公开仓库，详见 `AGENTS.md`。
-
-研究一篇论文时：
-
-```text
-Please investigate on <paper-title>. The paper is at <pdf-path>. Its source code is at <code-path>.   (optional)
-```
-
-智能体会加载 `new-story-paper`、`new-story` 和 `new-investigation`：阅读论文（贡献、相关工作、方法），有作者代码时逐步核对代码与论文，
-按论文的描述实现方法，并用六类章节讲述它，从引言到在你的机器上运行的实验和参考文献。
 
 ## 文档
 
