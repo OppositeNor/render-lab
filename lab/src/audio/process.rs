@@ -51,7 +51,7 @@ mod windows {
     use std::io;
     use std::mem::size_of;
     use std::os::windows::ffi::OsStrExt;
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
     use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
     use windows_sys::Win32::System::JobObjects::{
         AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
@@ -140,6 +140,19 @@ mod windows {
 
     /// Starts `program` suspended in a job with kill-on-close; the job, once returned, owns the whole tree.
     fn in_job(program: &Path, args: &[OsString]) -> io::Result<Player> {
+        // Resolved first: `CreateProcessW` searches the current directory before `PATH`, which `Command` never did,
+        // and a planted `ffplay.exe` there must not run.
+        let program = resolve_program(program)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "the player was not found"))?;
+        // A batch launcher runs through cmd.exe, which splits its arguments by cmd's rules, not the C runtime's:
+        // `Command` knows them, so the player is started by the fallback; a job here would need the same rules.
+        if is_batch(&program) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "a batch launcher",
+            ));
+        }
+        let program_wide: Vec<u16> = program.as_os_str().encode_wide().chain([0]).collect();
         // The job comes first: the child is assigned while suspended, so nothing it starts can escape it.
         // SAFETY: no attributes are wanted, and an unnamed job takes no name.
         let job = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
@@ -163,15 +176,15 @@ mod windows {
             unsafe { CloseHandle(job) };
             return Err(e);
         }
-        let mut line = command_line(program, args);
+        let mut line = command_line(&program, args);
         let mut startup: STARTUPINFOW = unsafe { std::mem::zeroed() };
         startup.cb = size_of::<STARTUPINFOW>() as u32;
         let mut process: PROCESS_INFORMATION = unsafe { std::mem::zeroed() };
-        // SAFETY: `line` is a NUL-terminated command line that outlives the call, and the other pointers are null
-        // or live structures, as `CreateProcessW` takes them.
+        // SAFETY: `program_wide` is the NUL-terminated path, `line` a NUL-terminated command line, both outliving the
+        // call, and the other pointers are null or live structures, as `CreateProcessW` takes them.
         let started = unsafe {
             CreateProcessW(
-                std::ptr::null(),
+                program_wide.as_ptr(),
                 line.as_mut_ptr(),
                 std::ptr::null(),
                 std::ptr::null(),
@@ -242,8 +255,55 @@ mod windows {
         })
     }
 
-    /// The command line `CreateProcessW` takes: the program is its first token, so a bare `ffplay` is still looked up
-    /// on `PATH` (a program name given as the application name is not).
+    /// `program` as `std::process::Command` would start it: a path with a directory is used as given (with `.exe`
+    /// tried first when it has no extension), and a bare name is looked up in the executable's directory, the system
+    /// directories, and `PATH` — never the current directory, which `CreateProcessW` searches before `PATH`.
+    fn resolve_program(program: &Path) -> Option<PathBuf> {
+        let name = program.file_name()?;
+        let has_dot = name.to_string_lossy().contains('.');
+        if !program.parent().is_none_or(|p| p.as_os_str().is_empty()) {
+            if has_dot {
+                return Some(program.to_path_buf());
+            }
+            let exe = program.with_extension("exe");
+            return Some(if exe.is_file() {
+                exe
+            } else {
+                program.to_path_buf()
+            });
+        }
+        let mut name = program.to_path_buf();
+        if !has_dot {
+            name.set_extension("exe");
+        }
+        let mut dirs: Vec<PathBuf> = Vec::new();
+        if let Ok(exe) = std::env::current_exe()
+            && let Some(dir) = exe.parent()
+        {
+            dirs.push(dir.to_path_buf());
+        }
+        if let Some(root) = std::env::var_os("SystemRoot") {
+            dirs.push(Path::new(&root).join("System32"));
+            dirs.push(PathBuf::from(&root));
+        }
+        if let Some(path) = std::env::var_os("PATH") {
+            dirs.extend(std::env::split_paths(&path).filter(|p| !p.as_os_str().is_empty()));
+        }
+        dirs.into_iter().find_map(|dir| {
+            let found = dir.join(&name);
+            found.is_file().then_some(found)
+        })
+    }
+
+    /// Whether `program` is a batch launcher, which `CreateProcessW` cannot start directly.
+    fn is_batch(program: &Path) -> bool {
+        program
+            .extension()
+            .and_then(OsStr::to_str)
+            .is_some_and(|e| e.eq_ignore_ascii_case("bat") || e.eq_ignore_ascii_case("cmd"))
+    }
+
+    /// The command line `CreateProcessW` takes: the resolved program first, then its arguments.
     fn command_line(program: &Path, args: &[OsString]) -> Vec<u16> {
         let mut line = Vec::new();
         push_quoted(&mut line, program.as_os_str());
@@ -294,6 +354,19 @@ mod windows {
     mod tests {
         use super::*;
         use std::time::{Duration, Instant};
+
+        #[test]
+        fn a_program_with_a_path_is_taken_as_it_is() {
+            let exe = std::env::current_exe().expect("the test executable");
+            assert_eq!(resolve_program(&exe), Some(exe));
+        }
+
+        #[test]
+        fn a_batch_launcher_is_told_from_an_executable() {
+            assert!(is_batch(Path::new("ffplay.cmd")));
+            assert!(is_batch(Path::new(r"C:\tools\ffplay.BAT")));
+            assert!(!is_batch(Path::new("ffplay.exe")));
+        }
 
         #[test]
         fn a_command_line_quotes_what_create_process_splits() {
