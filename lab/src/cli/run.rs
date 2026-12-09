@@ -123,7 +123,7 @@ fn selftest(
     let passed = chosen.selftest(&investigation::SelftestOptions {
         report: report.clone(),
         timeline,
-        ffmpeg: ffmpeg.unwrap_or_else(|| record::default_ffmpeg(manifest_dir)),
+        ffmpeg: ffmpeg.unwrap_or_else(|| media::ffmpeg(manifest_dir)),
         work_dir,
     })?;
     if !passed {
@@ -167,7 +167,7 @@ fn render(command: Command, manifest_dir: &Path) -> Result<()> {
     let options = record::RecordOptions {
         timeline,
         output,
-        ffmpeg: ffmpeg.unwrap_or_else(|| record::default_ffmpeg(manifest_dir)),
+        ffmpeg: ffmpeg.unwrap_or_else(|| media::ffmpeg(manifest_dir)),
         codec,
         crf,
         preset,

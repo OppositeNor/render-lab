@@ -10,7 +10,7 @@ use crate::home;
 use crate::investigation::Investigation;
 use crate::investigations;
 use crate::text::DEFAULT_UI_SCALE;
-use crate::{investigation, layout, record, shaders, viewer};
+use crate::{investigation, layout, media, record, shaders, viewer};
 use anyhow::{Context, Result, bail};
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 use std::path::{Path, PathBuf};
