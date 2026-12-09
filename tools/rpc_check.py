@@ -7,10 +7,10 @@ The checks need the release binary built (`target/release/render-lab`) and a GPU
 binary's `home --snapshot` pages, decoded to pixels (as `tools/frame_identity.py` does). A phase's checks print
 `ok` lines and the run fails on the first mismatch.
 
-Phases:
-- `session`: `open`/`step`/`read` draw the same frame as `viewer:<demo>`, and the viewport and error paths are
-  what the interface says;
-- `values`, `inspect`, `reload`, `jobs`: added as the interface grows (they need the phases before them).
+Phases: `session` (`open`/`step`/`read` draw the same frame as `viewer:<demo>`, and the viewport and error paths),
+`values` (the dock's path and the camera), `inspect` (graph, perf, the inspector, raw and downscaled reads),
+`reload` (shader/text/scene/script edits, broken and restored) and `jobs` (experiment/self-test progress, results,
+cancellation, busy). `--all` runs them in order.
 
 Every check is generic: the investigation, its demonstrations, and the values are read from the binary's own
 `investigations`/`packages`/`values` answers. Only the reload phase edits the lab's own public English text table
@@ -36,6 +36,7 @@ import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any, NoReturn
 
 import numpy as np
 from PIL import Image
@@ -43,12 +44,15 @@ from PIL import Image
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_BINARY = ROOT / "target" / "release" / "render-lab"
 
+# One JSON-RPC message or report object.
+Json = dict[str, Any]
+
 
 class CheckError(RuntimeError):
     """A check did not hold."""
 
 
-def fail(message: str) -> None:
+def fail(message: str) -> NoReturn:
     raise CheckError(message)
 
 
@@ -65,10 +69,10 @@ class Client:
     timeout: float = 300.0
     config_dir: Path = field(init=False)
     process: subprocess.Popen[str] = field(init=False)
-    lines: "queue.Queue[dict | None]" = field(init=False)
+    lines: "queue.Queue[Json | None]" = field(init=False)
     stderr: list[str] = field(init=False, default_factory=list)
     next_id: int = field(init=False, default=1)
-    notifications: list[dict] = field(init=False, default_factory=list)
+    notifications: list[Json] = field(init=False, default_factory=list)
 
     def __post_init__(self) -> None:
         self.config_dir = Path(tempfile.mkdtemp(prefix="render-lab-rpc-config-"))
@@ -104,14 +108,14 @@ class Client:
         for line in self.process.stderr:
             self.stderr.append(line.rstrip())
 
-    def raw(self, message: str) -> dict:
+    def raw(self, message: str) -> Json:
         """Writes a raw line, then reads the next message (an error or a notification)."""
         assert self.process.stdin is not None
         self.process.stdin.write(message + "\n")
         self.process.stdin.flush()
         return self._next()
 
-    def _next(self) -> dict:
+    def _next(self) -> Json:
         try:
             message = self.lines.get(timeout=self.timeout)
         except queue.Empty:
@@ -122,11 +126,11 @@ class Client:
             fail(f"stdout is not JSON-RPC: {message['invalid']}")
         return message
 
-    def request(self, method: str, params: dict | None = None) -> dict:
+    def request(self, method: str, params: Json | None = None) -> Json:
         """Sends one request and returns its result; a JSON-RPC error is raised as a CheckError."""
         request_id = self.next_id
         self.next_id += 1
-        message: dict = {"jsonrpc": "2.0", "id": request_id, "method": method}
+        message: Json = {"jsonrpc": "2.0", "id": request_id, "method": method}
         if params is not None:
             message["params"] = params
         error = self.raw(json.dumps(message))
@@ -140,11 +144,11 @@ class Client:
             fail(f"{method}: {json.dumps(error['error'])}")
         return error.get("result", {})
 
-    def call(self, method: str, params: dict | None = None) -> dict:
+    def call(self, method: str, params: Json | None = None) -> Json:
         """Like `request`, but a JSON-RPC error comes back as `{"error": ...}`."""
         request_id = self.next_id
         self.next_id += 1
-        message: dict = {"jsonrpc": "2.0", "id": request_id, "method": method}
+        message: Json = {"jsonrpc": "2.0", "id": request_id, "method": method}
         if params is not None:
             message["params"] = params
         answer = self.raw(json.dumps(message))
@@ -171,7 +175,7 @@ def decode_png(data: bytes) -> np.ndarray:
         return np.asarray(image.convert("RGBA"))
 
 
-def read_image(result: dict) -> np.ndarray:
+def read_image(result: Json) -> np.ndarray:
     if result.get("format") != "png":
         fail(f"expected a PNG, read {result.get('format')}")
     return decode_png(base64.b64decode(result["data"]))
@@ -182,11 +186,11 @@ def read_png(path: Path) -> np.ndarray:
         return np.asarray(image.convert("RGBA"))
 
 
-def package_arg(investigation: dict) -> str:
+def package_arg(investigation: Json) -> str:
     return f"{investigation['package']}:{investigation['path']}"
 
 
-def snapshot(client: Client, investigation: dict, demo: str, out: Path) -> np.ndarray:
+def snapshot(client: Client, investigation: Json, demo: str, out: Path) -> np.ndarray:
     """The CLI's still of `viewer:<demo>`, drawn with the client's own binary and settings environment."""
     out.mkdir(parents=True, exist_ok=True)
     png = out / f"snapshot-{demo}.png"
@@ -238,7 +242,7 @@ def run_cli(client: Client, args: list[str], timeout: float = 600.0) -> str:
     return completed.stdout
 
 
-def first_investigation(client: Client, package: str | None) -> dict:
+def first_investigation(client: Client, package: str | None) -> Json:
     investigations = client.request("investigations")
     available = [i for i in investigations if i.get("available")]
     if package:
@@ -280,14 +284,14 @@ def check_session(client: Client, out: Path, package: str | None, demos_wanted: 
         note(f"{demo}: frame and viewport equal the snapshot, step drew a frame")
 
 
-def open_first(client: Client, package: str | None) -> tuple[dict, dict]:
+def open_first(client: Client, package: str | None) -> tuple[Json, Json]:
     investigation = first_investigation(client, package)
     demo = investigation["demos"][0]
     opened = client.request("open", {"package": package_arg(investigation), "demo": demo})
     return investigation, opened
 
 
-def value_with_range(values: list[dict]) -> tuple[str, float]:
+def value_with_range(values: list[Json]) -> tuple[str, float]:
     """A scalar value with a declared range, and a distinct value inside it; not a camera channel, so the
     check exercises the dock's slider path rather than its camera action."""
     ordered = [entry for entry in values if not entry["key"].startswith(("camera.", "freeCamera."))]
@@ -342,7 +346,7 @@ def check_values(client: Client, out: Path, package: str | None) -> None:
     note("an unknown value is -32005")
 
 
-def inspect_a_resource(client: Client, graph: dict) -> str:
+def inspect_a_resource(client: Client, graph: Json) -> str:
     """Read an inspector image an edge names, trying targets until one has a picture in it; the image is
     checked stable by the caller's second read."""
     for edge in graph.get("edges", []):
@@ -402,9 +406,12 @@ def check_inspect(client: Client, out: Path, package: str | None) -> None:
         fail("raw read is not width x height RGBA")
     note("a raw read is RGBA bytes")
     answer = client.call("read", {"target": "no-such-node.hdr"})
-    if answer.get("error", {}).get("code") != -32602:
-        fail(f"an unknown node answered {answer}, not -32602")
-    note("an unknown node is -32602")
+    error = answer.get("error", {})
+    if error.get("code") != -32602 or error.get("data", {}).get("kind") != "unknown-node":
+        fail(f"an unknown node answered {answer}, not -32602 unknown-node")
+    if not error["data"].get("known"):
+        fail("an unknown node's error does not name the known nodes")
+    note("an unknown node is -32602 with the known nodes")
 
 
 def git_clean() -> bool:
@@ -425,25 +432,25 @@ def swapped(path: Path, text: str) -> Iterator[None]:
         path.write_bytes(original)
 
 
-def resource_files(client: Client) -> list[dict]:
+def resource_files(client: Client) -> list[Json]:
     return json.loads(run_cli(client, ["resources", "--json"]))
 
 
-def resource_path(resources: list[dict], wanted: str) -> Path:
+def resource_path(resources: list[Json], wanted: str) -> Path:
     for resource in resources:
         if resource["id"] == wanted:
             return ROOT / resource["source"]
     fail(f"no resource `{wanted}`")
 
 
-def first_matching(resources: list[dict], predicate: Callable[[dict], bool]) -> dict:
+def first_matching(resources: list[Json], predicate: Callable[[Json], bool]) -> Json:
     for resource in resources:
         if predicate(resource):
             return resource
     fail("no matching resource")
 
 
-def reload_ok(client: Client) -> dict:
+def reload_ok(client: Client) -> Json:
     """A reload that reports no content error."""
     result = client.request("reload")
     if result["errors"]:
@@ -462,7 +469,10 @@ def text_edit(client: Client) -> tuple[Path, str]:
     return path, changed
 
 
-def check_shader_reload(client: Client, package_name: str, original: np.ndarray) -> None:
+def check_shader_reload(
+    client: Client, investigation: Json, opened: Json, original: np.ndarray
+) -> None:
+    package_name = investigation["package"]
     shader = first_matching(
         resource_files(client),
         lambda r: r["id"].startswith(f"{package_name}.")
@@ -477,10 +487,65 @@ def check_shader_reload(client: Client, package_name: str, original: np.ndarray)
             fail("a broken shader reopened the session")
         same(read_image(client.request("read", {"target": "frame"})), original, "a broken shader kept the frame")
         client.request("step", {"frames": 1})
-        note(f"shader {shader['id']}: a broken edit is reported and the frame kept")
+        # The broken shader was rolled back: opening the demonstration again still works.
+        client.request(
+            "open",
+            {"package": package_arg(investigation), "demo": opened["demo"]["key"]},
+        )
+        same(read_image(client.request("read", {"target": "frame"})), original, "a broken shader rolled back")
+        note(f"shader {shader['id']}: a broken edit is reported and rolled back")
     reload_ok(client)
     same(read_image(client.request("read", {"target": "frame"})), original, "the restored shader")
     note("the restored shader draws the same frame")
+
+
+def check_package_text_reload(
+    client: Client, investigation: Json, opened: Json, original: np.ndarray
+) -> None:
+    package = investigation["package"]
+    resource = first_matching(
+        resource_files(client), lambda r: r["id"] == f"{package}.text/en"
+    )
+    path = ROOT / resource["source"]
+    source = path.read_text()
+    title = opened["demo"]["title"]
+    changed, count = re.subn(
+        r'(?m)^([A-Za-z0-9_-]+) = "?' + re.escape(title) + r'"?$',
+        r'\1 = Reloaded demo title',
+        source,
+    )
+    if count == 0:
+        fail(f"no text key of `{package}` holds the demonstration title `{title}`")
+    broken = re.sub(
+        r'(?m)^([A-Za-z0-9_-]+) = "?' + re.escape(title) + r'"?$',
+        r'\1 = {',
+        source,
+    )
+    with swapped(path, broken):
+        result = client.request("reload")
+        if not result["errors"]:
+            fail("broken package text reloaded without an error")
+        if result["reopened"]:
+            fail("broken package text reopened the session")
+        again = client.request(
+            "open",
+            {"package": package_arg(investigation), "demo": opened["demo"]["key"]},
+        )
+        if again["demo"]["title"] != title:
+            fail("broken package text went live instead of the old table")
+        note(f"{package}: broken text is reported and not committed")
+    reload_ok(client)
+    with swapped(path, changed):
+        reload_ok(client)
+        again = client.request(
+            "open",
+            {"package": package_arg(investigation), "demo": opened["demo"]["key"]},
+        )
+        if again["demo"]["title"] != "Reloaded demo title":
+            fail("a package's own text table did not reload")
+        note(f"{package}: the package's own text table reloads")
+    reload_ok(client)
+    same(read_image(client.request("read", {"target": "frame"})), original, "the restored package text")
 
 
 def check_text_reload(client: Client, original: np.ndarray) -> None:
@@ -499,11 +564,23 @@ def check_text_reload(client: Client, original: np.ndarray) -> None:
     note("the restored text draws the same frame")
 
 
-def check_scene_reload(client: Client, opened: dict, original: np.ndarray) -> None:
+def check_scene_reload(client: Client, opened: Json, original: np.ndarray) -> None:
     scene_id = opened["scene"]
     if "." not in scene_id:
         scene_id = f"render_lab.scene/{scene_id}"
     scene = resource_path(resource_files(client), scene_id)
+    # A valid edit is the same scene with a blank line added: a `.lam` source must be converted the way the lab
+    # reads it before it is checked, or a valid edit would be mistaken for a broken one.
+    with swapped(scene, scene.read_text() + "\n"):
+        result = client.request("reload")
+        if result["errors"]:
+            fail(f"a valid scene edit did not reload: {result['errors']}")
+        if not result["reopened"]:
+            fail("a valid scene edit did not reopen the session")
+        same(read_image(client.request("read", {"target": "frame"})), original, "a valid scene edit")
+        note(f"scene {scene_id}: a valid edit reloads")
+    reload_ok(client)
+    same(read_image(client.request("read", {"target": "frame"})), original, "the restored valid scene")
     with swapped(scene, "this is not a scene\n"):
         result = client.request("reload")
         if not result["errors"]:
@@ -530,15 +607,19 @@ def check_script_reload(client: Client, package_name: str, original: np.ndarray)
     if script is None:
         note("no script for this package; script reload not checked")
         return
+    before = read_image(client.request("read", {"target": "frame"}))
     with swapped(ROOT / script["source"], "this is not lamlet\n"):
         result = client.request("reload")
         if not result["errors"]:
             fail("a broken script reloaded without an error")
-        same(read_image(client.request("read", {"target": "frame"})), original, "a broken script kept the frame")
+        same(read_image(client.request("read", {"target": "frame"})), before, "a broken script kept the frame")
         client.request("step", {"frames": 1})
         note(f"script {script['id']}: a broken edit is reported and the frame kept")
+    # A rolled-back script is not committed, so restoring it is no edit: the frame is the one the step left.
+    after = read_image(client.request("read", {"target": "frame"}))
     reload_ok(client)
-    note("the restored script renders")
+    same(read_image(client.request("read", {"target": "frame"})), after, "the restored script")
+    note("the restored script leaves the frame as it was")
 
 
 def check_camera_reload(client: Client) -> None:
@@ -563,8 +644,9 @@ def check_reload(client: Client, out: Path, package: str | None, allow_dirty: bo
         fail("the reload phase edits tracked files; commit or stash the working tree first")
     investigation, opened = open_first(client, package)
     original = read_image(client.request("read", {"target": "frame"}))
-    check_shader_reload(client, investigation["package"], original)
+    check_shader_reload(client, investigation, opened, original)
     check_text_reload(client, original)
+    check_package_text_reload(client, investigation, opened, original)
     check_scene_reload(client, opened, original)
     check_script_reload(client, investigation["package"], original)
     empty = client.request("reload")
@@ -578,7 +660,7 @@ def check_reload(client: Client, out: Path, package: str | None, allow_dirty: bo
         fail("the reload phase left the working tree dirty")
 
 
-def write_experiment(path: Path, investigation: dict, demo: str, frames: int, repeats: int = 1) -> None:
+def write_experiment(path: Path, investigation: Json, demo: str, frames: int, repeats: int = 1) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
         "\n".join(
@@ -598,7 +680,7 @@ def write_experiment(path: Path, investigation: dict, demo: str, frames: int, re
     )
 
 
-def wait_job(client: Client, job_id: int, timeout: float = 900.0) -> dict:
+def wait_job(client: Client, job_id: int, timeout: float = 900.0) -> Json:
     deadline = time.time() + timeout
     while time.time() < deadline:
         status = client.request("job.status", {"id": job_id})
@@ -616,17 +698,17 @@ def progress_lines(client: Client, job_id: int) -> int:
     )
 
 
-def long_experiment(client: Client, investigation: dict, demo: str, out: Path) -> int:
+def long_experiment(client: Client, investigation: Json, demo: str, out: Path) -> int:
     """Starts an experiment big enough to still be running, and returns its job id."""
     for frames in (400, 1600):
         big = out / "experiments" / f"big-{frames}.toml"
         write_experiment(big, investigation, demo, frames=frames)
         job = client.request("experiment", {"file": str(big)})["job"]
-        deadline = time.time() + 60
+        deadline = time.time() + 30
         while time.time() < deadline:
             if client.request("job.status", {"id": job})["state"] == "running":
                 return job
-            break
+            time.sleep(0.05)
     fail("no experiment stayed running long enough to cancel")
 
 
@@ -668,6 +750,15 @@ def check_jobs(client: Client, out: Path, package: str | None) -> None:
     cancelled = client.request("job.cancel", {"id": running})
     if not cancelled.get("cancelled"):
         fail(f"cancelling the long experiment answered {cancelled}")
+    status = client.request("job.status", {"id": running})
+    if status["state"] == "running":
+        if not status.get("cancelling"):
+            fail("a cancelled job is not marked cancelling while it is still busy")
+        answer = client.call("step", {"frames": 1})
+        if answer.get("error", {}).get("code") != -32007:
+            after = client.request("job.status", {"id": running})
+            if after["state"] == "running":
+                fail("the session drew while a cancelled job still ran")
     status = wait_job(client, running)
     if status["state"] != "cancelled":
         fail(f"the cancelled experiment ended {status['state']}")
@@ -677,7 +768,12 @@ def check_jobs(client: Client, out: Path, package: str | None) -> None:
     status = wait_job(client, job)
     if status["state"] != "failed":
         fail(f"a self-test of an unknown package ended {status['state']}")
-    note("a self-test job that fails is reported")
+    first = status["durationMs"]
+    time.sleep(0.3)
+    later = client.request("job.status", {"id": job})["durationMs"]
+    if later != first:
+        fail(f"a finished job's duration kept growing ({first} → {later})")
+    note("a self-test job that fails is reported, its duration fixed")
 
 
 def check_errors(client: Client, package: str | None) -> None:

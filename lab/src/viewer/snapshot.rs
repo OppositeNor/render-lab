@@ -634,9 +634,9 @@ pub fn snapshot_page(
     // egui sizes its areas on the first passes, and fades them in over its
     // clock; a still view's history (FrameRequest::history) fills over 16 frames.
     settle(&mut app, &buffer, SETTLE_FRAMES)?;
-    // The page's values go in as the dock would set them once the viewer has settled, and settle again, so the
-    // page is the same still the RPC session draws after `values.set` and `step`.
     if !values.is_empty() {
+        // The page's values go in as the dock would set them once the viewer has settled, and settle again, so
+        // the page is the same still the RPC session draws after `values.set` and `step`.
         let map: serde_json::Map<String, serde_json::Value> = values.iter().cloned().collect();
         super::session::apply_values(&mut app, &map).map_err(|e| anyhow::anyhow!("{e}"))?;
         settle(&mut app, &buffer, SETTLE_FRAMES)?;

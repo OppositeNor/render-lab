@@ -191,6 +191,9 @@ pub fn current() -> Locale {
 /// (`{ $seconds }`), which [`Table::format`] fills. build.rs checks that every
 /// complete locale has every key, that each key names the same variables in
 /// every locale, and that every key the layer's code names exists.
+/// Every table that has loaded (the lab's, and each package's own static one): a reload refreshes them all.
+static TABLES: std::sync::Mutex<Vec<&'static Table>> = std::sync::Mutex::new(Vec::new());
+
 pub struct Table {
     /// The resources' id without the locale (`o3de_lighting.text`).
     prefix: &'static str,
@@ -254,7 +257,16 @@ impl Table {
             .is_some_and(|t| t.plain.contains_key(key))
     }
 
+    /// Registers the table the first time it loads, so `reload` can refresh a package's own static table too.
+    fn remember(&'static self) {
+        let mut all = TABLES.lock().unwrap_or_else(|e| e.into_inner());
+        if !all.iter().any(|table| std::ptr::eq(*table, self)) {
+            all.push(self);
+        }
+    }
+
     fn get_or_load(&'static self) -> &'static [Option<Texts>] {
+        self.remember();
         {
             let slot = self.texts.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(texts) = *slot {
@@ -591,20 +603,18 @@ fn package_table(package: &str) -> &'static Table {
     }
 }
 
-/// Reads every text table again (the lab's, every package's, and the source tables already read), after
-/// `resources::reload_content`. Each table validates before swapping and keeps its old texts on an error; the
-/// returned errors name the table and what failed.
+/// Reads every loaded text table again (the lab's, and every package's own that has loaded) and the source
+/// tables already read, after `resources::commit_content`. Each table validates before swapping and keeps its
+/// old texts on an error; the returned errors name the table and what failed.
 pub fn reload() -> Vec<String> {
     let mut errors = Vec::new();
-    if let Err(e) = TEXT.reload() {
-        errors.push(e);
+    let mut tables = TABLES.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    if !tables.iter().any(|table| std::ptr::eq(*table, &TEXT)) {
+        tables.push(&TEXT);
     }
-    {
-        let tables = PACKAGE_TABLES.lock().unwrap_or_else(|e| e.into_inner());
-        for table in tables.iter() {
-            if let Err(e) = table.reload() {
-                errors.push(e);
-            }
+    for table in tables {
+        if let Err(e) = table.reload() {
+            errors.push(e);
         }
     }
     {
@@ -621,6 +631,22 @@ pub fn reload() -> Vec<String> {
         }
     }
     errors
+}
+
+/// Validates one changed text resource's bytes (a `.ftl` file) before it is committed: it parses, and its locale
+/// is one the lab knows. A package table may not have loaded yet, so this is checked here rather than by
+/// `reload`.
+pub fn validate_resource(id: &str, bytes: &[u8]) -> Result<(), String> {
+    let text = std::str::from_utf8(bytes).map_err(|e| format!("{id}: {e}"))?;
+    let code = id
+        .rsplit('/')
+        .next()
+        .ok_or_else(|| format!("{id}: no locale"))?;
+    let locale = Locale::all()
+        .into_iter()
+        .find(|locale| locale.code().eq_ignore_ascii_case(code))
+        .ok_or_else(|| format!("{id}: `{code}` is not a locale"))?;
+    load(id, text, locale.code()).map(|_| ())
 }
 
 /// The lab's text of `key`, with its values (`args!`).

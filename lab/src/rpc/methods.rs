@@ -56,7 +56,7 @@ pub static METHODS: &[Method] = &[
     },
     Method {
         name: "open",
-        description: "Open a demonstration of an installed investigation: its scene loads as the viewer's does and settles, so `read` is the frame `viewer:<demo>` shows.",
+        description: "Open a demonstration of an installed investigation: its scene loads as the viewer's does and settles, so under the default settings `read` is the frame `viewer:<demo>` shows.",
         params: open_params,
         result: object_result,
         handler: open_handler,

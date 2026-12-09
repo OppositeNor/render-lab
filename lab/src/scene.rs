@@ -247,9 +247,18 @@ pub fn check(id: SceneId) -> anyhow::Result<()> {
     check_text(id, &text).map_err(|e| anyhow::anyhow!("{resource}: {e:#}"))
 }
 
-/// `check`, on text a caller already has (an edited scene's source, before it is committed).
+/// `check`, on a scene resource's text a caller already has (an edited TOML scene, before it is committed).
 pub fn check_text(id: SceneId, text: &str) -> anyhow::Result<()> {
     read_scene(id, text).map(|_| ())
+}
+
+/// `check`, on a scene resource's raw **source** (a `.lam` document or TOML): it is converted the way the lab
+/// reads it before it is parsed.
+pub fn check_source(id: SceneId, source: &str) -> anyhow::Result<()> {
+    let resource = id.resource();
+    let text = crate::script::data::resource_toml_text(&resource, source)
+        .map_err(|e| anyhow::anyhow!("{resource}: {e}"))?;
+    check_text(id, &text)
 }
 
 /// A number as Rust would read its literal: TOML's float, shortest decimal

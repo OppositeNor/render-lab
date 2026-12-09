@@ -8,7 +8,7 @@ Notable changes to Render Lab. The format follows [Keep a Changelog](https://kee
 
 - `render-lab rpc`: a newline-delimited JSON-RPC 2.0 session over stdin/stdout that keeps one offscreen viewer
   alive (`lab/src/rpc/`, `lab/src/viewer/session.rs`). It opens a demonstration (settled as the snapshot pages are,
-  so its frames equal `viewer:<demo>`), sets values and the camera through the dock's own paths, steps frames, reads
+  so with the default settings its frames equal `viewer:<demo>`), sets values and the camera through the dock's own paths, steps frames, reads
   the frame, a view, or the inspector's `<node>.<resource>` as base64 PNG or raw RGBA, reports the frame graph and
   GPU time per pass, reloads edited shaders, text, scripts, and scenes, and runs experiments and self-tests as
   cancellable child-process jobs with progress notifications. `describe` publishes every method as JSON Schema, and

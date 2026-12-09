@@ -171,9 +171,10 @@ fn mount() -> Result<Registry> {
     })
 }
 
-/// The source of every editable resource as the run read it, hashed: an in-place editor write changes a hard
-/// linked built file and its source together, so bytes alone cannot tell an edit; the hash recorded here can.
-static SOURCE_HASHES: std::sync::Mutex<Vec<(String, u64)>> = std::sync::Mutex::new(Vec::new());
+/// The source of every editable resource as the run read it: an in-place editor write changes a hard-linked
+/// built file and its source together, so this copy is what tells an edit, and what a failed reload puts back.
+static SOURCE_BYTES: std::sync::Mutex<Vec<(String, &'static [u8])>> =
+    std::sync::Mutex::new(Vec::new());
 
 /// Whether `source` is editable content, which an explicit `reload` reads again.
 fn editable(source: &str) -> bool {
@@ -182,14 +183,15 @@ fn editable(source: &str) -> bool {
         .any(|extension| source.ends_with(extension))
 }
 
-/// Hashes the source of every editable resource now (the loader calls this once, after mounting), so a later
-/// edit is seen even when the source and its hard-linked built file changed together.
+/// Remembers the source of every editable resource as the loader reads it (the loader calls this once, after
+/// mounting), so a later in-place edit is seen even when the source and its hard-linked built file changed
+/// together.
 fn remember_sources(resources: &[Resource]) {
     if sources_dir().is_none() {
         return;
     }
-    let mut hashes = SOURCE_HASHES.lock().unwrap_or_else(|e| e.into_inner());
-    hashes.clear();
+    let mut remembered = SOURCE_BYTES.lock().unwrap_or_else(|e| e.into_inner());
+    remembered.clear();
     for resource in resources {
         if resource.decl.built || !editable(&resource.decl.source) {
             continue;
@@ -197,16 +199,11 @@ fn remember_sources(resources: &[Resource]) {
         let Ok(bytes) = std::fs::read(root().join(&resource.decl.source)) else {
             continue;
         };
-        hashes.push((resource.decl.id.clone(), hash(&bytes)));
+        remembered.push((
+            resource.decl.id.clone(),
+            Box::leak(bytes.into_boxed_slice()),
+        ));
     }
-}
-
-/// A stable hash of a resource's source.
-fn hash(bytes: &[u8]) -> u64 {
-    use std::hash::{Hash, Hasher};
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    bytes.hash(&mut hasher);
-    hasher.finish()
 }
 
 /// Adds `package`'s demos to the demos of the packages they narrate: its own, or the one each names with `for`.
@@ -614,10 +611,15 @@ pub struct Content {
     pub id: String,
     pub source: String,
     pub bytes: Vec<u8>,
+    /// What the run read for it before: a failed reload puts this back.
+    pub previous: Option<Vec<u8>>,
 }
 
-/// The editable resources (WGSL, Fluent, Lamlet, TOML) whose source differs from what the run reads now, and
-/// the files that could not be read. Nothing is committed or leaked: `commit_content` publishes them.
+/// What each committed resource read before it was replaced, by id (for `restore_content`).
+pub type Previous = Vec<(String, Option<Vec<u8>>)>;
+
+/// The editable resources (WGSL, Fluent, Lamlet, TOML) whose source differs from what the run read at mount,
+/// and the files that could not be read. Nothing is committed or leaked: `commit_content` publishes them.
 pub fn content_candidates() -> (Vec<Content>, Vec<String>) {
     let (mut content, mut errors) = (Vec::new(), Vec::new());
     if sources_dir().is_none() {
@@ -630,18 +632,19 @@ pub fn content_candidates() -> (Vec<Content>, Vec<String>) {
         let path = root().join(&resource.decl.source);
         match std::fs::read(&path) {
             Ok(bytes) if std::str::from_utf8(&bytes).is_ok() => {
-                let remembered = SOURCE_HASHES
+                let remembered = SOURCE_BYTES
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
                     .iter()
                     .find(|(id, _)| *id == resource.decl.id)
-                    .map(|(_, hash)| *hash);
-                if remembered == Some(hash(&bytes)) {
+                    .map(|(_, bytes)| bytes.to_vec());
+                if remembered.as_deref() == Some(bytes.as_slice()) {
                     continue;
                 }
                 content.push(Content {
                     id: resource.decl.id.clone(),
                     source: resource.decl.source.clone(),
+                    previous: remembered,
                     bytes,
                 });
             }
@@ -659,27 +662,52 @@ pub fn content_candidates() -> (Vec<Content>, Vec<String>) {
 }
 
 /// Publishes content candidates (their bytes live for the run), bumps the resources' generation, and returns the
-/// ids. Only content that changed is read or leaked, so a reload with no edits changes nothing.
-pub fn commit_content(content: Vec<Content>) -> Vec<String> {
+/// ids and what each read before (for `restore_content`). Only content that changed is read or leaked, so a
+/// reload with no edits changes nothing.
+pub fn commit_content(content: Vec<Content>) -> (Vec<String>, Previous) {
     if content.is_empty() {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     }
     let mut ids = Vec::new();
+    let mut previous = Vec::new();
     {
         let mut reloaded = RELOADED.lock().unwrap_or_else(|e| e.into_inner());
+        let mut remembered = SOURCE_BYTES.lock().unwrap_or_else(|e| e.into_inner());
         for candidate in content {
-            let source_hash = hash(&candidate.bytes);
             let bytes: &'static [u8] = Box::leak(candidate.bytes.into_boxed_slice());
             reloaded.retain(|(id, _)| *id != candidate.id);
-            let mut hashes = SOURCE_HASHES.lock().unwrap_or_else(|e| e.into_inner());
-            hashes.retain(|(id, _)| *id != candidate.id);
-            hashes.push((candidate.id.clone(), source_hash));
+            remembered.retain(|(id, _)| *id != candidate.id);
             reloaded.push((candidate.id.clone(), bytes));
+            remembered.push((candidate.id.clone(), bytes));
+            previous.push((candidate.id.clone(), candidate.previous));
             ids.push(candidate.id);
         }
     }
     GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    ids
+    (ids, previous)
+}
+
+/// Puts content a reload committed back to what the run read before it, for a reload that failed validation
+/// after committing (a shader that does not compile, a script that does not check). Bumps the generation again;
+/// a live reload's old bytes are published so a cooked broken file cannot be read.
+pub fn restore_content(previous: Previous) {
+    if previous.is_empty() {
+        return;
+    }
+    {
+        let mut reloaded = RELOADED.lock().unwrap_or_else(|e| e.into_inner());
+        let mut remembered = SOURCE_BYTES.lock().unwrap_or_else(|e| e.into_inner());
+        for (id, bytes) in previous {
+            reloaded.retain(|(other, _)| *other != id);
+            remembered.retain(|(other, _)| *other != id);
+            if let Some(bytes) = bytes {
+                let leaked: &'static [u8] = Box::leak(bytes.into_boxed_slice());
+                reloaded.push((id.clone(), leaked));
+                remembered.push((id, leaked));
+            }
+        }
+    }
+    GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// A resource's processed bytes, read by `Resource::load`.

@@ -33,8 +33,8 @@ impl Lab {
         let Some(entry) = methods::find(method) else {
             return Err(RpcError::method_not_found(method));
         };
-        // A method that draws or loads waits for a running job: one GPU job at a time.
         if entry.draws {
+            // A method that draws or loads waits for a running job: one GPU job at a time.
             self.ensure_not_busy()?;
         }
         if entry.needs_session && self.session.investigation().is_none() {

@@ -356,6 +356,18 @@ impl Session {
             .map(|o| o.investigation)
             .ok_or(SessionError::NotOpen)?;
         let graph = crate::graph::FrameGraph::new(investigation.scene_shading(), &[]);
+        if graph.node(node).is_none() {
+            return Err(SessionError::UnknownNode {
+                node: node.to_string(),
+                known: graph.nodes.iter().map(|n| n.name.to_string()).collect(),
+            });
+        }
+        if graph.resource(resource).is_none() {
+            return Err(SessionError::UnknownResource {
+                resource: resource.to_string(),
+                known: graph.resources.iter().map(|r| r.name.to_string()).collect(),
+            });
+        }
         let key = format!("{node}.{resource}");
         graph
             .inspected(&key)
@@ -450,8 +462,8 @@ impl Session {
         let Some(app) = self.app.as_mut() else {
             return Err(SessionError::NotOpen);
         };
-        let (mut camera, mut free_camera) = app.cameras();
         // Both sides are validated before either is placed: a refused free camera must not move the main one.
+        let (mut camera, mut free_camera) = app.cameras();
         if let Some(fields) = main {
             camera = camera_from(fields, camera, "camera")?;
         }
@@ -534,7 +546,7 @@ impl Session {
         let scripts_changed = content
             .iter()
             .any(|candidate| candidate.id.contains(".script/"));
-        let reloaded = crate::resources::commit_content(content);
+        let (reloaded, previous) = crate::resources::commit_content(content);
         if scenes_changed {
             crate::scene::invalidate();
         }
@@ -547,6 +559,19 @@ impl Session {
                 Err(e) => errors.push(format!("scripts: {e}")),
             }
         }
+        let rollback = |session: &mut Session| {
+            crate::resources::restore_content(previous);
+            if scenes_changed {
+                crate::scene::invalidate();
+            }
+            // The old bytes are back: restore the loaded text tables to them.
+            let _ = crate::i18n::reload();
+            let _ = session;
+        };
+        if !errors.is_empty() {
+            rollback(self);
+            return Ok((reloaded, errors, false));
+        }
         // Any change reopens the demonstration with its values and camera kept: a shader or scene needs the new
         // renderer, and a still frame shows a text or script edit too, settling exactly as `open` does.
         let saved = self.app.as_ref().map(|app| {
@@ -556,7 +581,7 @@ impl Session {
                 app.state.free_camera,
             )
         });
-        let reopened = match self.open_with(
+        match self.open_with(
             investigation,
             Some(demo.key()),
             size[0],
@@ -564,13 +589,13 @@ impl Session {
             ui_scale,
             saved,
         ) {
-            Ok(_) => true,
+            Ok(_) => Ok((reloaded, errors, true)),
             Err(e) => {
                 errors.push(format!("reopening: {e}"));
-                false
+                rollback(self);
+                Ok((reloaded, errors, false))
             }
-        };
-        Ok((reloaded, errors, reopened))
+        }
     }
 
     /// Lets go of the viewer and its device (stdin closed).
@@ -607,26 +632,36 @@ fn changed_content(
     investigation: &'static dyn Investigation,
 ) -> (Vec<crate::resources::Content>, Vec<String>, bool) {
     let (content, mut errors) = crate::resources::content_candidates();
-    let mut scenes_ok = true;
+    let mut ok = true;
     for scene in investigation.scenes() {
         let key = scene.resource_key();
         let Some(candidate) = content.iter().find(|candidate| candidate.id == key) else {
             continue;
         };
         match std::str::from_utf8(&candidate.bytes) {
-            Ok(text) => {
-                if let Err(e) = crate::scene::check_text(scene, text) {
+            Ok(source) => {
+                if let Err(e) = crate::scene::check_source(scene, source) {
                     errors.push(format!("{key}: {e:#}"));
-                    scenes_ok = false;
+                    ok = false;
                 }
             }
             Err(e) => {
                 errors.push(format!("{key}: {e}"));
-                scenes_ok = false;
+                ok = false;
             }
         }
     }
-    (content, errors, scenes_ok)
+    // A text table that has not loaded yet must not load a broken file after this reload commits it.
+    for candidate in content
+        .iter()
+        .filter(|candidate| candidate.source.ends_with(".ftl"))
+    {
+        if let Err(e) = crate::i18n::validate_resource(&candidate.id, &candidate.bytes) {
+            errors.push(e);
+            ok = false;
+        }
+    }
+    (content, errors, ok)
 }
 
 /// `SETTLE_FRAMES` frames of `app`, with a panic (a shader or scene that does not compile) turned into an error

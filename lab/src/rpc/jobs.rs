@@ -40,6 +40,10 @@ pub struct Status {
     pub kind: &'static str,
     pub state: State,
     pub started: Instant,
+    /// When the job finished (its duration stops growing then).
+    pub finished: Option<Instant>,
+    /// A stop was asked for; it is still busy until its child is killed and reaped.
+    pub cancelling: bool,
     pub exit: Option<i32>,
     pub lines: VecDeque<String>,
     pub result: Option<Value>,
@@ -50,7 +54,11 @@ pub struct Status {
 
 impl Status {
     fn duration_ms(&self) -> f64 {
-        self.started.elapsed().as_secs_f64() * 1000.0
+        self.finished
+            .unwrap_or_else(Instant::now)
+            .duration_since(self.started)
+            .as_secs_f64()
+            * 1000.0
     }
 
     /// What `job.status` answers.
@@ -59,6 +67,7 @@ impl Status {
             "id": self.id,
             "kind": self.kind,
             "state": self.state.name(),
+            "cancelling": self.cancelling,
             "durationMs": self.duration_ms(),
             "exitCode": self.exit,
             "out": self.out,
@@ -75,6 +84,8 @@ impl Status {
             kind: self.kind,
             state: self.state,
             started: self.started,
+            finished: self.finished,
+            cancelling: self.cancelling,
             exit: self.exit,
             lines: self.lines.clone(),
             result: self.result.clone(),
@@ -242,6 +253,8 @@ impl Jobs {
             kind,
             state: State::Running,
             started: Instant::now(),
+            finished: None,
+            cancelling: false,
             exit: None,
             lines: VecDeque::new(),
             result: None,
@@ -300,12 +313,12 @@ impl Jobs {
             return false;
         };
         let mut status = lock(job);
-        // Only a job whose child has not already exited can be cancelled; the job's thread may be between seeing
-        // the exit and publishing it.
         if status.state != State::Running || status.exit.is_some() {
+            // Only a job whose child has not already exited can be cancelled; the job's thread may be between
+            // seeing the exit and publishing it. It stays busy until the child is killed and reaped.
             return false;
         }
-        status.state = State::Cancelled;
+        status.cancelling = true;
         true
     }
 
@@ -314,7 +327,7 @@ impl Jobs {
         for job in self.jobs.values() {
             let mut status = lock(job);
             if status.state == State::Running {
-                status.state = State::Cancelled;
+                status.cancelling = true;
             }
         }
         for thread in std::mem::take(&mut self.threads).into_values() {
@@ -381,7 +394,7 @@ fn wait(child: &mut Child, job: &Shared, tree: &Tree) {
                 return;
             }
         }
-        if lock(job).state == State::Cancelled {
+        if lock(job).cancelling {
             tree.kill(child);
             lock(job).exit = None;
             return;
@@ -393,7 +406,9 @@ fn wait(child: &mut Child, job: &Shared, tree: &Tree) {
 /// The child's last words: its state, and the files it wrote (the self-test's report, the experiment's results).
 fn finish(job: &Shared, kind: &str, notes: &Notes) {
     let mut status = lock(job);
-    if status.state != State::Cancelled {
+    status.finished = Some(Instant::now());
+    let cancelled = status.cancelling || status.state == State::Cancelled;
+    if !cancelled {
         if status.error.is_some() {
             status.state = State::Failed;
         } else {
@@ -417,6 +432,8 @@ fn finish(job: &Shared, kind: &str, notes: &Notes) {
         } else {
             status.result = Some(load_experiment(&out));
         }
+    } else {
+        status.state = State::Cancelled;
     }
     let note = protocol::notification_line(
         "job.finished",
