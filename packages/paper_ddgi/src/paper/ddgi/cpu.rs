@@ -15,8 +15,8 @@ pub const GRID_HI: Vec3 = Vec3::new(2.7, 2.7, 2.7);
 pub const IRRADIANCE_SIDE: i32 = 8;
 pub const DISTANCE_SIDE: i32 = 16;
 /// The atlases' sizes (shading.toml's images).
-pub const IRRADIANCE_ATLAS: [u32; 2] = [642, 82];
-pub const DISTANCE_ATLAS: [u32; 2] = [1154, 146];
+pub const IRRADIANCE_ATLAS: [u32; 2] = [640, 80];
+pub const DISTANCE_ATLAS: [u32; 2] = [1152, 144];
 
 /// The probe grid of a shot: its probes per axis (powers of two, `ddgiGridX/Y/Z`).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -63,7 +63,7 @@ impl Grid {
     }
 
     /// The longest distance a probe stores (ddgiMaxDistance): 1.5 times the diagonal between neighbouring probes (the
-    /// lab's; the reference code divides the box by the probe counts, C:164-166).
+    /// lab's choice; the paper gives none).
     pub fn max_distance(&self) -> f32 {
         1.5 * self.step().length()
     }
@@ -73,15 +73,15 @@ impl Grid {
         let per_row = self.counts[0] * self.counts[1];
         let tile = [p as i32 % per_row, p as i32 / per_row];
         [
-            tile[0] * (side + 2) + 2 + t[0],
-            tile[1] * (side + 2) + 2 + t[1],
+            tile[0] * (side + 2) + 1 + t[0],
+            tile[1] * (side + 2) + 1 + t[1],
         ]
     }
 
     /// Which probe and interior texel an atlas texel is (ddgiAtlasPlace); None outside the probes' tiles.
     pub fn atlas_place(&self, q: [i32; 2], side: i32) -> Option<(u32, [i32; 2])> {
         let per_row = self.counts[0] * self.counts[1];
-        let r = [q[0] - 1, q[1] - 1];
+        let r = q;
         let tile = [r[0].div_euclid(side + 2), r[1].div_euclid(side + 2)];
         if r[0] < 0 || r[1] < 0 || tile[0] >= per_row || tile[1] >= self.counts[2] {
             return None;
@@ -262,7 +262,6 @@ pub struct Weights {
     pub backface: bool,
     pub visibility: bool,
     pub crush: bool,
-    pub sqrt_blend: bool,
     pub bias: f32,
 }
 
@@ -272,7 +271,6 @@ impl Weights {
             backface: state.p("ddgiBackface") > 0.5,
             visibility: state.p("ddgiVisibility") > 0.5,
             crush: state.p("ddgiCrush") > 0.5,
-            sqrt_blend: state.p("ddgiSqrtBlend") > 0.5,
             bias: state.p("ddgiBias"),
         }
     }
@@ -296,22 +294,41 @@ pub struct Query {
     pub probes: [CageProbe; 8],
 }
 
+/// The lab's mean bias (metres) and least variance (m²) of the visibility test: §5.2 asks for a mean- and
+/// variance-biased Chebyshev test, as variance shadow maps do, and gives no values.
+pub const MEAN_BIAS: f32 = 0.02;
+pub const MIN_VARIANCE: f32 = 1e-4;
+/// The share of the range below which the query reduces a probe's irradiance (§5.2, second bullet: 5%); the range is
+/// the lab's display range, a texel value (E / π, a white surface's radiance) of 1 shown as white.
+pub const LOW_IRRADIANCE: f32 = 0.05;
+
 /// Chebyshev's one-tailed bound (§5.2, Donnelly and Lauritzen 2006, Eq. 5) on the share of the probe's rays toward
 /// the point that reach at least `dist`, from their mean and mean square: 1 up to the mean.
 pub fn chebyshev_bound(mean: f32, mean_square: f32, dist: f32) -> f32 {
     if dist <= mean {
         return 1.0;
     }
-    let variance = (mean * mean - mean_square).abs();
-    let beyond = (dist - mean).max(0.0);
+    let variance = (mean_square - mean * mean).max(0.0);
+    let beyond = dist - mean;
     variance / (variance + beyond * beyond).max(1e-12)
 }
 
-/// The bound cubed, as the reference code weights a probe.
+/// The visibility weight: the bound with the lab's mean and variance biases (ddgiVisibilityWeight).
 pub fn chebyshev(mean: f32, mean_square: f32, dist: f32) -> f32 {
-    chebyshev_bound(mean, mean_square, dist).powi(3)
+    let variance = (mean_square - mean * mean).max(MIN_VARIANCE);
+    let biased = mean + MEAN_BIAS;
+    chebyshev_bound(biased, variance + biased * biased, dist)
 }
 
+/// The low-irradiance weighting (ddgiLowIrradiance): a probe's texel e (E / π) whose luminance is below 5% of the
+/// range is scaled by its share of that 5%, so the reduction shrinks as e grows (the lab's curve; §5.2 names none).
+pub fn low_irradiance(e: Vec3) -> Vec3 {
+    let luminance = e.dot(Vec3::new(0.2126, 0.7152, 0.0722));
+    if luminance >= LOW_IRRADIANCE {
+        return e;
+    }
+    e * (luminance.max(0.0) / LOW_IRRADIANCE)
+}
 /// The irradiance at X with normal n, seen from wo (ddgiQuery).
 pub fn query(
     grid: &Grid,
@@ -340,7 +357,7 @@ pub fn query(
         let g = [0, 1, 2].map(|k| (base[k] + off[k]).clamp(0, c[k] - 1));
         let p = grid.index(g);
         let probe = grid.position(p);
-        let v = x - probe + (n + 3.0 * wo) * weights.bias;
+        let v = x - probe + (n + wo) * (0.5 * weights.bias);
         let dist = v.length();
         let tri = (Vec3::ONE - alpha)
             + Vec3::new(off[0] as f32, off[1] as f32, off[2] as f32) * (2.0 * alpha - Vec3::ONE);
@@ -349,9 +366,7 @@ pub fn query(
         let mut back = 1.0;
         if weights.backface {
             // At the probe itself the direction is the normal's (a zero vector has none).
-            let cos = (probe - x).try_normalize().unwrap_or(n).dot(n);
-            let h = ((cos + 1.0) * 0.5).max(1e-4);
-            back = h * h + 0.2;
+            back = (probe - x).try_normalize().unwrap_or(n).dot(n).max(0.0);
             w *= back;
         }
         let mut vis = 1.0;
@@ -365,11 +380,7 @@ pub fn query(
             vis = chebyshev(m.x, m.y, dist);
             w *= vis;
         }
-        w = w.max(1e-6);
-        if weights.crush && w < 0.2 {
-            w *= w * w / 0.04;
-        }
-        w *= trilinear;
+        w = w.max(1e-6) * trilinear;
         let mut e = irradiance.sample(grid, p, n, IRRADIANCE_SIDE).truncate();
         q.probes[i as usize] = CageProbe {
             probe: p,
@@ -379,16 +390,12 @@ pub fn query(
             trilinear,
             irradiance: e,
         };
-        if weights.sqrt_blend {
-            e = e.max(Vec3::ZERO).map(f32::sqrt);
+        if weights.crush {
+            e = low_irradiance(e);
         }
         sum += w * e;
         sum_weight += w;
     }
-    let mut mean = sum / sum_weight.max(1e-12);
-    if weights.sqrt_blend {
-        mean *= mean;
-    }
-    q.irradiance = PI * mean;
+    q.irradiance = PI * sum / sum_weight.max(1e-12);
     q
 }

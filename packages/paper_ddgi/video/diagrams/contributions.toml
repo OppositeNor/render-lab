@@ -19,7 +19,3 @@ label-text = "diagram-contrib-query"
 [[node.row]]
 id = "EVAL"
 label-text = "diagram-contrib-eval"
-
-[[node.row]]
-id = "CODE"
-label-text = "diagram-contrib-code"

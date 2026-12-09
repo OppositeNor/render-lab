@@ -20,5 +20,4 @@ ddgiShowProbes = 1
 ddgiBackface = 0
 ddgiVisibility = 0
 ddgiCrush = 0
-ddgiSqrtBlend = 0
 ddgiProbe = 140

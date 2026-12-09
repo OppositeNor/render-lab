@@ -91,7 +91,7 @@ fn check_gutters(report: &mut Report) {
     );
 }
 
-/// The atlas layout (Fig. 3, the reference code's C:569-573): for the largest grid, every probe's tile, gutter
+/// The atlas layout (Fig. 3, the lab's tiling): for the largest grid, every probe's tile, gutter
 /// included, lies inside the atlas, and each of its texels names that probe and texel back.
 fn check_atlas(report: &mut Report) {
     let grid = Grid { counts: [8, 8, 8] };
@@ -177,8 +177,8 @@ fn check_estimate(report: &mut Report) {
 }
 
 /// Chebyshev's one-tailed inequality (Donnelly and Lauritzen 2006, Eq. 5) bounds the share of distances at least
-/// t, past the mean: σ² / (σ² + (t − μ)²) ≥ P(d ≥ t), for random sets of distances; the cube the reference code
-/// takes stays in [0, 1] and is 1 at the mean.
+/// t, past the mean: σ² / (σ² + (t − μ)²) ≥ P(d ≥ t), for random sets of distances; the biased weight the query
+/// takes stays in [0, 1], is 1 up to the biased mean, and never falls below the unbiased bound.
 fn check_chebyshev(report: &mut Report) {
     let mut rng = Rng(0xc4eb);
     let mut violations = 0;
@@ -199,11 +199,15 @@ fn check_chebyshev(report: &mut Report) {
             violations += i32::from(bound + 1e-6 < share);
         }
     }
-    let cubed_ok = (cpu::chebyshev(1.0, 1.1, 1.0) - 1.0).abs() < 1e-6
-        && (0..100).all(|i| (0.0..=1.0).contains(&cpu::chebyshev(1.0, 1.2, 1.0 + i as f32 * 0.05)));
+    let biased_ok = (cpu::chebyshev(1.0, 1.1, 1.0 + cpu::MEAN_BIAS) - 1.0).abs() < 1e-6
+        && (0..100).all(|i| {
+            let t = 1.0 + i as f32 * 0.05;
+            let w = cpu::chebyshev(1.0, 1.2, t);
+            (0.0..=1.0).contains(&w) && w + 1e-6 >= cpu::chebyshev_bound(1.0, 1.2, t)
+        });
     report.check(
-        "Chebyshev's one-tailed bound (D&L 2006, Eq. 5) is never below the true share of distances past t; its cube is in [0, 1] and 1 at the mean",
-        violations == 0 && cubed_ok,
+        "Chebyshev's one-tailed bound (D&L 2006, Eq. 5) is never below the true share of distances past t; the biased weight is in [0, 1], 1 up to the biased mean, and never below the bound",
+        violations == 0 && biased_ok,
         json!({"tests": tests, "violations": violations}),
     );
 }
@@ -237,8 +241,7 @@ fn check_furnace(report: &mut Report) {
             backface: k & 1 == 0,
             visibility: k & 2 == 0,
             crush: k & 4 == 0,
-            sqrt_blend: k & 8 == 0,
-            bias: 0.25,
+            bias: 0.2,
         };
         let q = cpu::query(
             &grid,

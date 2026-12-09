@@ -1,8 +1,8 @@
 # DDGI: outline
 
 Phase 2 (`new-story`, `references/outline.md`; `new-story-paper`, "The chapters of a paper's story"). Citations are
-the paper's printed pages and sections now; they become index keys (source-index.json) in Phase 4. "Ref. code" is the
-paper's supplement. Budgets are `target=` seconds, about 1.2 × the narration.
+the paper's printed pages and sections now; they become index keys (source-index.json) in Phase 4. The method comes
+from the text alone; where the text gives no formula or value, the lab's own choice is said to be the lab's. Budgets are `target=` seconds, about 1.2 × the narration.
 
 ## Listener card
 
@@ -11,7 +11,7 @@ compute passes, depth and G-buffers, shadow maps, BRDFs and irradiance, Monte Ca
 tracing API does. Hears each sentence once, at speaking speed, and cannot scroll back. Terms defined where first
 said: global illumination (recalled), irradiance probe, probe grid and cage, light leak, octahedral map, atlas and
 gutter, hysteresis, surfel, cosine lobe and cosine-power lobe, distance moments (mean and mean square), Chebyshev's
-inequality, visibility weight, backface weight, normal (and view) bias, weight crush, bounce. Per chapter, the one
+inequality, visibility weight, backface weight, normal (and view) bias, low-irradiance reduction, bounce. Per chapter, the one
 question it answers is in its heading.
 
 ## Knowledge level
@@ -91,10 +91,10 @@ and colours in every chapter.
 
 ### 4. Probe rays (target 150) — how does a probe sample the scene each frame?
 
-- n rays from each probe's centre, directions on a spherical Fibonacci spiral (p9 §4.2; ref. code GEN:42-55). Visual:
+- n rays from each probe's centre, directions on a spherical Fibonacci spiral (p9 §4.2). Visual:
   one probe, rays drawn as the spiral builds point by point (`ddgiRays` 8 → 256).
-- Randomly rotated each frame, so over frames the directions cover the sphere (p9; one rotation per frame, ref. code
-  C:388). Visual: three frames' rays overlaid.
+- Randomly rotated each frame, so over frames the directions cover the sphere (p9; the lab: one rotation per
+  frame). Visual: three frames' rays overlaid.
 - All probes, every frame, same n (p9, p16); throughput independent of the screen (contribution 2). Visual: the whole
   grid tracing.
 - What a ray keeps: a surfel, its position and normal, and its distance (p8). Visual: hit points as small discs.
@@ -116,21 +116,21 @@ and colours in every chapter.
 
 - Irradiance 8×8, distance and distance² 16×16, octahedral, one atlas per kind, one-pixel gutters for bilinear
   filtering (p6 §3, Fig. 3). Visual: the atlas inset, one probe's tile outlined, a gutter texel's source lit.
-- Distance and distance² from the same rays, with a sharper cosine-power lobe (p10–11; power 50 in ref. code UPD:98).
+- Distance and distance² from the same rays, with a sharper cosine-power lobe (p10–11; the lab's power 32).
   Visual: the lobe drawn on the sphere, power 1 → 50; the depth tile sharpening.
 - Why so small: the weights let 16² medium precision replace large depth cube maps (p15). Visual: resolution sweep.
 
 ### 7. Reading the probes: the weights (target 300) — how does a pixel read the probes without leaks?
 
 - The query's inputs: point, normal, view direction (p10, p13 Fig. 6). Visual: Fig. 6 redrawn in 3D on the teapot.
-- **The interpolant, the core equation** (p13–15; ref. code SAMP:111-242), Fig. 7's progression, each weight a toggle:
+- **The interpolant, the core equation** (p13–15), Fig. 7's progression, each weight a toggle:
   classic trilinear (leaks) → + backface → + Chebyshev visibility → + bias. For each: the problem it fixes, the
   worked probe (one of the eight), its weight bar, the image change.
   - Backface: soft, falls off as the normal turns away from the probe (p13).
   - Visibility: the probe's mean and mean-square distance toward the point, Chebyshev's bound, only when farther than
     the mean (p14; c2's test reused).
   - Bias: move the test point off the surface along the normal (and toward the viewer) (p14, Fig. 6).
-  - The crush of low values (p14) and the epsilons (p15).
+  - The reduction of low irradiance (p14) and the epsilons (p15).
   - Trilinear last; normalise.
 - One shaded point followed back through everything: its cage, its weights, the texels it reads.
 - Probe count matters more than resolution (§6.1, Figs. 9–11). Visual: count and resolution sweeps.
@@ -141,22 +141,14 @@ and colours in every chapter.
   one bounce / converged (`ddgiBounces`).
 - The lag in static views; per-bounce collection possible (p15).
 
-### 9. Divergence (target 180) — where does the reference code differ from the text?
-
-- Both cited on screen per row (story/divergences.md): Eq. 1 normalised by Σw and its lerp weight; the 0.001 vs 1e-6
-  threshold; the backface floor 0.2; the crush on weights, not on irradiance; Chebyshev cubed, without bias; the
-  bias's view term (text vs Fig. 6 vs code). Each shown as a toggle beside the paper's reading where it changes the
-  image. The lab follows the text where it is specific, the code where the text is silent, and says which.
-- Listed briefly: energy factors 0.95 and 0.85, sqrt-space blending, ray start 0.08, distance clamp.
-
-### 10. Experimentation (target 150) — how does it compare on this machine?
+### 9. Experimentation (target 150) — how does it compare on this machine?
 
 - "These are the experimentation data run on this current machine." No numbers spoken.
 - Classic probes vs DDGI vs the path-traced reference (Figs. 7, 13); the weights' ablation (Fig. 7, Fig. 8); probe
   count and resolution (Figs. 9–11); hysteresis under a moving light; the performance panel per pass (Table 2's
   passes).
 
-### 11. Conclusion (target 130) — what should you remember?
+### 10. Conclusion (target 130) — what should you remember?
 
 - Recap: the map walked again, each mechanism on in order.
 - The paper's conclusion and assumption (incident light at a point ≈ at mutually visible probes; error grows as probes
@@ -173,7 +165,7 @@ and colours in every chapter.
 - `ddgiRays` 8–256: noise in the probes (flicker) at fixed hysteresis.
 - `ddgiProbeCounts` 2×2×2 → 8×4×8: leaks and indirect shadow detail (Fig. 9's finding).
 - `ddgiDepthSharpness` 1–50: the depth tile's sharpness and leaks at thin walls.
-- `ddgiBias` 0–0.5: self-shadow (too small) vs passing through thin occluders (too large) (ref. code SAMP:130-139).
+- `ddgiBias` 0–0.5: self-shadow (too small) vs passing through thin occluders (too large).
 - `ddgiBounces` 0/1/∞: Fig. 4.
 
 ## Worth a detailed demonstration
@@ -190,5 +182,5 @@ lobes, a Chebyshev plot (math canvas), the architecture map, readouts for one te
 ## Demonstrations needed (Phase 3)
 
 `room` (final), `probes` (classic irradiance probes, the leak), `octahedral`, `chebyshev` (math canvas), `rays`,
-`update` (Eq. 1 on a texel), `atlas`, `weights` (Fig. 7 progression), `bounces`, `divergence`, `compare`
+`update` (Eq. 1 on a texel), `atlas`, `weights` (Fig. 7 progression), `bounces`, `compare`
 (reference, performance panel).

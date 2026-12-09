@@ -66,9 +66,9 @@ ${cue "key" {' {glide cameraDistance 3.8 sentence}}}Each probe also keeps how fa
 
 ${cue "key" {' {glide cameraYaw 36.0 sentence}}}${cue "key" {' {callout "chebyshev"}}}When a point reads the probes, those distances tell the point which probes can see it.
 
-### Five contributions {#c1-contributions kind=2d density=0.2 diagram=contributions}
+### The contributions {#c1-contributions kind=2d density=0.2 diagram=contributions}
 
-${cue "key" {' {callout "contributions"}}}The paper lists five contributions.
+${cue "key" {' {callout "contributions"}}}Four of the paper's contributions make up the method this video follows.
 
 The first is probes that follow moving light and geometry, with occlusion, in a compact layout on the GPU.
 
@@ -76,7 +76,7 @@ The second is that the probes' rays cost the same whatever the screen's resoluti
 
 The third is a way to interpolate the probes that stays robust while geometry and lighting change.
 
-The fourth is an evaluation against path tracing, and the fifth is the shaders of a reference implementation.
+The fourth is an evaluation against path tracing.
 
 ### One frame {#c1-map kind=2d density=0.3 diagram=map}
 
@@ -108,7 +108,9 @@ ${cue "key" {' {glide cameraDistance 6.4 sentence}}}The video assumes you know h
 
 Every demonstration is rendered by the lab, the program that made this video.
 
-The lab implements the paper's method from its text, and takes the details the text leaves out from the paper's reference code.
+The lab implements the method from the paper's text alone.
+
+Where the text gives no formula or value, the lab makes its own choice, and the video says so.
 
 ### Where to read it {#c1-sources kind=2d density=0 sources="name, abstract, leaks, no-visibility, precomputed, contributions, frame-steps"}
 
@@ -213,11 +215,7 @@ ${cue "key" {' {callout "fig7"}}}The light of the sunlit probes ${overText
     "seeps into the shadows"}, and the darkness of the shadowed probes seeps into the light.
 
 ${overText
-    {'
-        {ddgiBackfaceRange 0.0 1.0}
-        {ddgiVisibilityRange 0.0 1.0}
-        {ddgiCrushRange 0.0 1.0}
-        {ddgiSqrtBlendRange 0.0 1.0}}
+    {' {ddgiBackfaceRange 0.0 1.0} {ddgiVisibilityRange 0.0 1.0} {ddgiCrushRange 0.0 1.0}}
     "With DDGI's weights, the probes a point cannot see drop out"}.
 
 ### Light field probes {#c2-lfp kind=3d density=0.5}
@@ -294,7 +292,11 @@ ${overText {' {ddgiChebyshevTRange 2.6 0.8}} "Up to the mean"}, the test calls t
 
 ${cue "key" {' {ddgiChebyshevT 2.2}}}Because it is only a bound, the test can call a hidden receiver partly visible.
 
-${cue "key" {' {ddgiChebyshevT 1.9}}}${cue "key" {' {callout "code-cube"}}}The paper's reference code cubes the bound, the lowest curve, which makes the test sharper.
+${cue "key" {' {ddgiChebyshevT 1.9}}}${cue "key" {' {callout "chebyshev"}}}The paper biases the test by the mean and the variance, as variance shadow maps do.
+
+It gives no values, so the lab picks ${overText
+    {' {ddgiChebyshevTRange 1.9 1.4}}
+    "small ones of its own"}.
 
 DDGI applies this test to every probe a point reads, with the distances the probe stores.
 
@@ -338,7 +340,7 @@ ${cue "key" {' {glide cameraDistance 6.4 sentence}}}The next three chapters foll
 
 The grid is section four point one, on pages eight and nine.
 
-## Probe rays {#c4 number=4 target=85 summary="The rays each probe traces: a spiral, rotated each frame, the same count for every probe, and what each ray keeps." sources="fibonacci, code-fibonacci, code-rotation, same-rays, contributions, frame-steps"}
+## Probe rays {#c4 number=4 target=85 summary="The rays each probe traces: a spiral, rotated each frame, the same count for every probe, and what each ray keeps." sources="fibonacci, same-rays, contributions, frame-steps"}
 
 ### A spiral of rays {#c4-spiral kind=3d density=0.7}
 
@@ -352,7 +354,7 @@ ${cue "key" {' {glide cameraYaw 32.0 sentence}}}${cue "key" {' {callout "fibonac
 
 ${overText {' {ddgiRaysRange 8.0 64.0}} "Their directions lie on a spherical Fibonacci spiral"}, which spreads any number of points evenly over the sphere.
 
-${cue "key" {' {callout "code-fibonacci"}}}The spiral steps evenly in height from the top of the sphere to the bottom, and turns by the golden angle at each step.
+${cue "key" {' {callout "fibonacci"}}}The spiral steps evenly in height from the top of the sphere to the bottom, and turns by the golden angle at each step.
 
 Here ${overText {' {ddgiRaysRange 64.0 16.0}} "each probe traces"} ${overText
     {' {ddgiRaysRange 16.0 64.0}}
@@ -367,7 +369,7 @@ ${cue "key" floatProbe}
 
 ${cue "key" {' {ddgiSeed 11.0}}}${cue "key" {' {callout "fibonacci"}}}The paper rotates the spiral at random.
 
-${cue "key" {' {ddgiSeed -1.0} {callout "code-rotation"}}}In its reference code, each frame turns the whole spiral by one random rotation, the same for every probe.
+${cue "key" {' {ddgiSeed -1.0} {callout "fibonacci"}}}In the lab, each frame turns the whole spiral by one random rotation, the same for every probe.
 
 ${cue "key" {' {glide cameraDistance 3.8 sentence}}}So over many frames, the rays cover the sphere, not the same sixty-four directions again and again.
 
@@ -393,11 +395,11 @@ The inset holds every probe's rays, one row per probe and one column per ray, wi
 
 ${cue "key" {' {glide cameraYaw 12.0 sentence}}}Rays that leave through the door are dashed, and keep only their direction.
 
-### Where to read it {#c4-sources kind=2d density=0 sources="fibonacci, code-fibonacci, code-rotation, same-rays, contributions, frame-steps"}
+### Where to read it {#c4-sources kind=2d density=0 sources="fibonacci, same-rays, contributions, frame-steps"}
 
-The rays are section four point two, on page nine, with the reference code's ray generation.
+The rays are section four point two, on page nine.
 
-## Shading surfels and blending them in {#c5 number=5 target=140 summary="How a probe's rays become irradiance: the surfels shaded, Eq. 1 on one texel, and the hysteresis that trades lag for flicker." sources="surfel-shading, previous-frame, eq1, code-weight, code-normalise, code-hysteresis, code-first-frame, storage"}
+## Shading surfels and blending them in {#c5 number=5 target=140 summary="How a probe's rays become irradiance: the surfels shaded, Eq. 1 on one texel, and the hysteresis that trades lag for flicker." sources="surfel-shading, previous-frame, eq1, storage"}
 
 ### Shading a surfel {#c5-shade kind=3d density=0.5}
 
@@ -423,11 +425,13 @@ ${cue "key" {' {callout "storage"}}}A probe's irradiance map has eight by eight 
 
 The arrow from the probe is ${overText {' {ddgiTexelYRange 5.0 3.0}} "one texel's direction"}.
 
-${cue "key" {' {glide cameraYaw 34.0 sentence}}}${cue "key" {' {callout "code-weight"}}}Each ray counts toward that texel by the cosine between its direction and the texel's, and not at all from behind.
+${cue "key" {' {glide cameraYaw 34.0 sentence}}}${cue "key" {' {callout "eq1"}}}Each ray counts toward that texel by the cosine between its direction and the texel's, and not at all from behind.
 
 ${cue "key" {' {glide cameraDistance 3.8 sentence}}}So the rays drawn thick and bright count most, and the rays that face away count for nothing.
 
-${cue "key" {' {ddgiTexelY 5.0}}}${cue "key" {' {callout "code-normalise"}}}In the reference code, the rays' radiance averaged with those weights gives the texel's mean for this frame.
+${cue "key" {' {ddgiTexelY 5.0}}}${cue "key" {' {callout "eq1"}}}Eq. 1 as printed only sums them, so the lab divides by the weights' sum.
+
+The rays' radiance averaged with those weights gives the texel's mean for this frame.
 
 ${cue "key" {' {glide cameraYaw 20.0 sentence}}}That cosine-weighted mean, times pi, is the irradiance of a surface facing the texel's way.
 
@@ -450,7 +454,7 @@ The paper calls alpha the hysteresis, and uses values ${overText
 
 ${cue "key" {' {ddgiHysteresis 0.95} {glide cameraYaw 32.0 sentence}}}The panel follows this texel: its value before the frame, the rays' mean, and its value after.
 
-${cue "key" {' {glide cameraDistance 3.8 sentence}}}${cue "key" {' {callout "code-first-frame"}}}On a probe's very first frame, the reference code sets alpha to zero, so each texel takes its first rays whole.
+${cue "key" {' {glide cameraDistance 3.8 sentence}}}On a probe's very first frame, the lab sets alpha to zero, so each texel takes its first rays whole.
 
 ### Every texel, every probe {#c5-all kind=3d density=0.4}
 
@@ -478,11 +482,11 @@ ${overText {' {ddgiHysteresisRange 0.95 0.5}} "A low alpha follows quickly"}, bu
 
 ${cue "key" {' {ddgiHysteresis 0.95} {callout "previous-frame"}}}After a sudden change, the light flows into place over several frames, and the paper accepts that lag.
 
-### Where to read it {#c5-sources kind=2d density=0 sources="surfel-shading, previous-frame, eq1, code-weight, code-normalise, code-hysteresis, code-first-frame, storage"}
+### Where to read it {#c5-sources kind=2d density=0 sources="surfel-shading, previous-frame, eq1, storage"}
 
 Shading and Eq. 1 are sections four point three and four point four, on page ten.
 
-## The atlas and the distances {#c6 number=6 target=105 summary="What each probe stores and how: two atlases with gutters, distances with a sharper lobe, and why they can be small." sources="storage, atlas, code-atlas, cosine-lobe, code-sharpness, threshold, code-miss, code-max-distance, small-depth"}
+## The atlas and the distances {#c6 number=6 target=105 summary="What each probe stores and how: two atlases with gutters, distances with a sharper lobe, and why they can be small." sources="storage, atlas, cosine-lobe, threshold, small-depth"}
 
 ### Two atlases {#c6-atlas kind=3d density=0.6}
 
@@ -496,7 +500,7 @@ ${cue "key" {' {callout "atlas"}}}All the probes' tiles are packed into one text
 
 ${cue "key" {' {ddgiProbe 150.0}}}One probe's tile is outlined in both.
 
-${cue "key" {' {ddgiProbe 140.0}}}${cue "key" {' {callout "code-atlas"}}}Each tile has a border one texel wide, called its gutter.
+${cue "key" {' {ddgiProbe 140.0}}}${cue "key" {' {callout "atlas"}}}Each tile has a border one texel wide, called its gutter.
 
 ${cue "key" {' {glide cameraDistance 6.4 sentence}}}${cue "key" {' {callout "atlas"}}}The gutter duplicates texels from the tile's edges, so the texture's filtering has no seams.
 
@@ -521,27 +525,27 @@ ${cue "key" {' {callout "cosine-lobe"}}}The distances come from the same rays as
 
 But each distance texel weights the rays by the cosine raised to a power, a much narrower lobe.
 
-${cue "key" {' {callout "code-sharpness"}}}The reference code uses a power of fifty.
+${cue "key" {' {callout "cosine-lobe"}}}The paper gives no power, and the lab uses thirty-two.
 
-${overText {' {ddgiDepthSharpnessRange 50.0 1.0}} "With a power of one"}, each distance texel would average rays from half the sphere, and its edges would blur.
+${overText {' {ddgiDepthSharpnessRange 32.0 1.0}} "With a power of one"}, each distance texel would average rays from half the sphere, and its edges would blur.
 
-${cue "key" {' {ddgiDepthSharpness 50.0} {callout "threshold"}}}Rays weighted below one thousandth are left out of a distance texel.
+${cue "key" {' {ddgiDepthSharpness 32.0} {callout "threshold"}}}Rays weighted below one thousandth are left out of a distance texel.
 
-${cue "key" {' {callout "code-max-distance"}}}In the reference code, a ray that leaves the room counts as the longest distance kept, ${overText
+In the lab, a ray that leaves the room counts as the longest distance kept, ${overText
     {' {ddgiDistanceShowRange 0.0 1.0}}
     "a length that grows with the spacing of the probes"}.
 
-${cue "key" {' {callout "code-chebyshev"}}}From a texel's mean and mean square, ${overText
+${cue "key" {' {callout "chebyshev"}}}From a texel's mean and mean square, ${overText
     {' {ddgiDistanceShowRange 1.0 2.0}}
     "the lookup gets its spread"}, which is what Chebyshev's test needs.
 
 ${cue "key" {' {callout "small-depth"}}}The weights that read these distances make small tiles enough, so sixteen by sixteen texels at medium precision replace the large depth cube maps of earlier work.
 
-### Where to read it {#c6-sources kind=2d density=0 sources="storage, atlas, code-atlas, cosine-lobe, code-sharpness, threshold, code-miss, code-max-distance, small-depth"}
+### Where to read it {#c6-sources kind=2d density=0 sources="storage, atlas, cosine-lobe, threshold, small-depth"}
 
 The layout is section three and its Figure three; the distances are section four point four.
 
-## Reading the probes {#c7 number=7 target=185 summary="How a pixel reads its eight probes without leaks: the backface, visibility, and trilinear weights, the moved test point, and the crush." sources="weights, backface, code-backface, chebyshev, code-chebyshev, code-cube, bias, code-bias, crush, code-crush, trilinear, code-trilinear, code-sqrt, fig7, count-vs-resolution"}
+## Reading the probes {#c7 number=7 target=185 summary="How a pixel reads its eight probes without leaks: the backface, visibility, and trilinear weights, the moved test point, and the reduction of low irradiance." sources="weights, backface, chebyshev, bias, fig6, crush, trilinear, epsilon, fig7, count-vs-resolution"}
 
 ### The room without the weights {#c7-leak kind=3d density=0.5}
 
@@ -586,27 +590,26 @@ ${cue "key" {' {callout "backface"}}}The first weight asks whether the probe is 
 ${overText {' {ddgiBackfaceRange 0.0 1.0}} "It falls off softly"}
 as the direction to the probe turns away from the normal.
 
-${cue "key" {' {callout "code-backface"}}}The reference code maps the cosine between them from zero to one, squares it, and adds zero point two.
+${cue "key" {' {callout "backface"}}}The paper gives no formula, so the lab uses the cosine between them, cut off at zero.
 
-So even a probe behind the surface keeps a little weight.
+So a probe level with the surface, or behind it, gets no weight.
 
 ### Visibility {#c7-visibility kind=3d density=0.7}
 
 ${cue "key" {opening demoWeights panelValues {append baseRoom {append sphereCamera {'
     {ddgiVisibility 0.0}
     {ddgiCrush 0.0}
-    {ddgiSqrtBlend 0.0}
     {ddgiShowProbes 1.0}}}}}}
 
 ${cue "key" {' {callout "chebyshev"}}}The second weight is Chebyshev's test, on the distances each probe recorded toward X.
 
-${cue "key" {' {glide cameraYaw 40.0 sentence}}}${cue "key" {' {callout "code-chebyshev"}}}The probe looks up the mean and mean square of its distances in the direction of X.
+${cue "key" {' {glide cameraYaw 40.0 sentence}}}${cue "key" {' {callout "chebyshev"}}}The probe looks up the mean and mean square of its distances in the direction of X.
 
 ${cue "key" {' {glide cameraDistance 2.4 sentence}}}If X is nearer than the mean, the probe sees it; if farther, the bound says how much it may still see.
 
 ${overText {' {ddgiVisibilityRange 0.0 1.0}} "The probes that the sphere hides from X drop out"}.
 
-${cue "key" {' {callout "code-cube"}}}The reference code cubes the bound, as the second chapter showed.
+${cue "key" {' {callout "chebyshev"}}}The lab's small biases, from the second chapter, keep a probe from hiding a point that sits right at its mean.
 
 ### A test point off the surface {#c7-bias kind=3d density=0.7}
 
@@ -617,33 +620,32 @@ ${cue "key" floatSphere}
 
 ${cue "key" {' {callout "bias"}}}Tested exactly at the surface, X sits right at the distances its probes recorded, so a probe can find X just beyond them and call it hidden.
 
-${cue "key" {' {callout "code-bias"}}}So the test point ${overText
-    {' {ddgiBiasRange 0.0 0.25}}
-    "moves off the surface"} by the normal plus three times the direction to the viewer, all scaled by a quarter of a metre.
+${cue "key" {' {callout "bias"}}}So the test point ${overText
+    {' {ddgiBiasRange 0.0 0.2}}
+    "moves off the surface"} by half the normal plus half the direction to the viewer.
+
+The lab scales that by a fifth of a metre.
 
 ${cue "key" {' {glide cameraDistance 3.6 sentence}}}The small dot is the moved test point.
 
-${cue "key" {' {glide cameraYaw 40.0 sentence}}}${cue "key" {' {callout "bias"}}}The paper's text moves it toward the probes, but its figure and its code move it toward the viewer, and the lab follows the code.
+${cue "key" {' {glide cameraYaw 40.0 sentence}}}${cue "key" {' {callout "fig6"}}}The paper's text moves it toward the probes, but its figure moves it toward the viewer, and the lab follows the figure.
 
-### Crush, trilinear, and the sum {#c7-crush kind=3d density=0.6}
+### Low irradiance, trilinear, and the sum {#c7-crush kind=3d density=0.6}
 
 ${cue "key" {opening demoWeights panelValues {append baseRoom {append sphereCamera {'
     {ddgiCrush 0.0}
-    {ddgiSqrtBlend 0.0}
     {ddgiShowProbes 1.0}}}}}}
 ${cue "key" floatSphere}
 
 ${cue "key" {' {callout "crush"}}}The paper then ${overText
     {' {ddgiCrushRange 0.0 1.0}}
-    "pushes very small values down further"}, because the eye notices faint light in dark places.
+    "reduces very low irradiance"}, below five percent of the range, because the eye notices faint light in dark places.
 
-${cue "key" {' {glide cameraYaw 38.0 sentence}}}${cue "key" {' {callout "code-crush"}}}In the reference code, a weight below zero point two becomes its cube, divided by zero point zero four.
+${cue "key" {' {glide cameraYaw 38.0 sentence}}}${cue "key" {' {callout "crush"}}}It names no curve, so the lab picks one.
 
-${cue "key" {' {glide cameraYaw 24.0 sentence}}}${cue "key" {' {callout "code-trilinear"}}}Last, the trilinear weight multiplies in, and the eight weights are divided by their sum.
+A probe's irradiance below five percent of what the screen shows as white is scaled by its share of that five percent.
 
-${cue "key" {' {callout "code-sqrt"}}}Unless it is built for linear blending, the code ${overText
-    {' {ddgiSqrtBlendRange 0.0 1.0}}
-    "blends the probes' irradiance as square roots"}, and squares the result.
+${cue "key" {' {glide cameraYaw 24.0 sentence}}}${cue "key" {' {callout "trilinear"}}}Last, the trilinear weight multiplies in, and the eight weights are divided by their sum.
 
 ${cue "key" {' {glide cameraDistance 3.8 sentence}}}The panel splits each probe's weight into those factors, and gives its share.
 
@@ -655,10 +657,8 @@ ${cue "key" floatRoom}
 Back in the room, the lab switches the weights on one by one.
 
 ${overText {' {ddgiBackfaceRange 0.0 1.0}} "Facing comes first"}, then ${overText
-    {' {ddgiVisibilityRange 0.0 1.0} {ddgiCrushRange 0.0 1.0}}
-    "visibility and the crush"}, then ${overText
-        {' {ddgiSqrtBlendRange 0.0 1.0}}
-        "the square-root blend"}.
+    {' {ddgiVisibilityRange 0.0 1.0}}
+    "visibility"}, then ${overText {' {ddgiCrushRange 0.0 1.0}} "the reduction of low irradiance"}.
 
 ${cue "key" {' {glide cameraYaw 30.0 sentence}}}With every weight on, the light stays on the side of the walls it entered.
 
@@ -671,7 +671,7 @@ ${cue "key" {' {callout "count-vs-resolution"}}}The paper finds that the number 
 
 ${overText {' {ddgiGridXRange 3.0 1.0} {ddgiGridZRange 3.0 1.0}} "With too few probes"}, the light leaks again, more subtly.
 
-### Where to read it {#c7-sources kind=2d density=0 sources="weights, backface, code-backface, chebyshev, code-chebyshev, code-cube, bias, code-bias, crush, code-crush, trilinear, code-trilinear, code-sqrt, fig7, count-vs-resolution"}
+### Where to read it {#c7-sources kind=2d density=0 sources="weights, backface, chebyshev, bias, fig6, crush, trilinear, epsilon, fig7, count-vs-resolution"}
 
 The weights are section five point two, on pages thirteen to fifteen, with Figures six and seven.
 
@@ -699,74 +699,9 @@ The paper notes that this lag shows most in still views.
 
 Bounces are section five point three, on page fifteen.
 
-## Where the code differs {#c9 number=9 target=105 summary="Where the paper's reference code says something other than its text, what each difference changes, and which the lab follows." sources="reference-code, eq1, code-normalise, threshold, backface, code-backface, crush, code-crush, chebyshev, code-cube, bias, code-bias, code-energy, code-scale, code-sqrt"}
+## Experiments on this machine {#c9 number=9 target=65 summary="The paper's comparisons, run on this machine as the video is recorded." sources="fig7, count-vs-resolution, timings"}
 
-### Text and code {#c9-intro kind=3d density=0.4}
-
-${cue "key" {opening demoDivergence panelHidden {append baseRoom roomCamera}}}
-${cue "key" floatRoom}
-
-${cue "key" {' {glide cameraDistance 6.6 sentence}}}${cue "key" {' {callout "reference-code"}}}The paper leaves some details to its reference code, and in a few places the two say different things.
-
-### Eq. 1 {#c9-eq1 kind=3d density=0.5}
-
-${cue "key" {opening demoUpdate panelValues {append baseRoom {append probeCamera {'
-    {ddgiShowProbes 0.0}}}}}}
-${cue "key" floatProbe}
-
-${cue "key" {' {glide cameraYaw 32.0 sentence}}}${cue "key" {' {callout "eq1"}}}As printed, Eq. 1 sums the rays' weighted radiance, without dividing, and puts alpha on the new value.
-
-A raw sum would grow with the number of rays, and alpha on the new value contradicts the text beside it.
-
-${cue "key" {' {glide cameraDistance 3.8 sentence}}}${cue "key" {' {callout "code-normalise"}}}The code divides by the weights' sum, and, like the text, keeps alpha of the old value.
-
-The lab follows the text and the code.
-
-${cue "key" {' {glide cameraYaw 18.0 sentence}}}${cue "key" {' {callout "threshold"}}}A second difference is the threshold: for distance texels, the text skips rays weighted below one thousandth, where the code skips only those below one millionth.
-
-For irradiance the text names no threshold, so the lab uses the code's there.
-
-### The weights {#c9-weights kind=3d density=0.6}
-
-${cue "key" {opening demoDivergence panelHidden {append baseRoom roomCamera}}}
-${cue "key" floatRoom}
-
-${cue "key" {' {callout "code-backface"}}}The text describes a soft backface weight, and the code keeps it ${overText
-    {' {ddgiBackfaceRange 1.0 0.0}}
-    "above zero point two"}, so it never culls a probe.
-
-${cue "key" {' {ddgiBackface 1.0} {callout "code-crush"}}}The text crushes low irradiance, and the code ${overText
-    {' {ddgiCrushRange 1.0 0.0}}
-    "crushes low weights"}.
-
-${cue "key" {' {ddgiCrush 1.0} {callout "code-cube"}}}The text biases Chebyshev's test by its mean and variance, and the code instead ${overText
-    {' {ddgiVisibilityRange 1.0 0.0}}
-    "cubes the bound"}.
-
-${cue "key" {' {ddgiVisibility 1.0} {callout "code-sqrt"}}}The code also ${overText
-    {' {ddgiSqrtBlendRange 1.0 0.0}}
-    "blends square roots of irradiance"}, which the text never mentions.
-
-${cue "key" {' {ddgiSqrtBlend 1.0}}}The text gives these weights only in words, so the lab takes their exact form from the code.
-
-### Energy {#c9-energy kind=3d density=0.4}
-
-${cue "key" {opening demoDivergence panelHidden {append baseRoom roomCamera}}}
-${cue "key" floatRoom}
-
-${cue "key" {' {callout "code-energy"}}}The code scales every ray's radiance by zero point nine five.
-
-${cue "key" {' {glide cameraYaw 30.0 sentence}}}${cue "key" {' {callout "code-scale"}}}It scales the result by zero point eight five, and by pi over two.
-
-The text names none of these factors, and the lab leaves them out, so its irradiance is pi times the texels' mean.
-
-### Where to read it {#c9-sources kind=2d density=0 sources="reference-code, eq1, code-normalise, threshold, backface, code-backface, crush, code-crush, chebyshev, code-cube, bias, code-bias, code-energy, code-scale, code-sqrt"}
-
-The reference code is the paper's supplement, named in section five.
-
-## Experiments on this machine {#c10 number=10 target=65 summary="The paper's comparisons, run on this machine as the video is recorded." sources="fig7, count-vs-resolution, timings"}
-
-### The comparisons {#c10-methods kind=3d density=0.5}
+### The comparisons {#c9-methods kind=3d density=0.5}
 
 ${cue "key" {opening demoRoom panelPerformance {append baseRoom {append roomCamera classicProbes}}}}
 ${cue "key" floatRoom}
@@ -778,11 +713,7 @@ ${cue "key" {' {glide cameraYaw 28.0 sentence}}}These are the experimentation da
 ${cue "key" {' {callout "timings"}}}The panel on the right times the frame on this machine, as these frames render.
 
 ${cue "key" {' {callout "fig7"}}}First come classic probes, and then ${overText
-    {'
-        {ddgiBackfaceRange 0.0 1.0}
-        {ddgiVisibilityRange 0.0 1.0}
-        {ddgiCrushRange 0.0 1.0}
-        {ddgiSqrtBlendRange 0.0 1.0}}
+    {' {ddgiBackfaceRange 0.0 1.0} {ddgiVisibilityRange 0.0 1.0} {ddgiCrushRange 0.0 1.0}}
     "DDGI's weights"}: watch the walls and the floor.
 
 ${overText {' {ddgiRaysRange 64.0 256.0}} "With more rays per probe"}, each frame's estimate is less noisy, so the probes flicker less.
@@ -791,7 +722,7 @@ ${cue "key" {' {ddgiRays 64.0} {callout "count-vs-resolution"}}}${overText
     {' {ddgiGridXRange 3.0 1.0} {ddgiGridZRange 3.0 1.0}}
     "With fewer probes"}, the leaks come back.
 
-### Against a reference {#c10-reference kind=3d density=0.5}
+### Against a reference {#c9-reference kind=3d density=0.5}
 
 ${cue "key" {opening demoReference panelHidden {append baseRoom {append roomCamera {'
     {ddgiReference 1.0}}}}}}
@@ -806,13 +737,13 @@ ${overText {' {ddgiReferenceRange 1.0 0.0}} "Here is DDGI's image"}, and ${overT
 
 An experiment that comes with this video measures how far each version's image is from the reference, on whichever machine runs it.
 
-### Where to read it {#c10-sources kind=2d density=0 sources="fig7, count-vs-resolution, timings"}
+### Where to read it {#c9-sources kind=2d density=0 sources="fig7, count-vs-resolution, timings"}
 
 The paper's own results are in section six.
 
-## Conclusion {#c11 number=11 target=100 summary="The frame once more, the paper's conclusion and limits, three takeaways, and the references." sources="conclusion, assumption, future, previous-frame"}
+## Conclusion {#c10 number=10 target=100 summary="The frame once more, the paper's conclusion and limits, three takeaways, and the references." sources="conclusion, assumption, future, previous-frame"}
 
-### The frame once more {#c11-recap kind=3d density=0.5}
+### The frame once more {#c10-recap kind=3d density=0.5}
 
 ${cue "key" {opening demoRays panelHidden {append baseRoom {append roomCamera {'
     {ddgiShowProbes 1.0}}}}}}
@@ -832,7 +763,7 @@ ${cue "key" {opening demoAtlas panelHidden {append baseRoom {append roomCamera {
 ${cue "key" {opening demoWeights panelHidden {append baseRoom {append sphereCamera {'
     {ddgiShowProbes 1.0}}}}}}Each pixel reads its eight probes, weighted by facing, by Chebyshev's test, and by place.
 
-### What the paper concludes {#c11-paper kind=3d density=0.4}
+### What the paper concludes {#c10-paper kind=3d density=0.4}
 
 ${cue "key" {opening demoRoom panelHidden {append baseRoom roomCamera}}}
 ${cue "key" floatRoom}
@@ -851,27 +782,23 @@ ${cue "key" {' {ddgiGridX 3.0} {ddgiGridZ 3.0} {callout "previous-frame"}}}Its l
 
 ${cue "key" {' {callout "future"}}}The authors leave choosing which probes to update, and other paths for glossy light, to future work.
 
-### Three things to remember {#c11-takeaways kind=3d density=0.3}
+### Three things to remember {#c10-takeaways kind=3d density=0.3}
 
 ${cue "key" {opening demoRoom panelHidden {append baseRoom {append roomCamera classicProbes}}}}
 ${cue "key" floatRoom}
 
 ${overText
-    {'
-        {ddgiBackfaceRange 0.0 1.0}
-        {ddgiVisibilityRange 0.0 1.0}
-        {ddgiCrushRange 0.0 1.0}
-        {ddgiSqrtBlendRange 0.0 1.0}}
+    {' {ddgiBackfaceRange 0.0 1.0} {ddgiVisibilityRange 0.0 1.0} {ddgiCrushRange 0.0 1.0}}
     "First, probes leak because they lack visibility, so DDGI stores distances and tests them"}.
 
 ${cue "key" {' {ddgiShowProbes 1.0}}}Second, a few rays per probe each frame, blended over time, keep the probes current.
 
 ${cue "key" {' {ddgiShowProbes 0.0}}}Third, the quality is won where the probes are read: by facing, by visibility, and from a test point moved off the surface.
 
-### Where to read it {#c11-sources kind=2d density=0 sources="conclusion, assumption, future, previous-frame"}
+### Where to read it {#c10-sources kind=2d density=0 sources="conclusion, assumption, future, previous-frame"}
 
 The conclusion and its limits are in section seven.
 
-### References {#c11-references kind=2d density=0 references=true}
+### References {#c10-references kind=2d density=0 references=true}
 
 These are the works this video cites, the paper itself among them.

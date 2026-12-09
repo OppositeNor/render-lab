@@ -16,12 +16,29 @@ Notable changes to Render Lab. The format follows [Keep a Changelog](https://kee
   time, so the interface names no package. `docs/usage.md`, `docs/usage.zh-CN.md`, and `tools/rpc_check.py` (the
   GPU checks) document and verify it; the `home --snapshot` page grammar gained `viewer:<demo>?<key>=<value>`.
 
+### Changed
+
+- Papers: DDGI follows the paper's text alone. Where the text gives no formula or value, the lab makes its own choice
+  and says so: the backface weight is the clamped cosine, the Chebyshev test takes small mean and variance biases,
+  irradiance below 5% of the display's white is reduced, the test point moves by half the normal and half the view direction,
+  and the atlases have no outer border. The Divergence chapter and its demonstration are removed, so the story has ten
+  chapters.
+- Skills: `new-investigation` and `new-story-paper` refuse code with no license, or with a license that prohibits
+  studying it this way (not read, used, or cited); code whose license allows only private implementations goes in a
+  local package, after asking the user.
+
 ### Fixed
 
 - Windows: a sound's player is stopped with its whole process tree (`lab/src/audio/process.rs`), in a job object that
   also ends it when the lab exits. A package manager's `ffplay` shim, which starts the real `ffplay` as its own child,
   no longer keeps playing — and holding the console window open — after the window closes; the player also starts
   without a console window of its own.
+- Windows: the settings file is `%APPDATA%\render-lab\config.toml` (an absolute `XDG_CONFIG_HOME` still wins), so
+  **Save and Apply** writes it and the next launch restores the language, the theme, the volumes, and the viewer's
+  layout. Windows does not set the `HOME` the lab looked for, so every setting lasted one session; user themes and
+  experiment presets now use the same folder. A Windows launch that had `HOME` set (a Git Bash shell) saved its
+  settings, themes, and presets in `~/.config/render-lab`; they stay there, so move that folder to
+  `%APPDATA%\render-lab` to carry them over.
 
 ## [0.0.10] - 2026-12-07
 
@@ -30,8 +47,7 @@ Notable changes to Render Lab. The format follows [Keep a Changelog](https://kee
 - Papers: DDGI, the method of "Dynamic Diffuse Global Illumination with Ray-Traced Irradiance Fields" (Majercik et
   al., JCGT 8(2), 2019), in `packages/paper_ddgi`. It is implemented from the paper as the lab's own WGSL program:
   the trace, surfel shading, Eq. 1's update of irradiance and distance, gutters, and the weighted query. A CPU
-  mirror and a selftest check it. Where §5 defers to its supplement's reference code, the lab follows that code's
-  math, cited by file and line, and copies none of it. The package has a closed room lit through one door with a
+  mirror and a selftest check it. The package has a closed room lit through one door with a
   path-traced reference, eleven demonstrations, a Chebyshev math scene, and the experiment `experiments/weights.toml`
   (classic probes, each weight added, fewer probes, against the reference). Its narrated story has eleven chapters
   (English 23.5 min, zh-CN 28.9 min) and is published as the narration package `paper_ddgi_narration`.

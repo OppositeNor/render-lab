@@ -12,9 +12,8 @@ Reviewed from offscreen stills (`home --snapshot … --page viewer:<demo>`, 16 l
 | `atlas` | both atlases, the followed probe's tile outlined and linked | `ddgiDistanceShow` (μ, E[d²], σ) | works |
 | `octahedral` | sphere → octahedron → square (`ddgiUnfold`), the texel's direction as a dot | unfold slider, texel sliders | works; the map's pole is world +z, so the square faces the default camera |
 | `weights` | X, its normal, the biased test point, the eight cage probes linked by share; readout backface × visibility × trilinear → share | click a surface; weight toggles; `ddgiBias` | works; a probe the teapot hides shows visibility 0 |
-| `chebyshev` | math canvas: a texel's distances, μ, σ, receiver t, the bound, its cube, the true share | `ddgiChebyshevT` | works; within the script budget at 120 samples |
+| `chebyshev` | math canvas: a texel's distances, μ, σ, receiver t, the bound, the true share | `ddgiChebyshevT` | works; within the script budget at 120 samples |
 | `bounces` | one bounce (`ddgiMultiBounce` 0) | toggle | values only |
-| `divergence` | the room with the paper/code choices as toggles (`ddgiSqrtBlend`, `ddgiCrush`, backface) | toggles | values only; the Divergence chapter's cues set them |
 
 Open (Phase 6): an image click handler on the atlas insets (pick a probe and texel there); the rays' surfel discs
 sized in metres; the reference's noise in short stills.

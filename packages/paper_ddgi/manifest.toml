@@ -1,5 +1,5 @@
 # The DDGI investigation's package (its code is src/paper/ddgi, which names it with `Investigation::package`): a
-# demonstration of Majercik et al. 2019's method, read from the paper and its supplemental reference code. Its text,
+# demonstration of Majercik et al. 2019's method, read from the paper. Its text,
 # citation index, pseudo-code listings, demonstrations, scene, and narrated video.
 
 name = "paper_ddgi"

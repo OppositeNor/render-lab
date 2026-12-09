@@ -16,7 +16,6 @@ lab::demo_enum! {
         Octahedral => "octahedral",
         Weights => "weights",
         Bounces => "bounces",
-        Divergence => "divergence",
         Chebyshev => "chebyshev",
     }
 }

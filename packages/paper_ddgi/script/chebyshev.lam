@@ -6,8 +6,7 @@ What the story draws on the canvas (lab/src/math/) to teach the visibility test 
 distance texel's rays as a histogram of their distances (three quarters near a wall 2.1 m away, a quarter near an
 edge 0.9 m away; the lab's seeded example, src/paper/ddgi/script.rs); their mean μ and spread σ, the two moments
 the texel keeps; a receiver at distance t (`ddgiChebyshevT`), and the share of the rays that reach it; then
-Chebyshev's bound beside that share (1 up to the mean, σ² / (σ² + (t − μ)²) beyond it), and its cube, which the
-reference code uses. Every number comes from the package's natives, through cpu.rs.
+Chebyshev's bound beside that share (1 up to the mean, σ² / (σ² + (t − μ)²) beyond it). Every number comes from the package's natives, through cpu.rs.
 
 $[Import* std]
 $[Import* render_lab_runtime]
@@ -20,7 +19,7 @@ The scene
 $[# _size 0.42]
 Fn([], Score). The test as a score of 4 steps. It draws the example's distances (seeded: the same in every frame),
 their two moments (§4.4), and from them the share of the rays that reach at least t, Chebyshev's one-tailed bound
-on it (1 up to the mean), and its cube, as the reference code weights a probe: each from the package's natives.
+on it (1 up to the mean): each from the package's natives.
 $[# {_score}
     [# t {clamp {ddgiChebyshevT} 0.0 3.0}]
     [# _samples {chebyshevSamples}]
@@ -29,7 +28,6 @@ $[# {_score}
     [# _sigma {sqrt {abs {- {* _mu _mu} {.meanSquare _moments}}}}]
     [# {_share x} {chebyshevShare x}]
     [# {_bound x} {chebyshevBound x}]
-    [# {_cubed x} {chebyshevCubed x}]
     [# top {axesIn
         {box {v2 -6.5 0.6} {v2 1.6 3.2}}
         {axisRange 0.0 3.0 0.5}
@@ -74,13 +72,9 @@ $[# {_score}
         {axesFigure "lowAxes" low textDimColor 0.32 true true}
         {plot "share" low _share 0.0 3.0 incidentColor 2.5}
         {plot "bound" low _bound 0.0 3.0 selectedColor 3.0}
-        {plot "cubed" low _cubed 0.0 3.0 reflectedColor 2.0}
         {moveTo
             {caption "boundNote" {textKey "chebyshevmath-bound"} 0.32 selectedColor}
             {v2 4.5 -0.8}}
-        {moveTo
-            {caption "cubedNote" {textKey "chebyshevmath-cubed"} 0.32 reflectedColor}
-            {v2 4.5 -1.3}}
         {moveTo
             {caption "shareNote" {textKey "chebyshevmath-share"} 0.32 incidentColor}
             {v2 4.5 -1.8}}}}]

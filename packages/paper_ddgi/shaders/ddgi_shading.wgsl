@@ -6,10 +6,9 @@
 // so SceneVaryings, SceneOutput, gFrame, gObjects, and common.wgsl are in scope;
 // ddgi_passes.wgsl holds the per-frame passes of §4.
 //
-// Written for the lab from the paper's text, with its supplemental reference code
-// (the G3D shaders the paper names for the exact details, p11) read for what the
-// text leaves open; the lab's own code (MIT). src/paper/ddgi/cpu.rs mirrors it on
-// the CPU, and `selftest` compares the two.
+// Written for the lab from the paper's text alone; where the text gives no formula
+// or value, the choice is the lab's own, and says so. The lab's own code (MIT).
+// src/paper/ddgi/cpu.rs mirrors it on the CPU, and `selftest` compares the two.
 
 // gShading: the method's parameters (the `///` tags; the lab packs them from the
 // shot, lab/src/shader_data.rs). The passes read them here too.
@@ -30,8 +29,8 @@ struct DdgiShading {
     /// 0.95 in its Fig. 12).
     /// {@ key=ddgiHysteresis default=0.95 range=0,0.99 label=ddgi text=controls-hysteresis help=help-ddgiHysteresis}
     hysteresis: f32,
-    /// The exponent of the cosine-power lobe the distances are blended with (§4.4; 50 in the reference code).
-    /// {@ key=ddgiDepthSharpness default=50 range=1,100 label=ddgi text=controls-depth_sharpness help=help-ddgiDepthSharpness}
+    /// The exponent of the cosine-power lobe the distances are blended with (§4.4 gives no value; 32 is the lab's).
+    /// {@ key=ddgiDepthSharpness default=32 range=1,100 label=ddgi text=controls-depth_sharpness help=help-ddgiDepthSharpness}
     depthSharpness: f32,
     /// Whether the probes update each frame; at 0 they keep what they hold (a baked probe grid).
     /// {@ key=ddgiUpdate default=1 range=0,1 label=ddgi text=controls-update help=help-ddgiUpdate}
@@ -45,16 +44,13 @@ struct DdgiShading {
     /// The query's visibility weight: Chebyshev's test on the probe's distances (§5.2, third bullet).
     /// {@ key=ddgiVisibility default=1 range=0,1 label=weights text=controls-visibility help=help-ddgiVisibility}
     visibility: f32,
-    /// The offset of the point the visibility test is made from, in metres (§5.2, fourth bullet; 0.25 in the
-    /// reference code). 0 turns it off.
-    /// {@ key=ddgiBias default=0.25 range=0,0.6 unit=m label=weights text=controls-bias help=help-ddgiBias}
+    /// The offset of the point the visibility test is made from, in metres (§5.2, fourth bullet, and Fig. 6; the
+    /// value is the lab's). 0 turns it off.
+    /// {@ key=ddgiBias default=0.2 range=0,0.6 unit=m label=weights text=controls-bias help=help-ddgiBias}
     bias: f32,
-    /// The crush of small weights (§5.2, second bullet, as the reference code does it).
+    /// The low-irradiance weighting (§5.2, second bullet): a probe's irradiance below 5% of the display's white reduced.
     /// {@ key=ddgiCrush default=1 range=0,1 label=weights text=controls-crush help=help-ddgiCrush}
     crush: f32,
-    /// Whether the probes' irradiance is blended as its square root (the reference code's blending space).
-    /// {@ key=ddgiSqrtBlend default=1 range=0,1 label=weights text=controls-sqrt_blend help=help-ddgiSqrtBlend}
-    sqrtBlend: f32,
     /// How much of the probes' indirect light the scene shows (0: direct light only).
     /// {@ key=ddgiIndirect default=1 range=0,1 label=show text=controls-indirect help=help-ddgiIndirect}
     indirect: f32,
@@ -112,7 +108,7 @@ fn ddgiStep() -> vec3<f32> {
     return (DDGI_GRID_HI - DDGI_GRID_LO) / vec3<f32>(ddgiCounts() - vec3<i32>(1));
 }
 
-// The probe index of grid coordinates: x fastest, then y, then z (the reference code's GridHelpers.glsl:122).
+// The probe index of grid coordinates: x fastest, then y, then z.
 fn ddgiIndex(g: vec3<i32>) -> u32 {
     let c = ddgiCounts();
     return u32(g.x + g.y * c.x + g.z * c.x * c.y);
@@ -128,8 +124,8 @@ fn ddgiProbePosition(p: u32) -> vec3<f32> {
     return DDGI_GRID_LO + ddgiStep() * vec3<f32>(ddgiCoord(p));
 }
 
-// The longest distance a probe stores: 1.5 times the diagonal between neighbouring probes (the lab's; the
-// reference code takes 1.5 times the length of the box divided by the probe counts, C:164-166).
+// The longest distance a probe stores: 1.5 times the diagonal between neighbouring probes (the lab's choice; the
+// paper gives none).
 fn ddgiMaxDistance() -> f32 {
     return 1.5 * length(ddgiStep());
 }
@@ -157,17 +153,16 @@ fn ddgiOctDecode(e: vec2<f32>) -> vec3<f32> {
 }
 
 // ---------------------------------------------------------------------------
-// The atlases (Fig. 3; the reference code's layout, C:569-573 and SAMP:60-79):
-// one tile of side + 2 texels per probe, its interior framed by a one-texel
-// gutter, the probes x + y·cx in a row and z down the rows, and a one-texel
-// border around the whole atlas.
+// The atlases (Fig. 3; the lab's layout): one tile of side + 2 texels per
+// probe, its interior framed by a one-texel gutter, the probes x + y·cx in a
+// row and z down the rows.
 
 // The atlas texel of a probe's interior texel t (0 to side - 1).
 fn ddgiAtlasTexel(p: u32, t: vec2<i32>, side: i32) -> vec2<i32> {
     let c = ddgiCounts();
     let perRow = c.x * c.y;
     let tile = vec2<i32>(i32(p) % perRow, i32(p) / perRow);
-    return tile * (side + 2) + vec2<i32>(2) + t;
+    return tile * (side + 2) + vec2<i32>(1) + t;
 }
 
 // Which probe and interior texel an atlas texel is (t may be -1 or side: a gutter); PROBE_NONE outside the
@@ -180,7 +175,7 @@ struct AtlasPlace {
 fn ddgiAtlasPlace(q: vec2<i32>, side: i32) -> AtlasPlace {
     let c = ddgiCounts();
     let perRow = c.x * c.y;
-    let r = q - vec2<i32>(1);
+    let r = q;
     let tile = vec2<i32>(floor(vec2<f32>(r) / f32(side + 2)));
     if (any(r < vec2<i32>(0)) || tile.x >= perRow || tile.y >= c.z) {
         return AtlasPlace(PROBE_NONE, vec2<i32>(0));
@@ -208,7 +203,7 @@ fn ddgiGutterSource(t: vec2<i32>, side: i32) -> vec2<i32> {
     return u;
 }
 
-// The direction of a probe's interior texel t: its centre in [-1, 1]², decoded (the reference code's UPD:58).
+// The direction of a probe's interior texel t: its centre in [-1, 1]², decoded.
 fn ddgiTexelDirection(t: vec2<i32>, side: i32) -> vec3<f32> {
     let o = (vec2<f32>(t) + vec2<f32>(0.5)) * (2.0 / f32(side)) - vec2<f32>(1.0);
     return ddgiOctDecode(o);
@@ -230,8 +225,8 @@ fn ddgiAtlasSample(atlas: texture_2d<f32>, p: u32, d: vec3<f32>, side: i32) -> v
 }
 
 // ---------------------------------------------------------------------------
-// The probe rays' directions (§4.2): a spherical Fibonacci spiral of n points
-// (the reference code's GEN:42-55), all rotated by the frame's random rotation.
+// The probe rays' directions (§4.2): a spherical Fibonacci spiral of n points,
+// all rotated by the frame's random rotation.
 
 fn ddgiFibonacci(i: f32, n: f32) -> vec3<f32> {
     let golden = sqrt(5.0) * 0.5 + 0.5;
@@ -243,10 +238,9 @@ fn ddgiFibonacci(i: f32, n: f32) -> vec3<f32> {
 }
 
 // ---------------------------------------------------------------------------
-// The irradiance query (§5.2, Fig. 6; its weights in the reference code's order,
-// SAMP:111-242): each probe of the point's cage weighted by facing, visibility,
-// the crush of small weights, and the trilinear weight; the weighted mean of
-// their irradiance toward the normal.
+// The irradiance query (§5.2, Fig. 6): each probe of the point's cage weighted
+// by facing, visibility, and the trilinear weight, its irradiance toward the
+// normal reduced where it is very low; the weighted mean of those irradiances.
 
 struct CageProbe {
     probe: u32,
@@ -262,8 +256,34 @@ struct Query {
     probes: array<CageProbe, 8>,
 }
 
-fn ddgiCube(x: f32) -> f32 {
-    return x * x * x;
+// The lab's mean bias (metres) and least variance (m²) of the visibility test: §5.2 asks for a mean- and
+// variance-biased Chebyshev test, as variance shadow maps do, and gives no values (cpu.rs `MEAN_BIAS`).
+const DDGI_MEAN_BIAS: f32 = 0.02;
+const DDGI_MIN_VARIANCE: f32 = 1e-4;
+// The share of the range below which a probe's irradiance is reduced (§5.2: 5%); the range is the lab's display range,
+// a texel value (E / π, a white surface's radiance) of 1 shown as white (cpu.rs `LOW_IRRADIANCE`).
+const DDGI_LOW_IRRADIANCE: f32 = 0.05;
+
+// Chebyshev's one-tailed bound on the share of the probe's rays toward the point that reach `dist`, from the
+// texel's two moments, with the lab's biases: 1 up to the biased mean (cpu.rs `chebyshev`).
+fn ddgiVisibilityWeight(m: vec2<f32>, dist: f32) -> f32 {
+    let variance = max(m.y - m.x * m.x, DDGI_MIN_VARIANCE);
+    let mean = m.x + DDGI_MEAN_BIAS;
+    if (dist <= mean) {
+        return 1.0;
+    }
+    let beyond = dist - mean;
+    return variance / max(variance + beyond * beyond, 1e-12);
+}
+
+// A probe's irradiance e (as E / π) whose luminance is below 5% of the range, scaled by its share of that 5% (the lab's curve; §5.2
+// names none; cpu.rs `low_irradiance`).
+fn ddgiLowIrradiance(e: vec3<f32>) -> vec3<f32> {
+    let luminance = dot(e, vec3<f32>(0.2126, 0.7152, 0.0722));
+    if (luminance >= DDGI_LOW_IRRADIANCE) {
+        return e;
+    }
+    return e * (max(luminance, 0.0) / DDGI_LOW_IRRADIANCE);
 }
 
 // X: the point; n: its normal; wo: toward the viewer (the camera, or the probe a surfel is seen from).
@@ -280,50 +300,38 @@ fn ddgiQuery(irradiance: texture_2d<f32>, distance: texture_2d<f32>, X: vec3<f32
         let off = vec3<i32>(i & 1, (i >> 1) & 1, (i >> 2) & 1);
         let p = ddgiIndex(clamp(base + off, vec3<i32>(0), counts - vec3<i32>(1)));
         let P = ddgiProbePosition(p);
-        // The test point, moved off the surface along the normal and toward the viewer (SAMP:140).
-        let v = X - P + (n + 3.0 * wo) * gShading.bias;
+        // The test point, moved off the surface along the normal and toward the viewer, half each (the lab's mix).
+        let v = X - P + (n + wo) * (0.5 * gShading.bias);
         let dist = length(v);
         let tri = mix(vec3<f32>(1.0) - alpha, alpha, vec3<f32>(off));
         var w = 1.0;
         var back = 1.0;
         if (gShading.backface > 0.5) {
-            // Facing: a wrapped cosine of the true direction to the probe, never below 0.2 (SAMP:160-171).
+            // Facing: the clamped cosine of the direction to the probe, 0 at the tangent plane and behind it.
             // At the probe itself the direction is the normal's (normalize is undefined at zero).
             let toP = P - X;
-            let c = dot(select(n, toP / length(toP), length(toP) > 1e-6), n);
-            back = max(1e-4, (c + 1.0) * 0.5) * max(1e-4, (c + 1.0) * 0.5) + 0.2;
+            back = max(0.0, dot(select(n, toP / length(toP), length(toP) > 1e-6), n));
             w *= back;
         }
         var vis = 1.0;
         if (gShading.visibility > 0.5) {
-            // Chebyshev's bound on the share of the probe's rays toward the point that reach it (SAMP:174-196).
+            // Chebyshev's bound on the share of the probe's rays toward the point that reach it.
             let m = ddgiAtlasSample(distance, p, select(n, v / dist, dist > 1e-6), DDGI_DISTANCE_SIDE).xy;
-            let variance = abs(m.x * m.x - m.y);
-            let beyond = max(dist - m.x, 0.0);
-            let chebyshev = ddgiCube(variance / max(variance + beyond * beyond, 1e-12));
-            vis = select(chebyshev, 1.0, dist <= m.x);
+            vis = ddgiVisibilityWeight(m, dist);
             w *= vis;
         }
-        w = max(1e-6, w);
-        if (gShading.crush > 0.5 && w < 0.2) {
-            // Small weights crushed by their cube, continuous at 0.2 (SAMP:214-217).
-            w *= w * w / 0.04;
-        }
-        w *= tri.x * tri.y * tri.z;
+        // A conservative epsilon keeps the weights' sum from zero (p15).
+        w = max(1e-6, w) * tri.x * tri.y * tri.z;
         var e = ddgiAtlasSample(irradiance, p, n, DDGI_IRRADIANCE_SIDE).rgb;
         q.probes[i] = CageProbe(p, back, vis, w, tri.x * tri.y * tri.z, e);
-        if (gShading.sqrtBlend > 0.5) {
-            e = sqrt(max(e, vec3<f32>(0.0)));
+        if (gShading.crush > 0.5) {
+            e = ddgiLowIrradiance(e);
         }
         sum += w * e;
         sumWeight += w;
     }
-    var mean = sum / max(sumWeight, 1e-12);
-    if (gShading.sqrtBlend > 0.5) {
-        mean = mean * mean;
-    }
     // A texel holds the cosine-weighted mean radiance of its rays, E / π (cpu.rs `irradiance_from_mean`).
-    q.irradiance = PI * mean;
+    q.irradiance = PI * sum / max(sumWeight, 1e-12);
     return q;
 }
 

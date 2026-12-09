@@ -8,7 +8,6 @@
 //! | `chebyshevMoments` | their mean and mean square, the two moments a distance texel keeps (§4.4) |
 //! | `chebyshevShare t` | the share of them that reach at least `t` |
 //! | `chebyshevBound t` | Chebyshev's one-tailed bound on that share (1 up to the mean; `cpu::chebyshev_bound`) |
-//! | `chebyshevCubed t` | the bound cubed, as the reference code weights a probe (`cpu::chebyshev`) |
 
 use super::cpu;
 use lab::script::lamlet::embed::{Error, NativeRegistry};
@@ -86,13 +85,6 @@ pub fn register(natives: &mut NativeRegistry) -> Result<(), Error> {
             Ok(f64::from(cpu::chebyshev_bound(mean, mean_square, t as f32)))
         })
         .doc("Fn([Float], Float). Chebyshev's one-tailed bound on the share that reaches at least t: 1 up to the mean.")
-        .register()?;
-    natives
-        .function("paper_ddgi/chebyshev-cubed", |_, (t,): (f64,)| {
-            let (mean, mean_square) = moments();
-            Ok(f64::from(cpu::chebyshev(mean, mean_square, t as f32)))
-        })
-        .doc("Fn([Float], Float). The bound cubed, as the reference code weights a probe.")
         .register()?;
     Ok(())
 }
