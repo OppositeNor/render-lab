@@ -86,11 +86,11 @@ pub fn draw(state: &ShotState, content: &mut FrameContent) {
     });
 }
 
-/// The part of an atlas the grid's tiles cover, border included: (side + 2) per tile, x · y tiles a row, z rows.
+/// The part of an atlas the grid's tiles cover: (side + 2) per tile, x · y tiles a row, z rows.
 pub fn used(grid: &Grid, kind: Kind) -> [u32; 2] {
     let tile = (kind.side() + 2) as u32;
     let c = grid.counts;
-    [(c[0] * c[1]) as u32 * tile + 2, c[2] as u32 * tile + 2]
+    [(c[0] * c[1]) as u32 * tile, c[2] as u32 * tile]
 }
 
 fn size_text(grid: &Grid, kind: Kind) -> String {

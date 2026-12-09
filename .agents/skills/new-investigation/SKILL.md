@@ -32,13 +32,17 @@ The precision standard below holds at every depth.
 
 ## 0. Decide where it lives
 
-- Read the engine's license in the checkout first; if it is unclear whether it allows publishing code derived from
-  it, ask the user before writing any.
+- Read the license of the code first: the engine's checkout, or any repository or archive of code the investigation
+  would read (a paper's code too). **Refuse** code with no license (no license file and none in its headers: all
+  rights reserved) or whose license prohibits this kind of use (reading it to study, port, describe, or cite it):
+  do not read, use, or cite it, not even locally; tell the user, and work from what is published about it (papers,
+  talks, documentation) instead. If it is unclear what the license allows, ask the user before writing any code.
 - **The engine's license allows publishing its code** (O3DE: Apache-2.0 or MIT): a package,
   `packages/<engine>_<feature>/`, published. Code ported from the engine keeps its copyright; add a row to
   `THIRD_PARTY.md` and its license text to `LICENSES/`, and give the package its `[[notice]]` (the `packages` skill,
   "The manifest").
-- **It does not**: a local package of the optional `commercial` module, under AGENTS.md's rules. Read the module's own
+- **It allows private implementations of your own, but not publishing them**: ask the user before starting, and
+  prefer a local package of the optional `commercial` module, under AGENTS.md's rules. Read the module's own
   `AGENTS.md` files first, and the `packages` skill's "A local package".
 - **Code another package already has:** engine-neutral helpers are `lab::utility`'s (add them to
   `packages/render_lab/src` when two packages need one); a port of the same engine's code that a sibling package

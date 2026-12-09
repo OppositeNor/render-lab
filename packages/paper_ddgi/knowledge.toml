@@ -48,10 +48,5 @@ requires = ["render_lab.knowledge#gi-multibounce"]
 
 [[chapter]]
 number = 9
-demos = ["divergence", "update"]
-requires = ["render_lab.knowledge#gi-probe-depth"]
-
-[[chapter]]
-number = 10
 demos = ["room", "reference"]
 requires = ["render_lab.knowledge#gi-probe-tracing"]

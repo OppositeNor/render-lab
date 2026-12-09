@@ -1,8 +1,7 @@
 # DDGI: research
 
 Phase 1 of the story (`new-story-paper`, `references/reading.md`). Citations are the article's printed pages, 1 to
-30 (PDF page *n* is printed page *n*), with section and equation or figure. "Supp." cites the paper's supplemental
-code by file and line.
+30 (PDF page *n* is printed page *n*), with section and equation or figure.
 
 ## 1. The edition
 
@@ -13,15 +12,9 @@ code by file and line.
 - The PDF is the JCGT article (LaTeX, 30 pages, created 2019-06-03), SHA-256
   `d5e27ff2eb43ab197127f2911f1fac49e475274e1effed9d9a28a4ed8eab411d`. Licence: CC BY-ND 3.0 (p30): no figure is
   reproduced; quotes stay short.
-- Supplemental material (p29): `supplement.zip` (SHA-256
-  `51cbd6ba49cccb6f92114affc4fad8e4d3af74807e72d0eca5a74480d2255a46`), the video `DynamicLightFieldProbes.mp4` and the
-  code: `sampleIrradianceField.pix` (irradiance from the probe grid), `IrradianceField_generateRandomRays.pix` (probe
-  rays), `IrradianceField_updateIrradianceProbe.pix`, `IrradianceField.h/.cpp` (ray-cast and generation setup),
-  `GridHelpers.glsl`, `util.glsl`. §5 says it does not give every detail or parameter and points to this code "as a
-  supplemental reference for the exact technical details" (p11 §5): the story treats the supplement as part of the
-  edition, cited as such, and says so where a step is the code's and not the text's. The code files carry no licence
-  header: read and cited, never copied.
-- Authors' code: the supplement above. Its divergences from the paper's text are `story/divergences.md`.
+- Authors' code: none is used. Code without a license is refused (`new-story-paper`, "Where it lives"): not read,
+  used, or cited. The lab implements the method from the text alone; where the text gives no formula or value, the
+  choice is the lab's own and is said to be (§5 below). The story has no Divergence chapter.
 
 ## 2. Abstract, introduction, conclusion
 
@@ -46,7 +39,6 @@ on the stored distance moments, as variance shadow maps do.
 3. A spatial interpolation, occlusion, and filtering scheme robust in scenes with changing geometry and lighting
    (§5.2, p12–15, Fig. 6, Fig. 7).
 4. An evaluation: with ray-traced glossy reflections, results close to path tracing (§6, p15–25).
-5. Reference shaders, from the G3D engine (the supplement).
 
 **Claimed results** (the paper's, on its setup: GeForce RTX 2080 Ti, 1920×1080). Full GI in dynamic scenes visually
 comparable to path tracing, 6 ms per frame against 1 min (Fig. 1, p1); ray throughput above 1.5 GRays/s (Table 1,
@@ -140,87 +132,74 @@ the PDF's 1–5).
 - Numerical stability: E(x²) ≈ E(x)² cancels; artifacts sometimes with fp16, never with fp32 (§5.3, p4) — DDGI stores
   RG16F at probe scale (p6) and says 16² medium precision has no numerical issues thanks to its weights (p15).
 - In DDGI: x is the distance a probe's rays travel near a direction (the moments a texel stores), t the distance from
-  the probe to the shading point; the bound is the visibility weight (paper p14; the formula, |μ² − m2|, and the cube
-  are the reference code's, SAMP:186-195, which cites Eq. 5).
+  the probe to the shading point; the bound is the visibility weight (paper p14; the formula is Eq. 5's, and the
+  biases the paper asks for are the lab's values, §4.6).
 
 **Octahedral mapping** (Cigolle et al. 2014, JCGT open access, fetched 2026-12-06 into the user's papers; the
 2014-05-16 corrected PDF, p30). Project the unit vector onto the octahedron |x|+|y|+|z| = 1, keep x, y; fold the
 lower hemisphere (z < 0) over the diagonals: p ← (1 − |p.yx|)·signNotZero(p) (§3, p12–13, Listing 1); decode by
 v = (p, 1 − |p.x| − |p.y|), unfolding where v.z < 0, then normalise (Listing 2). The lab writes its own WGSL of these
-formulas (they are the method; its code is the lab's) and cites Listings 1–2. The supplement's `octahedral.glsl` is
-not provided.
+formulas (they are the method; its code is the lab's) and cites Listings 1–2.
 
 ## 4. The method, step by step
 
-Supplement files: **H** `IrradianceField.h`, **C** `IrradianceField.cpp`, **GEN** `IrradianceField_generateRandomRays.pix`,
-**UPD** `IrradianceField_updateIrradianceProbe.pix`, **SAMP** `sampleIrradianceField.pix`, **GH** `GridHelpers.glsl`,
-**U** `util.glsl`. Each step: what the text states (stated), what the supplement adds (the edition's code, said as
-"the reference code"), and **Lab**: what the lab does where both leave a gap.
+Each step: what the text states, and **Lab**: what the lab does where the text leaves a gap (its own choice, said as
+the lab's).
 
-### 4.0 The frame (p8 §4; C:309-319)
+### 4.0 The frame (p8 §4)
 
 Per frame: (1) generate and trace n rays from each of m active probes, storing up to n·m hits as surfels with position
 and normal (§4.2); (2) shade the surfels with direct and indirect light, by the same routine as camera pixels (§4.3,
 §5); (3) blend the shading, distance, and squared distance into each probe's octahedral texels (§4.4) (p8). All probes
 are active in the paper's results, so its timings are an upper bound (p8, p9). Surfel shading reads the *previous*
 frame's probes: bounces amortize over frames and changes blend smoothly; the cost is lag ("flow") after sudden
-visibility changes (p8). Reference code order: generate rays, trace + shade, update irradiance, then depth (C:309-319,
-C:476-487). Final shading reads the probes in the camera pass (§5; not in the supplement).
+visibility changes (p8). **Lab**: irradiance is updated before distance; the camera pass reads the probes.
 
-### 4.1 Probe grid (p8–9 §4.1; GH, C:90-166, C:280-290)
+### 4.1 Probe grid (p8–9 §4.1)
 
 Probes at the vertices of an axis-uniform 3D grid, power-of-two count per axis (bitwise indexing), per-axis spacing
 (p8). Probes inside walls are "ignored by visibility-query metrics" (p9). Any placement works in principle, e.g.
 tetrahedral grids (p9). Each point has a "cage" of the 8 vertices of its cell; recommend at least one full cage per
-room; 1–2 m spacing for human-scale scenes (p9). Reference code: position = start + step·coord, step = (hi−lo)/(count−1)
-(C:280-281, GH:211-213); index = x + y·cx + z·cx·cy (GH:122); default 4×2×4 (H); counts must multiply to a power of
-two (C:275). **Lab**: a grid fitted to the room, power-of-two counts, a probe sphere view.
+room; 1–2 m spacing for human-scale scenes (p9). **Lab**: a grid fitted to the room, power-of-two counts, index
+x + y·cx + z·cx·cy, a probe sphere view.
 
-### 4.2 Probe rays (p9 §4.2; GEN, C:384-388)
+### 4.2 Probe rays (p9 §4.2)
 
 n directions per probe from a "stochastically-rotated Fibonacci spiral", shared origin at the probe centre, laid out
 thread-coherently, cast in one batch; all probes, same n, every frame (p9). Ray-count sub-sampling was tried and
-dropped for simplicity (p9). Reference code: spherical Fibonacci, i = 0..n−1: φ = 2π·frac(i(Φ−1)), Φ = (√5+1)/2,
-cos θ = 1 − (2i+1)/n (GEN:42-55, after Keinert et al. 2015); **one** random rotation (random axis, random angle) per
-frame shared by all probes (C:388); t_min 0.08, t_max ∞ (GEN:101-104); texture rays×probes (GEN:97-98). n = 64 by
-default (H), 64 for the largest scenes (Table 1, p19). Backfaces not culled (C:411, 461, 472). **Lab**: hardware ray
-queries; same.
+dropped for simplicity (p9); 64 rays for the largest scenes (Table 1, p19). **Lab**: the standard spherical Fibonacci
+points, cos θ = 1 − (2i+1)/n, φ = 2π·frac(i(Φ−1)); one random rotation per frame shared by every probe; the lab's
+software tracer.
 
 ### 4.3 Surfel shading (p10 §4.3, p13, p16)
 
 Same shading routine as camera pixels; input position, normal, and view direction = surfel to probe centre (p10).
 Direct light by deferred shading with shadow maps (p11 §5.1); indirect from the probes (§5.2) of the previous frame
-(p8). No AO on surfels (p13). Glossy energy added to matte on second-hit surfaces (p16). Misses: the sky (reference
-code, C:439-440). Reference code adds an energy factor 0.85 on the probe-sampled indirect (C:7-10, SAMP:240) and 0.95
-on ray radiance (UPD:70-77). **Lab**: the lab's sun and shadow (its own shading); emissive area light seeded through
-the probes as §5.1 allows (optional).
+(p8). No AO on surfels (p13). Glossy energy added to matte on second-hit surfaces (p16). **Lab**: the lab's sun and
+shadow (its own shading); a miss sees the sky; no energy factors.
 
-### 4.4 Probe update — Eq. 1 (p10–11 §4.4; UPD, C:490-536) — core equation
+### 4.4 Probe update — Eq. 1 (p10–11 §4.4) — core equation
 
 Stated: blend each texel at rate 1−α, α the hysteresis, 0.85–0.98 (p10):
 newIrradiance[texelDir] = lerp(oldIrradiance[texelDir], Σ_rays max(0, texelDir·rayDir)·rayRadiance, hysteresis) (Eq. 1).
 Irradiance and depth texels are updated against a cosine lobe; depth and depth² additionally "sharpened" by a
-cosine-*power* lobe; texels weighted below 0.001 not updated (p10–11). Reference code (UPD:73-117): per texel
-direction ω_t, per ray: w = max(0, ω_t·r̂) (irradiance) or w = max(0, ω_t·r̂)^50 (depth, `depthSharpness` 50, H);
-sums divided by Σw (a weighted **mean**, not Eq. 1's raw sum); stored = h·old + (1−h)·mean (hardware blend, C:493);
-first frame h = 0 (C:499); skip below 1e-6 (not 0.001); distance d = min(maxDistance, |p − (hit + 0.01 n)|), misses
-d = maxDistance, maxDistance = 1.5 × length(box / probe counts) (C:164-166; the lab: 1.5 × the diagonal between neighbouring probes). Derived: the irradiance texel holds Σcos·L/Σcos, the
-cosine-weighted mean radiance, which estimates E/π for uniform directions (lab's derivation; SAMP multiplies back by π,
-SAMP:242). **Lab**: follows the paper with the reference code's normalisation (Eq. 1 read with the mean; the Divergence
-chapter says so).
+cosine-*power* lobe; texels weighted below 0.001 not updated (p10–11). Two readings the text leaves: Eq. 1 as printed
+is a raw sum (it grows with n), and its lerp puts the hysteresis on the new value while the text says the new results
+come in at 1 − α (p10). **Lab**: divides the sum by Σw (a weighted mean; the irradiance texel then holds Σcos·L/Σcos,
+which estimates E/π for uniform directions, the lab's derivation), blends at 1 − α as the text says, α = 0 on a
+probe's first frame, cosine power 32, irradiance rays below 10⁻⁶ skipped (an epsilon), distance rays below 0.001
+(the text); a miss, or a hit farther, counts as 1.5 × the diagonal between neighbouring probes.
 
-### 4.5 Atlas (p6 §3, p7 Fig. 3, p15, §6.3; GH; C:569-573)
+### 4.5 Atlas (p6 §3, p7 Fig. 3, p15, §6.3)
 
 Irradiance 8×8 octahedral texels (R11G11B10F in §3; RGB10A2 in Table 2), distance and distance² 16×16 RG16F (p6);
 all probes packed into one atlas per kind, one-pixel gutters for bilinear filtering, padding to 4×4 write boundaries
 (Fig. 3). Octahedral mapping per Cigolle et al. 2014 (p6). 16² medium precision suffices thanks to the weights, where
-earlier work used 128×128×6 cube maps (p15). Format study: 11-bit float ≈ 16-bit (§6.3 p21, Fig. 12). Reference code:
-atlas size (S+2)·count + 2 per axis, probe texels start at +2 (C:569-573, SAMP:60-79), no 4×4 padding; default
-irradiance format RGB16F (H, C:12-18); gutter copy shader and octahedral formulas not in the supplement. **Lab**:
-Cigolle's octahedral encode (standard formula, cited to Cigolle 2014 once fetched), gutters copied from the opposite
-edge as the octahedral fold requires (lab's), Rgba16Float (WGSL has no writable R11G11B10F storage; lab's).
+earlier work used 128×128×6 cube maps (p15). Format study: 11-bit float ≈ 16-bit (§6.3 p21, Fig. 12). **Lab**:
+tiles of (S+2)² with no outer border and no 4×4 padding; Cigolle's encode and decode; gutters copied from the edge the
+octahedral fold continues into (lab's); Rgba16Float (WGSL has no writable R11G11B10F storage).
 
-### 4.6 Irradiance query (p12–15 §5.2, Fig. 6, Fig. 7; SAMP:83-242) — core equation
+### 4.6 Irradiance query (p12–15 §5.2, Fig. 6, Fig. 7) — core equation
 
 Stated: from the 8-probe cage, weights per probe from its position and direction (p13): (1) soft backface cull,
 falling off as n·dir → 0; (2) perceptual weighting of very low irradiance (< 5% of the range) by a decreasing curve;
@@ -228,24 +207,20 @@ falling off as n·dir → 0; (2) perceptual weighting of very low irradiance (< 
 normal and the direction to the probes (text, p14) / the camera-view vector (Fig. 6 caption, p13); (5) trilinear
 weights; epsilons guard the normalisation (p15). Irradiance modulated by albedo for diffuse outgoing light (p13);
 optional SSAO on camera pixels (p13).
-Reference code, in order (SAMP):
-- cage: base = clamp(floor((X − start)/step)), α = clamp((X − base pos)/step, 0, 1) (SAMP:111-125, GH:126-130);
-- bias: v = X − P + (n + 3ω_o)·0.25, ω_o toward the viewer (camera or probe) (SAMP:140); dir = −v/|v|;
-- backface: w = ((max(1e-4, (n·normalize(P − X) + 1)/2))² + 0.2), with the true unbiased direction to the probe (SAMP:160-171);
-  the plain clamped cosine is commented out (SAMP:167) because small details would lose every visible probe;
-- Chebyshev: μ, m2 from the depth atlas in direction v; σ² = |μ² − m2|; c = σ²/(σ² + max(|v| − μ, 0)²); c ← c³; w ·= (|v| ≤ μ ? 1 : c) (SAMP:174-196); no variance or Chebyshev bias (declared, unused: H, C:261-262);
-- floor w ≥ 1e-6 (SAMP:199); crush: w < 0.2 → w³/0.04 (SAMP:214-217) — on the **weight**, not on irradiance;
-- trilinear: w ·= Π (off ? α : 1−α) (SAMP:147, 220);
-- irradiance fetched in direction n, blended in sqrt space when LINEAR_BLENDING is 0 (SAMP:226-239);
-- E = (Σ w√E_p / Σ w)², × 0.85, × π/2 (SAMP:234-242).
-**Lab**: follows this order; each weight is a toggle (Fig. 7's progression: classic, + backface, + visibility,
-+ bias), the crush and sqrt blend toggles too.
+**Lab**, none of it given as a formula by the text:
+- bias: v = X − P + (n + ω_o)·b/2, b = 0.2 m, ω_o toward the viewer (the camera, or the probe a surfel is seen from:
+  so the text's and the figure's readings coincide for surfels);
+- backface: max(0, n·normalize(P − X));
+- Chebyshev: σ² = max(m2 − μ², 10⁻⁴), μ' = μ + 0.02 m; 1 when |v| ≤ μ', else σ²/(σ² + (|v| − μ')²);
+- w = max(10⁻⁶, backface · visibility) · trilinear;
+- low irradiance: a probe's texel (E/π) with luminance ℓ below 5% of the display's white (1) is scaled by ℓ / 0.05;
+- E = Σ w·E_p / Σ w.
+Each weight is a toggle (Fig. 7's progression: classic, + backface, + visibility, + bias).
 
 ### 4.7 Multiple bounces (p15 §5.3)
 
 Recursive across frames: surfels read last frame's probes, so each frame adds a bounce; lag in static views; could
-collect per-bounce results instead (p15). Reference code: `singleBounce` turns it off (C:469). **Lab**: a bounce
-toggle (Fig. 4's direct / one bounce / multi-bounce).
+collect per-bounce results instead (p15). **Lab**: a bounce toggle (Fig. 4's direct / one bounce / multi-bounce).
 
 ### 4.8 Results the story rebuilds (§6)
 
@@ -257,32 +232,15 @@ Ray throughput and pass costs (Tables 1–2, p19): measured in the lab's perform
 ## 5. Where the lab differs or chooses
 
 - The scene: a closed room lit through one opening (Fig. 7's setup), the teapot inside; the lab's sun and sky.
-- Hardware ray queries for probe rays (the paper: OptiX/DXR or probe marching, p6).
+- The lab's software tracer for probe rays (the paper: hardware ray tracing).
 - Rgba16Float atlases (§4.5); gutters by the octahedral fold.
-- Eq. 1 with the reference code's normalisation by Σw; threshold 1e-6 as the code, 0.001 noted.
-- §5.2 weights as the reference code orders them; the paper's "5% of irradiance" crush and "mean- and variance-biased"
-  Chebyshev are told as the text says and shown as the code does (Divergence chapter).
+- Eq. 1 normalised by Σw, blended at 1 − α as the text says; thresholds 10⁻⁶ (irradiance, an epsilon) and 0.001
+  (distances, the text).
+- §5.2's weights in the lab's own forms (§4.6), each said in the story as the lab's.
 - No glossy ray tracing (§6's mirror rays and blur are outside the paper's contributions, p15); no SSAO.
-- Path-traced reference: the lab has no path tracer (experiments' references re-run the same pipeline,
-  `lab/src/experiment.rs`); the package adds its own accumulated path-traced pass (diffuse bounces with the same
-  `traceScene` and direct light) as the Experimentation chapter's reference.
-
-What the lab offers (survey 2026-12-06, to verify in Phase 4):
-- Probe rays: `traceScene(ro, rd, tMax, skip) -> SceneHit{t, object, normal}` (packages/render_lab/shaders/common.wgsl
-  ~408, software, closest hit with normal) — or a hardware closest-hit loop of the package's own (rays.wgsl has only
-  an any-hit `sceneRayClear`). Hit shading: `shadeSurface(p, n, object)` = albedo·(direct + indirect)/π + emissive,
-  `indirectIrradiance(n)` the flat ambient DDGI replaces (common.wgsl ~545-551).
-- Program images (2d / 2d-array / 3d) persist across frames: the probe atlases and the ray buffer
-  (`lab/src/shading_file.rs`); GPU image kinds show an atlas as an inset (`lab/src/views.rs`).
-- No octahedral, Fibonacci, atlas, or probe-grid helpers in the lab: all in the package.
-- Scenes: the study room has no ceiling or front wall and its planes do not occlude; the leak scene is a new closed
-  room built of thin boxes with one door (Fig. 7's setup), the teapot inside.
+- Path-traced reference: the package's own accumulated path-traced pass (diffuse bounces with the same `traceScene`
+  and direct light) as the Experimentation chapter's reference.
 
 ## Open questions
 
-1. Donnelly & Lauritzen 2006: resolved, the user supplied the paper (2026-12-06); cited at source.
-2. Not in the supplement: `octahedral.glsl`, the gutter copy, the deferred shade, `LINEAR_BLENDING`'s value, the
-   camera-pass call, and where the 0.5 in E·π/2 is balanced. The story says "not in the reference code" for any of
-   them it touches; the lab's choices are listed above.
-3. The supplement's ray G-buffer is allocated probes×rays while the ray textures are rays×probes (C:343-348 vs
-   C:543): an inconsistency in the published code; the lab uses one layout.
+None open.

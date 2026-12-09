@@ -104,10 +104,10 @@ fn ddgiShadeCS(@builtin(global_invocation_id) id: vec3<u32>) {
 
 // ---------------------------------------------------------------------------
 // §4.4, Eq. 1: each interior texel of a probe's map blends in its rays, each
-// weighted by the cosine between the ray and the texel's direction; as the
-// reference code does (UPD:96-117), the weighted sum is divided by the weights'
-// sum, and blended with the old value at the rate 1 - α. Word 2 is 1 on a
-// frame that starts from nothing (α = 0 then, C:499).
+// weighted by the cosine between the ray and the texel's direction; the lab
+// divides the weighted sum by the weights' sum, so a texel holds a mean, and
+// blends it with the old value at the rate 1 - α (p10). Word 2 is 1 on a frame
+// that starts from nothing (α = 0 then: the lab's start).
 
 @group(3) @binding(1) var gUpdateSurfelPosition: texture_2d<f32>;
 @group(3) @binding(2) var gUpdateSurfelRadiance: texture_2d<f32>;

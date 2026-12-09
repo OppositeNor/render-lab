@@ -150,17 +150,17 @@ size = [256, 512, 1]
 format = "rgba32float"
 
 # The irradiance atlas (§3, Fig. 3): 8 × 8 octahedral texels per probe in a 10 × 10 tile, 64 tiles a row at most,
-# 8 rows, a one-texel border: what every pass reads, and the update's output before its gutters are filled.
+# 8 rows: what every pass reads, and the update's output before its gutters are filled.
 [[program.image]]
 name = "irradiance"
 kind = "2d"
-size = [642, 82, 1]
+size = [640, 80, 1]
 format = "rgba16float"
 
 [[program.image]]
 name = "irradianceNew"
 kind = "2d"
-size = [642, 82, 1]
+size = [640, 80, 1]
 format = "rgba16float"
 
 # The distance atlas: the mean distance and the mean squared distance (§3), 16 × 16 texels per probe in 18 × 18
@@ -168,13 +168,13 @@ format = "rgba16float"
 [[program.image]]
 name = "distance"
 kind = "2d"
-size = [1154, 146, 1]
+size = [1152, 144, 1]
 format = "rgba16float"
 
 [[program.image]]
 name = "distanceNew"
 kind = "2d"
-size = [1154, 146, 1]
+size = [1152, 144, 1]
 format = "rgba16float"
 
 # The points the pick pass evaluates (gpu.rs `PICK_POINTS`): position, normal, direction to the viewer, each a vec4.

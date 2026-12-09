@@ -13,7 +13,6 @@
   },
   "engineLabel": "Majercik et al. 2019 · JCGT 8(2)",
   "paperEnv": "DDGI_PAPER_PDF",
-  "checkoutEnv": "DDGI_SUPPLEMENT_DIR",
   "durationMinutes": [
     22,
     34
@@ -28,22 +27,18 @@
     "cage",
     "frame-steps",
     "fibonacci",
-    "code-rotation",
     "surfel-shading",
     "eq1",
-    "code-normalise",
     "storage",
     "atlas",
     "cosine-lobe",
     "weights",
     "backface",
-    "code-cube",
     "bias",
     "crush",
     "trilinear",
     "fig7",
     "bounces",
-    "reference-code",
     "count-vs-resolution",
     "assumption"
   ],
@@ -52,13 +47,12 @@
     "GPU": "G P U",
     "JCGT": "J C G T",
     "BRDF": "B R D F",
-    "VSM": "V S M",
-    "G3D": "G 3 D"
+    "VSM": "V S M"
   },
   "documents": {
     "en": {
       "guideTitle": "Reading guide: DDGI (Majercik et al. 2019)",
-      "intro": "**What this is.** A narrated walkthrough of the paper \"Dynamic Diffuse Global Illumination with Ray-Traced Irradiance Fields\" (Majercik, Guertin, Nowrouzezahrai, and McGuire, JCGT 8(2), 2019), built from 3D demonstrations rendered by the Rust/wgpu lab in `render-lab`. The lab implements the paper's method from its text, with the paper's supplemental reference code filling the details the text leaves to it, in WGSL passes on the GPU (probe rays, surfel shading, the irradiance and distance updates of Eq. 1, the atlas gutters, and the query's weights), checks every pass against a CPU mirror on the GPU's own data, and draws the one-tailed Chebyshev test on the math canvas; the room and its light are the lab's own. Every claim cites the paper's section, page, and equation or figure, or the reference code's file and line.",
+      "intro": "**What this is.** A narrated walkthrough of the paper \"Dynamic Diffuse Global Illumination with Ray-Traced Irradiance Fields\" (Majercik, Guertin, Nowrouzezahrai, and McGuire, JCGT 8(2), 2019), built from 3D demonstrations rendered by the Rust/wgpu lab in `render-lab`. The lab implements the paper's method from its text alone, with choices of its own, said as the lab's, where the text gives no formula or value, in WGSL passes on the GPU (probe rays, surfel shading, the irradiance and distance updates of Eq. 1, the atlas gutters, and the query's weights), checks every pass against a CPU mirror on the GPU's own data, and draws the one-tailed Chebyshev test on the math canvas; the room and its light are the lab's own. Every claim cites the paper's section, page, and equation or figure.",
       "demos": {
         "room": "DDGI in the closed room",
         "reference": "a path-traced reference",
@@ -69,17 +63,16 @@
         "octahedral": "the octahedral map",
         "weights": "the query's weights at one point",
         "bounces": "bounces across frames",
-        "divergence": "the paper's text against its reference code",
         "chebyshev": "Chebyshev's test on one texel"
       },
       "simplifications": [
         "The paper's scenes are replaced by the lab's closed room, lit by a sun through one door, with a teapot on its floor.",
         "The grid is 8 × 4 × 8 probes by default and at most 8 × 8 × 8, power-of-two counts per axis, filling the room 0.3 m in from its walls, floor, and ceiling (a point on those surfaces is just outside its cell, and the query clamps it to the nearest cell).",
-        "The longest distance a probe keeps (a miss's distance) is 1.5 times the diagonal between neighbouring probes; the reference code divides the box by the probe counts rather than by the gaps between them.",
+        "The longest distance a probe keeps (a miss's distance) is 1.5 times the diagonal between neighbouring probes, the lab's choice: the paper gives none.",
         "Both atlases are stored as Rgba16Float; the paper names R11G11B10F for irradiance and RG16F for distances.",
-        "A texel stores the cosine-weighted mean of its rays (the reference code's normalisation); irradiance is π times that mean. The code's energy factors (0.95 per ray, 0.85 and π/2 on the result) are left out.",
-        "The query's exact weights follow the reference code where the text describes them in words: the backface weight ((n·d + 1)/2)² + 0.2, the Chebyshev bound cubed, small weights crushed below 0.2, the test point moved by (n + 3ω_o)·0.25, the irradiance blended as its square root.",
-        "Irradiance texels skip rays weighted below 10⁻⁶ (the code); distance texels skip those below 0.001 (the text).",
+        "A texel stores the cosine-weighted mean of its rays: the lab divides Eq. 1's sum by the weights' sum, which the equation as printed does not. Irradiance is π times that mean.",
+        "Where the text describes a weight only in words, its form is the lab's: the backface weight is the clamped cosine max(0, n·d); the Chebyshev test takes a mean bias of 0.02 m and a least variance of 10⁻⁴ m²; a probe's irradiance below 5% of the display's white is scaled by its share of that 5%; the test point moves by (n + ω_o)·b/2 with b = 0.2 m; the distances' cosine power is 32.",
+        "Irradiance texels skip rays weighted below 10⁻⁶ (the lab's epsilon); distance texels skip those below 0.001 (the text).",
         "Rays are traced in a compute pass against the room's objects by the lab's own scene tracer, not with hardware ray tracing.",
         "Probes that start from nothing with updates off (a frame drawn alone, say) are first baked for 150 frames under the baked sun; probes that have updated live freeze as they are.",
         "The reference is the lab's own path tracer: four bounces of cosine-sampled diffuse paths, averaged over frames while nothing changes. Its bounces may hit the object they leave.",
@@ -88,7 +81,7 @@
     },
     "zh-CN": {
       "guideTitle": "阅读指南：DDGI（Majercik 等人 2019）",
-      "intro": "**这是什么。** 对论文《Dynamic Diffuse Global Illumination with Ray-Traced Irradiance Fields》（Majercik、Guertin、Nowrouzezahrai、McGuire，JCGT 8(2)，2019）的讲解，由 `render-lab` 中基于 Rust/wgpu 的实验室渲染的 3D 演示构成。实验室按论文正文实现这个方法，正文留给补充参考代码的细节由参考代码补全，在 GPU 上以 WGSL 通道运行（探针光线、surfel 着色、公式 1 的辐照度与距离更新、图集的边框，以及查询的各项权重），用 CPU 镜像在 GPU 自己的数据上逐一核对每个通道，并在数学画布上画出单侧 Chebyshev 检验；房间和光照是实验室自己的。每个结论都注明论文的章节、页码和公式或插图，或参考代码的文件和行号。",
+      "intro": "**这是什么。** 对论文《Dynamic Diffuse Global Illumination with Ray-Traced Irradiance Fields》（Majercik、Guertin、Nowrouzezahrai、McGuire，JCGT 8(2)，2019）的讲解，由 `render-lab` 中基于 Rust/wgpu 的实验室渲染的 3D 演示构成。实验室只按论文正文实现这个方法，正文没有给出公式或数值的地方用实验室自己的选择，并注明是实验室的，在 GPU 上以 WGSL 通道运行（探针光线、surfel 着色、公式 1 的辐照度与距离更新、图集的边框，以及查询的各项权重），用 CPU 镜像在 GPU 自己的数据上逐一核对每个通道，并在数学画布上画出单侧 Chebyshev 检验；房间和光照是实验室自己的。每个结论都注明论文的章节、页码和公式或插图。",
       "demos": {
         "room": "封闭房间里的 DDGI",
         "reference": "路径追踪参考图",
@@ -99,17 +92,16 @@
         "octahedral": "八面体映射",
         "weights": "单个点上的查询权重",
         "bounces": "跨帧的多次反弹",
-        "divergence": "论文正文与参考代码的差异",
         "chebyshev": "单个纹素上的 Chebyshev 检验"
       },
       "simplifications": [
         "论文的场景换成了实验室的封闭房间：阳光从一扇门照进来，地上放着一个茶壶。",
         "探针网格默认 8 × 4 × 8 个，最多 8 × 8 × 8 个，每个轴上的数量是 2 的幂，网格距房间的墙壁、地面和天花板各 0.3 米（这些表面上的点略在网格单元之外，查询把它归入最近的单元）。",
-        "探针保留的最长距离（未命中光线的距离）是相邻探针之间对角线的 1.5 倍；参考代码用包围盒除以探针数量，而不是除以探针之间的间隔。",
+        "探针保留的最长距离（未命中光线的距离）是相邻探针之间对角线的 1.5 倍，这是实验室的选择：论文没有给出。",
         "两个图集都以 Rgba16Float 存储；论文的辐照度用 R11G11B10F，距离用 RG16F。",
-        "纹素存储其光线的余弦加权平均（参考代码的归一化方式）；辐照度是这个平均值乘以 π。参考代码中的能量系数（每条光线 0.95，结果上的 0.85 和 π/2）没有采用。",
-        "查询权重在正文只用文字描述的地方，采用参考代码的确切形式：背面权重 ((n·d + 1)/2)² + 0.2、Chebyshev 界取三次方、低于 0.2 的小权重被压低、检验点移动 (n + 3ω_o)·0.25、辐照度以平方根混合。",
-        "辐照度纹素跳过权重低于 10⁻⁶ 的光线（参考代码）；距离纹素跳过低于 0.001 的光线（正文）。",
+        "纹素存储其光线的余弦加权平均：实验室把公式 1 的和除以权重之和，印出的公式没有这一步。辐照度是这个平均值乘以 π。",
+        "正文只用文字描述的权重，其确切形式是实验室的：背面权重是截断余弦 max(0, n·d)；Chebyshev 检验取 0.02 米的均值偏移和 10⁻⁴ 平方米的最小方差；低于显示白色 5% 的探针辐照度按它占这 5% 的比例缩小；检验点移动 (n + ω_o)·b/2，b = 0.2 米；距离的余弦幂是 32。",
+        "辐照度纹素跳过权重低于 10⁻⁶ 的光线（实验室的 epsilon）；距离纹素跳过低于 0.001 的光线（正文）。",
         "光线在计算通道中由实验室自己的场景求交函数与房间里的物体求交，而不是用硬件光线追踪。",
         "在不更新的状态下从零开始的探针（例如单独绘制的一帧）会先在烘焙时的太阳下烘焙 150 帧；已经实时更新过的探针则按原样冻结。",
         "参考图来自实验室自己的路径追踪器：四次余弦采样的漫反射反弹，在画面不变时跨帧平均。反弹光线可以击中它离开的物体。",

@@ -23,7 +23,7 @@ license = "MIT"
 id = "source-index"
 kind = "file"
 source = "source-index.json"
-license = "MIT (citations of Majercik et al. 2019 and its supplement, short quotes)"
+license = "MIT (citations of Majercik et al. 2019, short quotes)"
 
 [[resource]]
 id = "knowledge"
@@ -95,12 +95,6 @@ license = "MIT"
 id = "demo/bounces"
 kind = "file"
 source = "demos/bounces.toml"
-license = "MIT"
-
-[[resource]]
-id = "demo/divergence"
-kind = "file"
-source = "demos/divergence.toml"
 license = "MIT"
 
 [[resource]]

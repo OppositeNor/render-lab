@@ -18,7 +18,7 @@ probes stand 0.3 m above the floor, so no point of the floor or walls is), and t
 $[# baseRoom {'
     {ddgiRays 64.0}
     {ddgiHysteresis 0.95}
-    {ddgiDepthSharpness 50.0}
+    {ddgiDepthSharpness 32.0}
     {ddgiGridX 3.0}
     {ddgiGridY 2.0}
     {ddgiGridZ 3.0}
@@ -26,9 +26,8 @@ $[# baseRoom {'
     {ddgiMultiBounce 1.0}
     {ddgiBackface 1.0}
     {ddgiVisibility 1.0}
-    {ddgiBias 0.25}
+    {ddgiBias 0.2}
     {ddgiCrush 1.0}
-    {ddgiSqrtBlend 1.0}
     {ddgiDirect 1.0}
     {ddgiIndirect 1.0}
     {ddgiShowProbes 0.0}
@@ -49,7 +48,7 @@ $[# baseRoom {'
 
 Classic irradiance probes: weighted by their place in the cell alone (the trilinear weight), none of the others.
 
-$[# classicProbes {' {ddgiBackface 0.0} {ddgiVisibility 0.0} {ddgiCrush 0.0} {ddgiSqrtBlend 0.0}}]
+$[# classicProbes {' {ddgiBackface 0.0} {ddgiVisibility 0.0} {ddgiCrush 0.0}}]
 
 The room from outside its cut-away front, the door's light on the floor.
 

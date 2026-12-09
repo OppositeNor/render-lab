@@ -68,13 +68,8 @@ pub fn build_frame(
         Demo::Update => update::draw(state, &mut content),
         Demo::Weights => weights::draw(state, &mut content),
         Demo::Octahedral => octahedral::draw(state, &mut content),
-        // The room, its reference, and the probes, bounces, and divergence shown by the scene pass alone.
-        Demo::Room
-        | Demo::Reference
-        | Demo::Probes
-        | Demo::Bounces
-        | Demo::Divergence
-        | Demo::Chebyshev => {}
+        // The room, its reference, and the probes and bounces shown by the scene pass alone.
+        Demo::Room | Demo::Reference | Demo::Probes | Demo::Bounces | Demo::Chebyshev => {}
     }
     content
 }

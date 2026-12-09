@@ -20,11 +20,15 @@ provides it, is checked against the paper and its divergences are recorded and n
 - Implementing a method from a paper's text is the lab's own code (MIT, the lab's author), published; the paper is
   cited, never copied: quotes stay short (a phrase the index needs to locate a passage), and its figures are redrawn
   as the lab's demonstrations, never reproduced.
-- The authors' code has its own license: read it first. It is **read**, to compare, not ported. Porting from it is
-  allowed only when its license allows publishing derived code (then it keeps its copyright, a row in
-  `THIRD_PARTY.md`, and a `[[notice]]`); with a license that does not, nothing derived from it leaves the user's
-  machine (AGENTS.md's rules for the optional module), and the divergences are described in the lab's own words,
-  cited by file and line.
+- The authors' code has its own license: read the license before the code (`new-investigation`, step 0). Code with
+  no license (a repository or a supplement archive without one) or with a license that prohibits this use is
+  **refused**: not read, used, or cited, not even locally. The story then has no Divergence chapter, and the lab
+  follows the paper's text alone, with the lab's own choices, said as the lab's, where the text gives no formula.
+  Licensed code is **read**, to compare, not ported. Porting from it is allowed only when its license allows
+  publishing derived code (then it keeps its copyright, a row in `THIRD_PARTY.md`, and a `[[notice]]`); with a
+  license that allows private implementations only, ask the user first and prefer a local package of the optional
+  module (AGENTS.md's rules): nothing derived from it leaves the user's machine, and the divergences are described in
+  the lab's own words, cited by file and line.
 - Ask the user where the PDF and the code are (or read the variables the package's video names); never write a
   location into a file. Keep both read-only.
 

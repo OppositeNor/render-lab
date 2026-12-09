@@ -26,19 +26,19 @@ ddgiReference = 1.0
 
 [[variant]]
 name = "classic"
-values = { ddgiBackface = 0.0, ddgiVisibility = 0.0, ddgiCrush = 0.0, ddgiSqrtBlend = 0.0 }
+values = { ddgiBackface = 0.0, ddgiVisibility = 0.0, ddgiCrush = 0.0 }
 
 [[variant]]
 name = "backface"
-values = { ddgiBackface = 1.0, ddgiVisibility = 0.0, ddgiCrush = 0.0, ddgiSqrtBlend = 0.0 }
+values = { ddgiBackface = 1.0, ddgiVisibility = 0.0, ddgiCrush = 0.0 }
 
 [[variant]]
 name = "visibility"
-values = { ddgiBackface = 1.0, ddgiVisibility = 1.0, ddgiCrush = 1.0, ddgiSqrtBlend = 0.0 }
+values = { ddgiBackface = 1.0, ddgiVisibility = 1.0, ddgiCrush = 0.0 }
 
 [[variant]]
 name = "ddgi"
-values = { ddgiBackface = 1.0, ddgiVisibility = 1.0, ddgiCrush = 1.0, ddgiSqrtBlend = 1.0 }
+values = { ddgiBackface = 1.0, ddgiVisibility = 1.0, ddgiCrush = 1.0 }
 
 [[variant]]
 name = "ddgi-4x2x4"

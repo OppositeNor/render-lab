@@ -13,7 +13,7 @@ fn groups(demo: Demo) -> &'static [&'static str] {
         Demo::Rays | Demo::Update | Demo::Atlas | Demo::Octahedral => {
             &["pick", "ddgi", "show", "light", "grid"]
         }
-        Demo::Weights | Demo::Divergence => &["pick", "weights", "ddgi", "show", "light", "grid"],
+        Demo::Weights => &["pick", "weights", "ddgi", "show", "light", "grid"],
         Demo::Room | Demo::Reference | Demo::Probes | Demo::Bounces => {
             &["ddgi", "weights", "show", "light", "grid", "pick"]
         }

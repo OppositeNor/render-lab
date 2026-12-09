@@ -4,6 +4,17 @@ Notable changes to Render Lab. The format follows [Keep a Changelog](https://kee
 
 ## [Unreleased]
 
+### Changed
+
+- Papers: DDGI follows the paper's text alone. Where the text gives no formula or value, the lab makes its own choice
+  and says so: the backface weight is the clamped cosine, the Chebyshev test takes small mean and variance biases,
+  irradiance below 5% of the display's white is reduced, the test point moves by half the normal and half the view direction,
+  and the atlases have no outer border. The Divergence chapter and its demonstration are removed, so the story has ten
+  chapters.
+- Skills: `new-investigation` and `new-story-paper` refuse code with no license, or with a license that prohibits
+  studying it this way (not read, used, or cited); code whose license allows only private implementations goes in a
+  local package, after asking the user.
+
 ### Fixed
 
 - Windows: a sound's player is stopped with its whole process tree (`lab/src/audio/process.rs`), in a job object that
@@ -24,8 +35,7 @@ Notable changes to Render Lab. The format follows [Keep a Changelog](https://kee
 - Papers: DDGI, the method of "Dynamic Diffuse Global Illumination with Ray-Traced Irradiance Fields" (Majercik et
   al., JCGT 8(2), 2019), in `packages/paper_ddgi`. It is implemented from the paper as the lab's own WGSL program:
   the trace, surfel shading, Eq. 1's update of irradiance and distance, gutters, and the weighted query. A CPU
-  mirror and a selftest check it. Where §5 defers to its supplement's reference code, the lab follows that code's
-  math, cited by file and line, and copies none of it. The package has a closed room lit through one door with a
+  mirror and a selftest check it. The package has a closed room lit through one door with a
   path-traced reference, eleven demonstrations, a Chebyshev math scene, and the experiment `experiments/weights.toml`
   (classic probes, each weight added, fewer probes, against the reference). Its narrated story has eleven chapters
   (English 23.5 min, zh-CN 28.9 min) and is published as the narration package `paper_ddgi_narration`.

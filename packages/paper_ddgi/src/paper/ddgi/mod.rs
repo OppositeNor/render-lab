@@ -9,7 +9,7 @@
 //! pass and what the passes share in shaders/ddgi_shading.wgsl; `cpu` mirrors
 //! them. The demonstrations are `shot` and `demos`, the dock `controls`, the
 //! paper's citation index source-index.json (written by source_index.py from
-//! the PDF and the supplemental code), and the pseudo-code pseudocode/.
+//! the PDF), and the pseudo-code pseudocode/.
 
 pub mod controls;
 pub mod cpu;

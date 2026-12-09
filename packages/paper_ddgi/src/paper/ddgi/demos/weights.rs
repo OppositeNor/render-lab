@@ -1,8 +1,8 @@
 //! The query's weights (§5.2, Fig. 6) at the picked point X: its normal, the
 //! test point moved off the surface by the bias, and the eight probes of its
 //! cage, each linked to X by a line as thick as its share of the weights; the
-//! readout each probe's backface and visibility weights, their product after the
-//! crush, its trilinear weight, and its share, and the irradiance they give.
+//! readout each probe's backface, visibility, and trilinear weights and its
+//! share, and the irradiance they give.
 //! Read back from the pick pass.
 
 use super::waiting;
@@ -31,8 +31,7 @@ pub fn draw(state: &ShotState, content: &mut FrameContent) {
     let grid = Grid::of(state);
     let [x, n, wo] = gpu::picked(state);
     let bias = state.p("ddgiBias");
-    let crush = state.p("ddgiCrush") > 0.5;
-    let test = x + (n + 3.0 * wo) * bias;
+    let test = x + (n + wo) * (0.5 * bias);
     content.draw.point(x, 9.0, palette::SELECTED, 1.0);
     content.draw.text(x, "X", palette::SELECTED, [1.3, -0.4]);
     content
@@ -96,20 +95,12 @@ pub fn draw(state: &ShotState, content: &mut FrameContent) {
         content
             .draw
             .text(at, format!("{:.0}%", 100.0 * share), color, [0.5, 1.4]);
-        // The product crushed as the shader crushes it (ddgi_shading.wgsl), so the row's steps give its share.
-        let product = (c.backface * c.visibility).max(1e-6);
-        let crushed = if crush && product < 0.2 {
-            product * product * product / 0.04
-        } else {
-            product
-        };
         rows.push((
             tr_with("demos-weights_probe", lab::args!(probe = c.probe)),
             format!(
-                "{:.2} × {:.2} → {:.2} × {:.2} → {:.0}%",
+                "{:.2} × {:.2} × {:.2} → {:.0}%",
                 c.backface,
                 c.visibility,
-                crushed,
                 c.trilinear,
                 100.0 * share
             ),
