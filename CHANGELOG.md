@@ -16,6 +16,8 @@ Notable changes to Render Lab. The format follows [Keep a Changelog](https://kee
   time, so the interface names no package. `docs/usage.md`, `docs/usage.zh-CN.md`, and `tools/rpc_check.py` (the
   GPU checks) document and verify it; the `home --snapshot` page grammar gained `viewer:<demo>?<key>=<value>`.
 
+## [0.1.0] - 2026-12-09
+
 ### Changed
 
 - Papers: DDGI follows the paper's text alone. Where the text gives no formula or value, the lab makes its own choice
@@ -392,7 +394,8 @@ Notable changes to Render Lab. The format follows [Keep a Changelog](https://kee
 
 First release: Linux (x86_64), Windows (x86_64), and macOS (Apple Silicon) packages.
 
-[Unreleased]: https://github.com/OppositeNor/render-lab/compare/v0.0.10...HEAD
+[Unreleased]: https://github.com/OppositeNor/render-lab/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/OppositeNor/render-lab/compare/v0.0.10...v0.1.0
 [0.0.10]: https://github.com/OppositeNor/render-lab/compare/v0.0.9...v0.0.10
 [0.0.9]: https://github.com/OppositeNor/render-lab/compare/v0.0.8...v0.0.9
 [0.0.8]: https://github.com/OppositeNor/render-lab/compare/v0.0.7...v0.0.8
