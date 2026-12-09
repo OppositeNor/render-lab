@@ -349,7 +349,7 @@ impl Config {
     }
 }
 
-/// The settings file in the first of `xdg`, `appdata` (Windows's), and `home/.config` that names an absolute folder.
+/// The settings file in the first absolute folder of `xdg` and `appdata` (Windows's), else in `home/.config`.
 fn config_path(
     xdg: Option<OsString>,
     appdata: Option<OsString>,
@@ -417,7 +417,7 @@ mod tests {
     }
 
     #[test]
-    fn the_settings_file_follows_the_platforms_folder() {
+    fn the_settings_file_follows_the_platform() {
         let root = std::env::current_dir().unwrap();
         let xdg = root.join("xdg");
         let appdata = root.join("appdata");
@@ -440,6 +440,10 @@ mod tests {
             Some(in_folder(&appdata))
         );
         assert_eq!(
+            path(None, Some(Path::new("appdata")), Some(&home)),
+            Some(home.join(".config").join("render-lab").join("config.toml"))
+        );
+        assert_eq!(
             path(None, Some(&appdata), Some(&home)),
             Some(in_folder(&appdata))
         );
@@ -448,5 +452,23 @@ mod tests {
             Some(home.join(".config").join("render-lab").join("config.toml"))
         );
         assert_eq!(path(None, None, None), None);
+    }
+
+    /// The regression this fixes: on Windows the settings go to `%APPDATA%`, not to the `$HOME/.config` the lab
+    /// looked for. Windows does not set `HOME`; a Git Bash shell does, so `APPDATA` must still win there.
+    #[cfg(windows)]
+    #[test]
+    fn the_default_path_uses_appdata_on_windows() {
+        let Some(appdata) = std::env::var_os("APPDATA") else {
+            return; // no roaming folder here: nothing to check
+        };
+        let xdg = std::env::var_os("XDG_CONFIG_HOME");
+        if xdg.as_deref().is_some_and(|p| Path::new(p).is_absolute()) {
+            return; // an absolute XDG folder wins; the helper test covers that case
+        }
+        assert_eq!(
+            Config::default_path(),
+            Some(Path::new(&appdata).join("render-lab").join("config.toml"))
+        );
     }
 }
