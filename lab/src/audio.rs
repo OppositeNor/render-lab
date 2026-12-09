@@ -31,16 +31,7 @@ impl AudioPlayer {
         if !track.is_file() {
             return None;
         }
-        let ffplay = std::env::var_os("FFPLAY")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| {
-                let local = manifest_dir.join("video/.conda-env/bin/ffplay");
-                if local.is_file() {
-                    local
-                } else {
-                    PathBuf::from("ffplay")
-                }
-            });
+        let ffplay = crate::media::ffplay(manifest_dir);
         Some(AudioPlayer {
             ffplay,
             track,

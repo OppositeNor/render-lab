@@ -476,19 +476,6 @@ pub fn hex(bytes: &[u8]) -> String {
         .collect()
 }
 
-/// FFmpeg: `FFMPEG`, the video build's Conda environment, or PATH.
-pub fn default_ffmpeg(manifest_dir: &Path) -> PathBuf {
-    if let Some(p) = std::env::var_os("FFMPEG") {
-        return PathBuf::from(p);
-    }
-    let local = manifest_dir.join("video/.conda-env/bin/ffmpeg");
-    if local.is_file() {
-        local
-    } else {
-        PathBuf::from("ffmpeg")
-    }
-}
-
 /// A duration as `1 h 05 min`, `12 min 30 s`, or `45 s`.
 fn duration_text(seconds: u64) -> String {
     match seconds {

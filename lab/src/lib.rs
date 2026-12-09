@@ -60,6 +60,7 @@ pub mod layout;
 pub mod loading;
 pub mod logger;
 pub mod math;
+pub mod media;
 pub mod mesh;
 pub mod metrics;
 pub mod packages;
