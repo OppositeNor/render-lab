@@ -42,7 +42,9 @@ import numpy as np
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_BINARY = ROOT / "target" / "release" / "render-lab"
+DEFAULT_BINARY = (
+    ROOT / "target" / "release" / ("render-lab.exe" if sys.platform == "win32" else "render-lab")
+)
 
 # One JSON-RPC message or report object.
 Json = dict[str, Any]
@@ -84,6 +86,7 @@ class Client:
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
+            encoding="utf-8",
             bufsize=1,
             env=env,
         )
@@ -190,10 +193,15 @@ def package_arg(investigation: Json) -> str:
     return f"{investigation['package']}:{investigation['path']}"
 
 
+def snapshot_stem(page: str) -> str:
+    """A page spec as a file name: its `?` and `=` are no file name's characters on Windows."""
+    return re.sub(r"[^A-Za-z0-9_.-]+", "_", page)
+
+
 def snapshot(client: Client, investigation: Json, demo: str, out: Path) -> np.ndarray:
     """The CLI's still of `viewer:<demo>`, drawn with the client's own binary and settings environment."""
     out.mkdir(parents=True, exist_ok=True)
-    png = out / f"snapshot-{demo}.png"
+    png = out / f"snapshot-{snapshot_stem(demo)}.png"
     command = [
         str(client.binary),
         "--root",
@@ -209,7 +217,7 @@ def snapshot(client: Client, investigation: Json, demo: str, out: Path) -> np.nd
     env = dict(os.environ)
     env["XDG_CONFIG_HOME"] = str(client.config_dir)
     completed = subprocess.run(
-        command, capture_output=True, text=True, timeout=600, env=env
+        command, capture_output=True, text=True, encoding="utf-8", timeout=600, env=env
     )
     if completed.returncode != 0 or not png.is_file():
         fail(
@@ -234,6 +242,7 @@ def run_cli(client: Client, args: list[str], timeout: float = 600.0) -> str:
         [str(client.binary), "--root", str(client.root), *args],
         capture_output=True,
         text=True,
+        encoding="utf-8",
         timeout=timeout,
         env=env,
     )
@@ -416,7 +425,10 @@ def check_inspect(client: Client, out: Path, package: str | None) -> None:
 
 def git_clean() -> bool:
     completed = subprocess.run(
-        ["git", "-C", str(ROOT), "status", "--porcelain"], capture_output=True, text=True
+        ["git", "-C", str(ROOT), "status", "--porcelain"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
     )
     return completed.returncode == 0 and not completed.stdout.strip()
 
@@ -426,7 +438,7 @@ def swapped(path: Path, text: str) -> Iterator[None]:
     """Writes `text` over a tracked file for the body's duration, restoring its bytes exactly."""
     original = path.read_bytes()
     try:
-        path.write_text(text)
+        path.write_text(text, encoding="utf-8")
         yield
     finally:
         path.write_bytes(original)
@@ -462,7 +474,7 @@ def text_edit(client: Client) -> tuple[Path, str]:
     """The lab's English table with a visible status key changed, and the file to restore."""
     english = first_matching(resource_files(client), lambda r: r["id"] == "render_lab.text/en")
     path = ROOT / english["source"]
-    source = path.read_text()
+    source = path.read_text(encoding="utf-8")
     changed = re.sub(r"(?m)^viewer-paused = .*$", "viewer-paused = paused for the reload check", source)
     if changed == source:
         fail("no viewer-paused key in the lab's English text")
@@ -507,7 +519,7 @@ def check_package_text_reload(
         resource_files(client), lambda r: r["id"] == f"{package}.text/en"
     )
     path = ROOT / resource["source"]
-    source = path.read_text()
+    source = path.read_text(encoding="utf-8")
     title = opened["demo"]["title"]
     changed, count = re.subn(
         r'(?m)^([A-Za-z0-9_-]+) = "?' + re.escape(title) + r'"?$',
@@ -571,7 +583,7 @@ def check_scene_reload(client: Client, opened: Json, original: np.ndarray) -> No
     scene = resource_path(resource_files(client), scene_id)
     # A valid edit is the same scene with a blank line added: a `.lam` source must be converted the way the lab
     # reads it before it is checked, or a valid edit would be mistaken for a broken one.
-    with swapped(scene, scene.read_text() + "\n"):
+    with swapped(scene, scene.read_text(encoding="utf-8") + "\n"):
         result = client.request("reload")
         if result["errors"]:
             fail(f"a valid scene edit did not reload: {result['errors']}")
@@ -676,7 +688,8 @@ def write_experiment(path: Path, investigation: Json, demo: str, frames: int, re
                 'metrics = ["cpu_ms"]',
                 "",
             ]
-        )
+        ),
+        encoding="utf-8",
     )
 
 
@@ -734,7 +747,7 @@ def check_jobs(client: Client, out: Path, package: str | None) -> None:
         ["--package", package_arg(investigation), "experiment", str(small), "--out", str(cli_out)],
         timeout=900,
     )
-    cli_results = json.loads((cli_out / "results.json").read_text())
+    cli_results = json.loads((cli_out / "results.json").read_text(encoding="utf-8"))
     if len(cli_results["runs"]) != len(runs) or cli_results["metrics"] != result["results"]["metrics"]:
         fail("the job's results differ from the CLI's run of the same file")
     note(f"experiment job {job_id}: passed, {progress_lines(client, job_id)} progress lines, results match the CLI")

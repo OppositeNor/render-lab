@@ -115,11 +115,12 @@ printf '%s\n' \
   layouts, `shading.toml`, and the environment/teapot/terrain decodes still need a restart.
 - **`experiment` and `selftest`** run as child processes and answer a job id at once; `job.progress` and
   `job.finished` notifications report them, `job.status` carries their result (the self-test's report, the
-  experiment's manifest and results), and `job.cancel` ends a run (the child's process group on Unix; on Windows
-  the child alone, so a grandchild can outlive it). One GPU job runs at a time: while one does, drawing and loading
+  experiment's manifest and results), and `job.cancel` ends a run and what it started (the child's process group on
+  Unix, its job object on Windows). One GPU job runs at a time: while one does, drawing and loading
   methods answer `busy`. Their results go under `build/rpc/` unless a folder is named.
 - **Checks:** `python3 tools/rpc_check.py --all` (GPU) drives a session and compares its frames with the CLI's own
   stills; `tools/rpc_check.py --phase session|values|inspect|reload|jobs` runs one phase.
+  `python3 -m unittest tools/test_rpc_check.py` tests its file names and text encoding without a GPU.
 
 ## Narrated videos
 

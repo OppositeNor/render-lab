@@ -385,12 +385,16 @@ fn wait(child: &mut Child, job: &Shared, tree: &Tree) {
     loop {
         match child.try_wait() {
             Ok(Some(exit)) => {
+                // The child has exited: end what it left running, which could hold its pipes open.
                 lock(job).exit = exit.code();
+                tree.kill(child);
                 return;
             }
             Ok(None) => {}
             Err(e) => {
+                // The child cannot be waited on: end it, so its pipes close and the job finishes.
                 lock(job).error = Some(format!("waiting for the job: {e}"));
+                tree.kill(child);
                 return;
             }
         }

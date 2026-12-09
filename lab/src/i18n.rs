@@ -183,6 +183,9 @@ pub fn current() -> Locale {
     Locale(CURRENT.load(Ordering::Relaxed))
 }
 
+/// Every table that has loaded (the lab's, and each package's own static one): a reload refreshes them all.
+static TABLES: std::sync::Mutex<Vec<&'static Table>> = std::sync::Mutex::new(Vec::new());
+
 /// One layer's on-screen text: a Fluent file for each registered locale
 /// (`text/en.ftl`, `text/zh-CN.ftl`, … of the layer's package, the resources
 /// `<prefix>/en`, `<prefix>/zh-cn`, …: the code in lower case, `<prefix>`
@@ -191,9 +194,6 @@ pub fn current() -> Locale {
 /// (`{ $seconds }`), which [`Table::format`] fills. build.rs checks that every
 /// complete locale has every key, that each key names the same variables in
 /// every locale, and that every key the layer's code names exists.
-/// Every table that has loaded (the lab's, and each package's own static one): a reload refreshes them all.
-static TABLES: std::sync::Mutex<Vec<&'static Table>> = std::sync::Mutex::new(Vec::new());
-
 pub struct Table {
     /// The resources' id without the locale (`o3de_lighting.text`).
     prefix: &'static str,
