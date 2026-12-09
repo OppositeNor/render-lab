@@ -2,8 +2,8 @@
 //! stem (`tokyo-night.toml` is the theme `tokyo-night`). The lab reads them
 //! at run time from `themes/` beside the binary (where the build puts the
 //! themes it offers, from the checkout's `themes/`) and from the settings
-//! directory's `themes/` (`~/.config/render-lab/themes/` by default), whose
-//! files take the place of the binary's of the same name. The lab's own
+//! directory's `themes/` (`~/.config/render-lab/themes/` by default; `%APPDATA%\render-lab\themes`
+//! on Windows), whose files take the place of the binary's of the same name. The lab's own
 //! colours (`Theme::CLASSIC`, src/palette.rs) are the built-in theme
 //! `render-lab`, which no file replaces.
 //!

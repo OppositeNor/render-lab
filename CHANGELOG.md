@@ -10,6 +10,12 @@ Notable changes to Render Lab. The format follows [Keep a Changelog](https://kee
   also ends it when the lab exits. A package manager's `ffplay` shim, which starts the real `ffplay` as its own child,
   no longer keeps playing — and holding the console window open — after the window closes; the player also starts
   without a console window of its own.
+- Windows: the settings file is `%APPDATA%\render-lab\config.toml` (an absolute `XDG_CONFIG_HOME` still wins), so
+  **Save and Apply** writes it and the next launch restores the language, the theme, the volumes, and the viewer's
+  layout. Windows does not set the `HOME` the lab looked for, so every setting lasted one session; user themes and
+  experiment presets now use the same folder. A Windows launch that had `HOME` set (a Git Bash shell) saved its
+  settings, themes, and presets in `~/.config/render-lab`; they stay there, so move that folder to
+  `%APPDATA%\render-lab` to carry them over.
 
 ## [0.0.10] - 2026-12-07
 

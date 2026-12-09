@@ -31,8 +31,8 @@ impl Preset {
     }
 }
 
-/// The folder of the user's experiments for `investigation`:
-/// `$XDG_CONFIG_HOME/render-lab/experiments/<engine>/<feature>`.
+/// The folder of the user's experiments for `investigation`: the settings folder's
+/// `experiments/<engine>/<feature>` (see `Config::default_path`).
 pub fn user_dir(investigation: &'static dyn Investigation) -> Option<PathBuf> {
     let config = crate::config::Config::default_path()?;
     Some(
@@ -89,8 +89,7 @@ pub fn save_user(experiment: &Experiment) -> Result<PathBuf> {
 
 /// The file an experiment named `name` is saved to among the user's (it may not exist).
 pub fn user_file(name: &str) -> Result<PathBuf> {
-    let dir = user_dir(investigation::current())
-        .context("no settings folder (XDG_CONFIG_HOME or HOME)")?;
+    let dir = user_dir(investigation::current()).context("no settings folder")?;
     Ok(dir.join(format!("{}.toml", file_name(name))))
 }
 
