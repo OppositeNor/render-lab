@@ -42,6 +42,33 @@ class WindowsText(unittest.TestCase):
     def test_the_default_binary_is_the_windows_executable(self) -> None:
         self.assertEqual(rpc_check.DEFAULT_BINARY.name, "render-lab.exe")
 
+    def test_the_client_reads_a_utf8_reply(self) -> None:
+        # A stand-in server writes a reply the Windows code page cannot decode, as `describe` does with its `…`.
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            fake = root / "fake.py"
+            fake.write_text(
+                "import json\n"
+                "import sys\n"
+                "out = sys.stdout.buffer\n"
+                "for line in sys.stdin.buffer:\n"
+                "    request = json.loads(line)\n"
+                "    reply = {'jsonrpc': '2.0', 'id': request['id'], 'result': {'note': '…'}}\n"
+                "    out.write(json.dumps(reply, ensure_ascii=False).encode('utf-8') + b'\\n')\n"
+                "    out.flush()\n",
+                encoding="utf-8",
+            )
+            launcher = root / "fake-render-lab.cmd"
+            launcher.write_bytes(
+                f'@echo off\r\n"{sys.executable}" "{fake}" %*\r\n'.encode("utf-8")
+            )
+            client = rpc_check.Client(launcher, root, timeout=10)
+            try:
+                result = client.request("describe")
+            finally:
+                client.close()
+        self.assertEqual(result["note"], "…")
+
 
 if __name__ == "__main__":
     unittest.main()
