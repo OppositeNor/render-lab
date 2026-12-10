@@ -548,6 +548,7 @@ impl Session {
         let (reloaded, previous) = crate::resources::commit_content(content);
         if scenes_changed {
             crate::scene::invalidate();
+            crate::entity::invalidate();
         }
         if text_changed {
             errors.extend(crate::i18n::reload());
@@ -562,6 +563,7 @@ impl Session {
             crate::resources::restore_content(previous);
             if scenes_changed {
                 crate::scene::invalidate();
+                crate::entity::invalidate();
             }
             // The old bytes are back: restore the loaded text tables and scripts to them.
             let _ = crate::i18n::reload();
@@ -809,7 +811,7 @@ pub(crate) fn apply_values(
     for key in map.keys() {
         let value = app
             .state
-            .try_get(key)
+            .try_get_scoped(key)
             .map(|value| value.to_json())
             .unwrap_or(serde_json::Value::Null);
         read_back.insert(key.clone(), value);

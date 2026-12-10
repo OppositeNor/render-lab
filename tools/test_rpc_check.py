@@ -8,10 +8,12 @@ of a snapshot page spec. The Windows-only tests are skipped elsewhere, where tho
 
 from __future__ import annotations
 
+import os
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import rpc_check
@@ -45,7 +47,10 @@ class WindowsText(unittest.TestCase):
     def test_the_client_reads_a_utf8_reply(self) -> None:
         # A stand-in server writes a reply the Windows code page cannot decode, as `describe` does with its `…`.
         with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
+            # A non-ASCII path, as `%TEMP%` may have: `cmd.exe` reads the launcher in the console code page,
+            # so its text holds no path; the paths ride in the environment, which Windows passes as Unicode.
+            root = Path(folder) / "…"
+            root.mkdir()
             fake = root / "fake.py"
             fake.write_text(
                 "import json\n"
@@ -60,13 +65,18 @@ class WindowsText(unittest.TestCase):
             )
             launcher = root / "fake-render-lab.cmd"
             launcher.write_bytes(
-                f'@echo off\r\n"{sys.executable}" "{fake}" %*\r\n'.encode("utf-8")
+                b'@echo off\r\n"%FAKE_RENDER_LAB_PYTHON%" "%FAKE_RENDER_LAB_SCRIPT%" %*\r\n'
             )
-            client = rpc_check.Client(launcher, root, timeout=10)
-            try:
-                result = client.request("describe")
-            finally:
-                client.close()
+            paths = {
+                "FAKE_RENDER_LAB_PYTHON": sys.executable,
+                "FAKE_RENDER_LAB_SCRIPT": str(fake),
+            }
+            with mock.patch.dict(os.environ, paths):
+                client = rpc_check.Client(launcher, root, timeout=10)
+                try:
+                    result = client.request("describe")
+                finally:
+                    client.close()
         self.assertEqual(result["note"], "…")
 
 

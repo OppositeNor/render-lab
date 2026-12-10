@@ -353,6 +353,13 @@ def check_values(client: Client, out: Path, package: str | None) -> None:
     if answer.get("error", {}).get("code") != -32005:
         fail(f"an unknown value answered {answer}, not -32005")
     note("an unknown value is -32005")
+    # A view stores its vectors by component: the whole vector reads them back, not the main view's.
+    target = [1.0, 2.0, 3.0]
+    view_set = client.request("values.set", {"values": {"view.main.freeCamera.target": target}})
+    read_back = view_set["values"].get("view.main.freeCamera.target")
+    if read_back != target:
+        fail(f"a view's whole target read back {read_back}, not {target}")
+    note("a view's whole vector reads back its own components")
 
 
 def inspect_a_resource(client: Client, graph: Json) -> str:

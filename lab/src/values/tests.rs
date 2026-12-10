@@ -1280,6 +1280,31 @@ fn known_names_the_cameras_and_refuses_unknown_keys() {
 }
 
 #[test]
+fn a_view_reads_back_the_whole_vector_it_set() {
+    with_test(|| {
+        let mut s = shot();
+        for (channel, value) in resolve(
+            "view.field.freeCamera.target",
+            &serde_json::json!([1.0, 2.0, 3.0]),
+        )
+        .expect("a view's whole target")
+        {
+            // Resolution stores the view's components, as the dock's path does.
+            s.set(&channel, value);
+        }
+        assert_eq!(
+            s.try_get_scoped("view.field.freeCamera.target"),
+            Some(Value::Vec3([1.0, 2.0, 3.0]))
+        );
+        // The field view's target is not the main view's.
+        assert_eq!(
+            s.try_get_scoped("freeCamera.target"),
+            Some(Value::Vec3(s.free_camera.target))
+        );
+    })
+}
+
+#[test]
 fn try_set_refuses_an_unknown_key_instead_of_panicking() {
     with_test(|| {
         let mut s = shot();

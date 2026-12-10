@@ -496,6 +496,15 @@ impl ShotState {
         ))
     }
 
+    /// The value `key` has once applied: a view's own value (`view.<name>.<key>`) from that view's state
+    /// (`view_state`), so a whole vector reads the view's components, not the main view's.
+    pub fn try_get_scoped(&self, key: &str) -> Option<Value> {
+        match view_key(key) {
+            Some((view, inner)) => self.view_state(view).try_get(inner),
+            None => self.try_get(key),
+        }
+    }
+
     /// The value of `key`; panics for a key the investigation does not have.
     pub fn get(&self, key: &str) -> Value {
         self.try_get(key)
