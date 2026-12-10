@@ -72,7 +72,7 @@ printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"describe"}' | cargo run --relea
 `read` 就是 `home --snapshot --page viewer:<demo>` 用会话的固定设置（英文、默认布局）画出的帧；自定义设置文件下的快照会按该文件的语言与布局绘制。`rect` 是源帧像素坐标，`frame` 是会话已画的帧数（`open` 稳定后为 16），读取检查器图像会前进两帧；`viewer:<demo>?<key>=<value>` 页会按停靠面板的同一路径设值。
 `reload` 重新 cook 并重读**着色器、文本、脚本与场景**；损坏的编辑会被报告，最后一次有效内容继续运行。包清单、包代码、
 `params.toml`/`demos/`、WGSL 标记值与结构布局、`shading.toml` 以及环境/茶壶/地形解码仍需重启。`experiment` 与 `selftest`
-在子进程中运行，立刻返回作业 id；结果写到 `build/rpc/`（除非指定目录），同一时间只运行一个 GPU 作业；`job.cancel` 结束任务及其启动的进程（Unix 上为子进程组，Windows 上为其作业对象）。
+在子进程中运行，立刻返回作业 id；结果写到 `build/rpc/`（除非指定目录），同一时间只运行一个 GPU 作业；`job.cancel` 结束任务及其启动的进程（Unix 上为子进程组，Windows 上为其作业对象）；其回答的 `state` 仍为 `running` 并带 `cancelling`，直到 `job.finished` 报告 `cancelled`。
 检查：`python3 tools/rpc_check.py --all`（需要 GPU）；`python3 -m unittest tools/test_rpc_check.py` 无需 GPU，检查其文件名与文本编码。
 
 ## 旁白视频

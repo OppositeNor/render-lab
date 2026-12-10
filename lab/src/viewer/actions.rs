@@ -374,9 +374,18 @@ impl App {
         if self.playing && self.animated(name) {
             self.stop();
         }
+        let linked = investigation::current().linked_params(name, value);
         self.state.set(name, value);
-        for (k, v) in investigation::current().linked_params(name, value) {
-            self.state.set(k, v);
+        for (k, v) in &linked {
+            self.state.set(k, *v);
+        }
+        if let Some(free) = self.free_view.as_mut() {
+            // The free camera the frame shows is the user's override: it takes the value, and those linked to it.
+            for (k, v) in
+                std::iter::once((name, value)).chain(linked.iter().map(|(k, v)| (&**k, *v)))
+            {
+                crate::values::Reflect::set(free, k, crate::values::Value::F32(v));
+            }
         }
     }
 

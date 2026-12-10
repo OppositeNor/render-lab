@@ -74,6 +74,7 @@ impl Lab {
                 .iter()
                 .map(|i| crate::investigations::package_of(*i))
                 .collect();
+            known.sort_unstable();
             known.dedup();
             RpcError::app(
                 code::APP_UNKNOWN_INVESTIGATION,

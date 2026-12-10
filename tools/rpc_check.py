@@ -366,7 +366,7 @@ def inspect_a_resource(client: Client, graph: Json) -> str:
         except CheckError:
             continue
         a, b = read_image(first), read_image(second)
-        if np.array_equal(a, a[0, 0]):
+        if np.all(a == a[0, 0]):  # one colour throughout: no picture, try the next target
             continue
         same(a, b, f"{target}: two inspector reads")
         return target
@@ -816,7 +816,7 @@ def check_before_open(client: Client) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=Path, default=DEFAULT_BINARY)
-    parser.add_argument("--out", type=Path, default=Path(tempfile.mkdtemp(prefix="rpc-check-")))
+    parser.add_argument("--out", type=Path, default=None)
     parser.add_argument("--package", help="the investigation's package (default: the first available)")
     parser.add_argument("--demo", action="append", default=[], help="a demonstration to check (repeatable)")
     parser.add_argument(
@@ -837,38 +837,55 @@ def main() -> int:
         )
         return 2
     phases = options.phase or (["session", "values", "inspect", "reload", "jobs"] if options.all else ["session"])
-    root = ROOT
-    options.out.mkdir(parents=True, exist_ok=True)
-    client = Client(options.binary, root)
+    if options.out is None:
+        # Without `--out`, a fresh folder of this user's own, removed afterwards.
+        options.out = Path(tempfile.mkdtemp(prefix="rpc-check-"))
+        made_out = True
+    else:
+        made_out = not options.out.exists()
+        options.out.mkdir(parents=True, exist_ok=True)
+    # The run writes into a folder of its own inside `--out`, and removes only that (and `--out`, if it made it).
+    work = Path(tempfile.mkdtemp(prefix="run-", dir=options.out))
     try:
         for phase in phases:
-            if phase == "values":
-                check_values(client, options.out, options.package)
-                continue
-            if phase == "inspect":
-                check_inspect(client, options.out, options.package)
-                continue
-            if phase == "reload":
-                check_reload(client, options.out, options.package, options.allow_dirty)
-                continue
-            if phase == "jobs":
-                check_jobs(client, options.out, options.package)
-                continue
-            if phase != "session":
-                fail(f"the {phase} phase is not written yet")
-            check_before_open(client)
-            check_session(client, options.out, options.package, options.demo)
-            check_errors(client, options.package)
-    except CheckError as error:
-        print(f"FAIL {error}", file=sys.stderr)
-        print(f"stderr: {client.tail()}", file=sys.stderr)
-        return 1
+            # Each phase has a session of its own, so one phase's open viewer cannot change the next one's checks.
+            client = Client(options.binary, ROOT)
+            try:
+                run_phase(client, phase, work, options)
+            except CheckError as error:
+                print(f"FAIL {error}", file=sys.stderr)
+                print(f"stderr: {client.tail()}", file=sys.stderr)
+                return 1
+            finally:
+                client.close()
     finally:
-        client.close()
-        if not options.keep:
-            shutil.rmtree(options.out, ignore_errors=True)
+        if options.keep:
+            print(f"outputs kept in {work}")
+        else:
+            shutil.rmtree(work, ignore_errors=True)
+            if made_out:
+                with contextlib.suppress(OSError):
+                    options.out.rmdir()
     print("rpc check passed")
     return 0
+
+
+def run_phase(client: Client, phase: str, out: Path, options: argparse.Namespace) -> None:
+    """One phase's checks on its own session."""
+    if phase == "values":
+        check_values(client, out, options.package)
+    elif phase == "inspect":
+        check_inspect(client, out, options.package)
+    elif phase == "reload":
+        check_reload(client, out, options.package, options.allow_dirty)
+    elif phase == "jobs":
+        check_jobs(client, out, options.package)
+    elif phase == "session":
+        check_before_open(client)
+        check_session(client, out, options.package, options.demo)
+        check_errors(client, options.package)
+    else:
+        fail(f"the {phase} phase is not written yet")
 
 
 if __name__ == "__main__":

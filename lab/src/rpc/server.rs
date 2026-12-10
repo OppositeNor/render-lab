@@ -90,6 +90,9 @@ fn handle_line<B: Backend, W: Write>(backend: &mut B, line: &str, writer: &mut W
     let call = match protocol::parse(line) {
         Ok(call) => call,
         Err(error) => {
+            if !error.answer {
+                return true;
+            }
             let id = error.id.unwrap_or(Value::Null);
             return write_line(writer, &protocol::error_line(&id, &error.error)).is_ok();
         }

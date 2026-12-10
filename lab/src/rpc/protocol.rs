@@ -119,6 +119,8 @@ pub struct Call {
 pub struct RequestError {
     pub id: Option<Value>,
     pub error: RpcError,
+    /// False for a well-formed notification with bad parameters: a notification is never answered.
+    pub answer: bool,
 }
 
 /// Parses one newline-delimited message (without its newline).
@@ -126,6 +128,7 @@ pub fn parse(line: &str) -> Result<Call, RequestError> {
     let value: Value = serde_json::from_str(line).map_err(|e| RequestError {
         id: None,
         error: RpcError::parse(format!("not JSON: {e}")),
+        answer: true,
     })?;
     let Value::Object(object) = value else {
         return Err(RequestError {
@@ -133,6 +136,7 @@ pub fn parse(line: &str) -> Result<Call, RequestError> {
             error: RpcError::invalid_request(
                 "a request is a JSON object (batches are not supported)",
             ),
+            answer: true,
         });
     };
     // An id is a string, a number, or null; anything else is not a request this server can answer.
@@ -143,12 +147,14 @@ pub fn parse(line: &str) -> Result<Call, RequestError> {
             return Err(RequestError {
                 id: None,
                 error: RpcError::invalid_request("an id is a string, a number, or null"),
+                answer: true,
             });
         }
     };
     let invalid = |message: &str| RequestError {
         id: id.clone(),
         error: RpcError::invalid_request(message),
+        answer: true,
     };
     if object.get("jsonrpc").and_then(Value::as_str) != Some(JSONRPC) {
         return Err(invalid("jsonrpc must be \"2.0\""));
@@ -161,7 +167,9 @@ pub fn parse(line: &str) -> Result<Call, RequestError> {
         None => None,
         Some(Value::Object(_)) => object.get("params").cloned(),
         Some(_) => {
+            // The request is well formed, so a notification (no id) is left unanswered.
             return Err(RequestError {
+                answer: id.is_some(),
                 id,
                 error: RpcError::invalid_params("params is a JSON object", "parameters"),
             });

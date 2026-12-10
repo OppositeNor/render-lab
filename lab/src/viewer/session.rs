@@ -489,7 +489,7 @@ impl Session {
         };
         let (investigation, demo, ui_scale) = (open.investigation, open.demo, open.ui_scale);
         let size = self.size;
-        let (content, mut errors, scenes_ok) = changed_content(investigation);
+        let (content, mut errors, scenes_ok) = changed_content();
         if !scenes_ok {
             return Ok(reload_report(
                 None,
@@ -538,11 +538,10 @@ impl Session {
         let text_changed = content
             .iter()
             .any(|candidate| candidate.source.ends_with(".ftl"));
-        let scenes_changed = investigation.scenes().iter().any(|scene| {
-            content
-                .iter()
-                .any(|candidate| candidate.id == scene.resource_key())
-        });
+        // Any package's scene counts: a cached description of another investigation's scene is stale too.
+        let scenes_changed = content
+            .iter()
+            .any(|candidate| crate::scene::SceneId::from_resource(&candidate.id).is_some());
         let scripts_changed = content
             .iter()
             .any(|candidate| candidate.id.contains(".script/"));
@@ -564,8 +563,11 @@ impl Session {
             if scenes_changed {
                 crate::scene::invalidate();
             }
-            // The old bytes are back: restore the loaded text tables to them.
+            // The old bytes are back: restore the loaded text tables and scripts to them.
             let _ = crate::i18n::reload();
+            if scripts_changed {
+                crate::script::runtime::reload();
+            }
             let _ = session;
         };
         if !errors.is_empty() {
@@ -581,14 +583,19 @@ impl Session {
                 app.state.free_camera,
             )
         });
-        match self.open_with(
-            investigation,
-            Some(demo.key()),
-            size[0],
-            size[1],
-            ui_scale,
-            saved,
-        ) {
+        // A panic while reopening (a text key the new content lacks) is a failed reload, rolled back like an error.
+        let reopened = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            self.open_with(
+                investigation,
+                Some(demo.key()),
+                size[0],
+                size[1],
+                ui_scale,
+                saved,
+            )
+        }))
+        .unwrap_or_else(|panic| Err(SessionError::Load(panic_text(&panic))));
+        match reopened {
             Ok(_) => Ok((reloaded, errors, true)),
             Err(e) => {
                 errors.push(format!("reopening: {e}"));
@@ -626,18 +633,16 @@ fn reload_report(
     }
 }
 
-/// The changed editable resources, with every changed scene validated; `false` when one does not parse (nothing
-/// may then be committed or cooked).
-fn changed_content(
-    investigation: &'static dyn Investigation,
-) -> (Vec<crate::resources::Content>, Vec<String>, bool) {
+/// The changed editable resources, with every changed scene validated, whichever package's it is; `false` when
+/// one does not parse (nothing may then be committed or cooked).
+fn changed_content() -> (Vec<crate::resources::Content>, Vec<String>, bool) {
     let (content, mut errors) = crate::resources::content_candidates();
     let mut ok = true;
-    for scene in investigation.scenes() {
-        let key = scene.resource_key();
-        let Some(candidate) = content.iter().find(|candidate| candidate.id == key) else {
+    for candidate in &content {
+        let Some(scene) = crate::scene::SceneId::from_resource(&candidate.id) else {
             continue;
         };
+        let key = &candidate.id;
         match std::str::from_utf8(&candidate.bytes) {
             Ok(source) => {
                 if let Err(e) = crate::scene::check_source(scene, source) {
@@ -902,10 +907,11 @@ fn optional_number(
     key: &str,
     scope: &str,
 ) -> Result<Option<f32>, SessionError> {
+    // A number is checked after its conversion: a finite f64 can still overflow f32 (1e100).
     match map.get(key) {
         None | Some(serde_json::Value::Null) => Ok(None),
-        Some(serde_json::Value::Number(number)) => match number.as_f64() {
-            Some(n) if n.is_finite() => Ok(Some(n as f32)),
+        Some(serde_json::Value::Number(number)) => match number.as_f64().map(|n| n as f32) {
+            Some(n) if n.is_finite() => Ok(Some(n)),
             _ => Err(bad(scope, key, "a finite number".into())),
         },
         Some(_) => Err(bad(scope, key, "a number".into())),
@@ -927,13 +933,13 @@ fn vector3(value: &serde_json::Value, key: &str) -> Result<[f32; 3], SessionErro
         });
     }
     for (i, item) in items.iter().enumerate() {
-        let Some(number) = item.as_f64().filter(|n| n.is_finite()) else {
+        let Some(number) = item.as_f64().map(|n| n as f32).filter(|n| n.is_finite()) else {
             return Err(SessionError::BadValue {
                 key: key.to_string(),
                 message: "[x, y, z] of finite numbers".into(),
             });
         };
-        out[i] = number as f32;
+        out[i] = number;
     }
     Ok(out)
 }

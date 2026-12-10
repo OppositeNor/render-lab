@@ -237,7 +237,7 @@ pub fn every() -> Vec<&'static dyn Investigation> {
 pub fn unavailable_reason(i: &'static dyn Investigation) -> Option<&'static str> {
     unavailable()
         .into_iter()
-        .find(|(other, _)| other.path() == i.path())
+        .find(|(other, _)| package_of(*other) == package_of(i) && other.path() == i.path())
         .map(|(_, why)| why)
 }
 
@@ -258,6 +258,7 @@ pub fn held(
         [one] => Ok(one),
         [] => {
             let mut known: Vec<&str> = every.iter().map(|i| package_of(*i)).collect();
+            known.sort_unstable();
             known.dedup();
             anyhow::bail!(
                 "no investigation in package `{name}`; known: {} (render-lab --list)",

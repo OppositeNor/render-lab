@@ -341,7 +341,9 @@ impl ShotState {
         }
         // A value of another view (src/view.rs): kept by its full name, a known key.
         if let Some((_, key)) = view_key(name) {
-            if self.try_get(key).is_none() {
+            let unstored = key.starts_with(crate::clip::PROGRESS) || crate::entity::is_key(key);
+            if self.try_get(key).is_none() && !unstored {
+                // A clip's progress or an object's value may not be stored yet; any other key must exist.
                 return unknown();
             }
             self.values.insert(name.to_string(), Value::F32(value));

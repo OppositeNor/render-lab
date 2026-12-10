@@ -44,6 +44,11 @@ fn invalid_requests_name_the_id_they_can() {
         .expect_err("array params");
     assert_eq!(error.error.code, code::INVALID_PARAMS);
     assert_eq!(error.id, Some(json!(4)));
+    assert!(error.answer);
+    // The same parameters on a notification are not answered.
+    let error = protocol::parse(r#"{"jsonrpc":"2.0","method":"describe","params":[]}"#)
+        .expect_err("array params");
+    assert!(!error.answer);
     let error =
         protocol::parse(r#"{"jsonrpc":"2.0","id":{"a":1},"method":"x"}"#).expect_err("bad id");
     assert_eq!(error.error.code, code::INVALID_REQUEST);

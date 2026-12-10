@@ -558,6 +558,11 @@ fn a_story_value_resolves_against_its_declaration() {
             r("exposure", serde_json::json!(1.5)),
             channels(&[("exposure", 1.5)])
         );
+        // A clip's progress is one number, as `known` and `ShotState::try_set` take it.
+        assert_eq!(
+            r("progress.sweep", serde_json::json!(0.5)),
+            channels(&[("progress.sweep", 0.5)])
+        );
         assert_eq!(
             r("camera.yaw", serde_json::json!(40)),
             channels(&[("camera.yaw", 40.0)])
@@ -1258,6 +1263,10 @@ fn a_channel_wraps_or_refuses_its_range() {
     assert_eq!(channel("camera.yaw", 190.0), Ok(-170.0));
     assert!(channel("camera.pitch", -100.0).is_err());
     assert_eq!(channel("camera.x", 1000.0), Ok(1000.0));
+    // A view's channel is checked as its inner key, and reported under its full one.
+    let error = channel("view.field.camera.pitch", 100.0).expect_err("out of range");
+    assert_eq!(error.key, "view.field.camera.pitch");
+    assert_eq!(channel("view.field.camera.yaw", 370.0), Ok(10.0));
 }
 
 #[test]
@@ -1277,5 +1286,8 @@ fn try_set_refuses_an_unknown_key_instead_of_panicking() {
         assert!(s.try_set("camera.yaw", 30.0).is_ok());
         assert_eq!(s.camera.yaw, 30.0);
         assert!(s.try_set("no.such.key", 1.0).is_err());
+        // A view's clip progress is taken before any is stored, as the main view's is.
+        assert!(s.try_set("view.main.progress.sweep", 0.5).is_ok());
+        assert!(s.try_set("view.main.no.such.key", 1.0).is_err());
     });
 }

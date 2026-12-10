@@ -44,6 +44,8 @@ pub struct Status {
     pub finished: Option<Instant>,
     /// A stop was asked for; it is still busy until its child is killed and reaped.
     pub cancelling: bool,
+    /// The child has exited (seen before it is reaped): too late to cancel.
+    pub exited: bool,
     pub exit: Option<i32>,
     pub lines: VecDeque<String>,
     pub result: Option<Value>,
@@ -86,6 +88,7 @@ impl Status {
             started: self.started,
             finished: self.finished,
             cancelling: self.cancelling,
+            exited: self.exited,
             exit: self.exit,
             lines: self.lines.clone(),
             result: self.result.clone(),
@@ -144,6 +147,30 @@ impl Drop for Tree {
         if let Some(job) = self.job.take() {
             let _ = unsafe { windows_sys::Win32::Foundation::CloseHandle(job) };
         }
+    }
+}
+
+/// The child and its tree, owned by the job: dropping it before the job ends it (a worker that could not start)
+/// kills and reaps them, so no child outlives a job that cannot report it.
+struct Running {
+    child: Child,
+    tree: Tree,
+    ended: bool,
+}
+
+impl Running {
+    /// Ends the child's tree and reaps the child, once.
+    fn end(&mut self) {
+        if !self.ended {
+            self.tree.kill(&mut self.child);
+            self.ended = true;
+        }
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        self.end();
     }
 }
 
@@ -221,6 +248,19 @@ impl Jobs {
         self.next += 1;
         let id = self.next;
         std::fs::create_dir_all(&out).map_err(|e| format!("create {}: {e}", out.display()))?;
+        // The files this job's result is read from are its own: an earlier run's, left in the same place, go first.
+        let stale = match &report {
+            Some(report) => vec![report.clone()],
+            None => vec![out.join("manifest.json"), out.join("results.json")],
+        };
+        for path in stale {
+            match std::fs::remove_file(&path) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                    return Err(format!("remove the earlier {}: {e}", path.display()));
+                }
+                _ => {}
+            }
+        }
         let program = std::env::current_exe().map_err(|e| format!("the binary: {e}"))?;
         let mut command = Command::new(&program);
         command
@@ -248,6 +288,11 @@ impl Jobs {
         let tree = Tree::attach(&child);
         let stdout = child.stdout.take().expect("a piped stdout");
         let stderr = child.stderr.take().expect("a piped stderr");
+        let mut running = Running {
+            child,
+            tree,
+            ended: false,
+        };
         let status: Shared = Arc::new(Mutex::new(Status {
             id,
             kind,
@@ -255,6 +300,7 @@ impl Jobs {
             started: Instant::now(),
             finished: None,
             cancelling: false,
+            exited: false,
             exit: None,
             lines: VecDeque::new(),
             result: None,
@@ -267,11 +313,21 @@ impl Jobs {
         let thread = std::thread::Builder::new()
             .name(format!("render-lab-rpc-job-{id}"))
             .spawn(move || {
-                let readers = [
-                    read_lines(stdout, id, kind, "stdout", job.clone(), notes.clone()),
-                    read_lines(stderr, id, kind, "stderr", job.clone(), notes.clone()),
-                ];
-                wait(&mut child, &job, &tree);
+                let mut readers = Vec::new();
+                let started = read_lines(stdout, id, kind, "stdout", job.clone(), notes.clone())
+                    .map(|reader| readers.push(reader))
+                    .and_then(|()| {
+                        read_lines(stderr, id, kind, "stderr", job.clone(), notes.clone())
+                            .map(|reader| readers.push(reader))
+                    });
+                match started {
+                    Ok(()) => wait(&mut running, &job),
+                    Err(e) => {
+                        // A pipe has no reader: end the child, so the started reader sees its pipe close.
+                        lock(&job).error = Some(format!("start the job's pipe reader: {e}"));
+                        running.end();
+                    }
+                }
                 for reader in readers {
                     let _ = reader.join();
                 }
@@ -313,7 +369,7 @@ impl Jobs {
             return false;
         };
         let mut status = lock(job);
-        if status.state != State::Running || status.exit.is_some() {
+        if status.state != State::Running || status.exited {
             // Only a job whose child has not already exited can be cancelled; the job's thread may be between
             // seeing the exit and publishing it. It stays busy until the child is killed and reaped.
             return false;
@@ -349,8 +405,8 @@ fn read_lines(
     stream: &'static str,
     job: Shared,
     notes: Notes,
-) -> std::thread::JoinHandle<()> {
-    std::thread::spawn(move || {
+) -> std::io::Result<std::thread::JoinHandle<()>> {
+    std::thread::Builder::new().spawn(move || {
         use std::io::BufRead;
         let mut reader = std::io::BufReader::new(reader);
         let mut bytes = Vec::new();
@@ -380,31 +436,59 @@ fn read_lines(
     })
 }
 
-/// Waits for the child, killing it when the job is cancelled.
-fn wait(child: &mut Child, job: &Shared, tree: &Tree) {
+/// Waits for the child, killing it when the job is cancelled; once the child is gone, ends what it left running,
+/// which could hold its pipes open.
+fn wait(running: &mut Running, job: &Shared) {
     loop {
-        match child.try_wait() {
-            Ok(Some(exit)) => {
-                // The child has exited: end what it left running, which could hold its pipes open.
-                lock(job).exit = exit.code();
-                tree.kill(child);
+        match exited(&mut running.child) {
+            Ok(true) => {
+                // Not reaped yet, so its group's id cannot have been reused: end the group, then reap the child.
+                lock(job).exited = true;
+                running.end();
+                lock(job).exit = running
+                    .child
+                    .try_wait()
+                    .ok()
+                    .flatten()
+                    .and_then(|s| s.code());
                 return;
             }
-            Ok(None) => {}
+            Ok(false) => {}
             Err(e) => {
                 // The child cannot be waited on: end it, so its pipes close and the job finishes.
                 lock(job).error = Some(format!("waiting for the job: {e}"));
-                tree.kill(child);
+                running.end();
                 return;
             }
         }
         if lock(job).cancelling {
-            tree.kill(child);
+            running.end();
             lock(job).exit = None;
             return;
         }
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
+}
+
+/// Whether the child has exited, leaving it unreaped (Unix), so its pid, and so its process group's id, stays its
+/// own until `Running::end` has killed the group.
+#[cfg(unix)]
+fn exited(child: &mut Child) -> std::io::Result<bool> {
+    // SAFETY: a zeroed siginfo_t is valid; waitid fills it, and leaves si_pid 0 while the child still runs.
+    unsafe {
+        let mut info: libc::siginfo_t = std::mem::zeroed();
+        let flags = libc::WEXITED | libc::WNOHANG | libc::WNOWAIT;
+        if libc::waitid(libc::P_PID, child.id() as libc::id_t, &mut info, flags) != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(info.si_pid() != 0)
+    }
+}
+
+/// Whether the child has exited (Windows: the job object, not a pid, names its tree).
+#[cfg(windows)]
+fn exited(child: &mut Child) -> std::io::Result<bool> {
+    child.try_wait().map(|status| status.is_some())
 }
 
 /// The child's last words: its state, and the files it wrote (the self-test's report, the experiment's results).
@@ -425,8 +509,7 @@ fn finish(job: &Shared, kind: &str, notes: &Notes) {
         let out = status.out.clone();
         if kind == "selftest" {
             if let Some(path) = status.report.as_ref()
-                && let Ok(text) = std::fs::read_to_string(path)
-                && let Ok(value) = serde_json::from_str::<Value>(&text)
+                && let Some(value) = read_json(path)
             {
                 if status.exit == Some(0) && value["passed"] != Value::Bool(true) {
                     status.state = State::Failed;
@@ -455,13 +538,14 @@ fn finish(job: &Shared, kind: &str, notes: &Notes) {
 
 /// An experiment's results, as `job.status` reports them: its manifest and summary, when the run wrote them.
 fn load_experiment(out: &Path) -> Value {
-    let read = |name: &str| -> Option<Value> {
-        let text = std::fs::read_to_string(out.join(name)).ok()?;
-        serde_json::from_str(&text).ok()
-    };
     json!({
         "out": out,
-        "manifest": read("manifest.json"),
-        "results": read("results.json"),
+        "manifest": read_json(&out.join("manifest.json")),
+        "results": read_json(&out.join("results.json")),
     })
+}
+
+/// A JSON file the job wrote, if it did (`start` removed any earlier one).
+fn read_json(path: &Path) -> Option<Value> {
+    serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
 }

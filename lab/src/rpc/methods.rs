@@ -173,7 +173,7 @@ pub static METHODS: &[Method] = &[
     },
     Method {
         name: "job.cancel",
-        description: "Stop a running job (its child process).",
+        description: "Stop a running job (its child process); it stays `running` and `cancelling` until `job.finished`.",
         params: job_id_params,
         result: object_result,
         handler: job_cancel_handler,
@@ -882,6 +882,8 @@ fn job_status_handler(lab: &mut Lab, params: Option<&Value>) -> Result<Value, Rp
 fn job_cancel_handler(lab: &mut Lab, params: Option<&Value>) -> Result<Value, RpcError> {
     let map = params_object(params, &["id"])?;
     let id = job_id(map)?;
+    let cancelled = lab.jobs.cancel(id);
+    // The job's state after the request: still `running` (and `cancelling`) until its child is killed and reaped.
     let Some(status) = lab.jobs.status(id) else {
         return Err(RpcError::app(
             code::APP_UNKNOWN_JOB,
@@ -890,14 +892,11 @@ fn job_cancel_handler(lab: &mut Lab, params: Option<&Value>) -> Result<Value, Rp
             json!({"id": id}),
         ));
     };
-    let cancelled = lab.jobs.cancel(id);
-    let state = if cancelled {
-        "cancelled".to_string()
-    } else {
-        status.json()["state"]
-            .as_str()
-            .unwrap_or("unknown")
-            .to_string()
-    };
-    Ok(json!({"id": id, "cancelled": cancelled, "state": state}))
+    let json = status.json();
+    Ok(json!({
+        "id": id,
+        "cancelled": cancelled,
+        "state": json["state"],
+        "cancelling": json["cancelling"],
+    }))
 }

@@ -530,8 +530,13 @@ pub fn resolve(name: &str, json: &serde_json::Value) -> Result<Vec<(String, f32)
                 .zip(value.components())
                 .collect())
         }
-        _ if entry.is_some() || investigation::current().param_default(name).is_some() => {
-            // A component of a value, or an investigation's own parameter: one number.
+        _ if entry.is_some()
+            || investigation::current().param_default(name).is_some()
+            || name.starts_with(crate::clip::PROGRESS)
+            || crate::entity::is_key(name) =>
+        {
+            // A component of a value, an investigation's own parameter, a clip's progress, or a movable object's
+            // channel: one number, as `ShotState::try_set` takes them.
             let n = json
                 .as_f64()
                 .ok_or_else(|| format!("`{name}` is a number, not {json}"))?;
@@ -650,12 +655,14 @@ pub struct OutOfRange {
 }
 
 /// Checks one resolved channel against its entry's declared range. A wrapping entry (a yaw) is normalised into
-/// its range; any other outside it is an error. A channel without a declared range passes.
+/// its range; any other outside it is an error. A channel without a declared range passes. A view's channel
+/// (`view.<name>.<key>`) is checked as its inner key.
 pub fn channel(key: &str, value: f32) -> Result<f32, OutOfRange> {
-    let Some(entry) = entry(key) else {
+    let inner = crate::shot::view_key(key).map_or(key, |(_, inner)| inner);
+    let Some(entry) = entry(inner) else {
         return Ok(value);
     };
-    let Some(range) = entry.range_of(component(entry, key)) else {
+    let Some(range) = entry.range_of(component(entry, inner)) else {
         return Ok(value);
     };
     if entry.wrap {
