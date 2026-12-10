@@ -1305,6 +1305,30 @@ fn a_view_reads_back_the_whole_vector_it_set() {
 }
 
 #[test]
+fn a_view_resolves_a_whole_camera_target_into_its_components() {
+    with_test(|| {
+        // The same channels the main view's target resolves to, under the view's name.
+        assert_eq!(
+            resolve(
+                "view.field.camera.target",
+                &serde_json::json!([1.0, 2.0, 3.0])
+            ),
+            Ok(vec![
+                ("view.field.camera.x".to_string(), 1.0),
+                ("view.field.camera.y".to_string(), 2.0),
+                ("view.field.camera.z".to_string(), 3.0),
+            ])
+        );
+        // A scalar is no whole target; a camera's scalar channel still resolves.
+        assert!(resolve("view.field.camera.target", &serde_json::json!(1.0)).is_err());
+        assert_eq!(
+            resolve("view.field.camera.yaw", &serde_json::json!(30.0)),
+            Ok(vec![("view.field.camera.yaw".to_string(), 30.0)])
+        );
+    })
+}
+
+#[test]
 fn try_set_refuses_an_unknown_key_instead_of_panicking() {
     with_test(|| {
         let mut s = shot();

@@ -360,6 +360,16 @@ def check_values(client: Client, out: Path, package: str | None) -> None:
     if read_back != target:
         fail(f"a view's whole target read back {read_back}, not {target}")
     note("a view's whole vector reads back its own components")
+    # The main view's camera target is a vector too: a scalar is refused before anything is stored.
+    answer = client.call("values.set", {"values": {"view.main.camera.target": 1}})
+    if answer.get("error", {}).get("code") != -32602:
+        fail(f"a scalar camera target answered {answer}, not -32602")
+    placed = client.request("values.set", {"values": {"view.main.camera.target": target}})
+    if placed["values"].get("view.main.camera.target") != target:
+        fail(
+            f"a view's camera target read back {placed['values'].get('view.main.camera.target')}, not {target}"
+        )
+    note("a view's whole camera target resolves into components, and a scalar is refused")
 
 
 def inspect_a_resource(client: Client, graph: Json) -> str:
