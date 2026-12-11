@@ -231,7 +231,8 @@ impl App {
     /// Live reload: about twice a second, the checkout's WGSL files changed since are read
     /// again and every pipeline made from them (a broken edit keeps the last good ones).
     fn reload_shaders(&mut self, now: Instant) {
-        if self.frames.is_multiple_of(30)
+        if self.auto_reload
+            && self.frames.is_multiple_of(30)
             && let Some(renderer) = self.renderer.as_mut()
         {
             let changed = crate::resources::reload_changed();
@@ -371,7 +372,7 @@ impl App {
         let ask = chrome.features.frame_request(state, &frame);
         renderer.set_compare(ask.compare);
         // The performance panel measures as it shows, here or on a timeline.
-        renderer.set_timing(ask.timing || state.panel.shows_passes());
+        renderer.set_timing(ask.timing || state.panel.shows_passes() || self.measure_timing);
         for feature in chrome.features.states_mut() {
             feature.frame_readout(renderer, &frame);
         }

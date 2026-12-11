@@ -57,6 +57,24 @@ cargo run --release -- home --autotest home.json      # 离屏点击测试主页
 cargo run --release -- --package o3de_lighting selftest --report o3de.json   # 移植代码对照其 CPU 镜像、画面与源码引用
 ```
 
+## 从其他程序驱动（`render-lab rpc`）
+
+`render-lab rpc` 在 stdin/stdout 上使用按行分隔的 JSON-RPC 2.0，并在调用之间保持一个离屏查看器：一次 `open` 演示，随后设置值
+与相机、步进帧、读取图像与被检查的资源、查询帧图与 GPU 耗时、重载编辑过的内容，并把实验与自检作为作业运行。日志写到 stderr；
+`describe` 列出每个方法及其参数与结果的 JSON Schema。接口是通用的：包名、调查名、演示名与值名都作为字符串传入，运行时再查找。
+```bash
+printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"describe"}' | cargo run --release -- rpc
+```
+方法有 `describe`、`investigations`、`packages`、`open`、`step`、`read`、`values.list`、`values.set`、`camera.get`、
+`camera.set`、`graph`、`perf`、`reload`、`experiment`、`selftest`、`job.status`、`job.cancel`；`job.progress` 与
+`job.finished` 通知报告长任务。`read` 返回 base64 PNG 或原始 RGBA（整帧 `frame`、视口 `viewport`、命名视图
+`view:<name>`、或某节点之后的 `<node>.<resource>`），`maxSide` 可缩小。`open` 像快照页一样稳定场景，因此 `open` 之后的
+`read` 就是 `home --snapshot --page viewer:<demo>` 用会话的固定设置（英文、默认布局）画出的帧；自定义设置文件下的快照会按该文件的语言与布局绘制。`rect` 是源帧像素坐标，`frame` 是会话已画的帧数（`open` 稳定后为 16），读取检查器图像会前进两帧；`viewer:<demo>?<key>=<value>` 页会按停靠面板的同一路径设值。
+`reload` 重新 cook 并重读**着色器、文本、脚本与场景**；损坏的编辑会被报告，最后一次有效内容继续运行。包清单、包代码、
+`params.toml`/`demos/`、WGSL 标记值与结构布局、`shading.toml` 以及环境/茶壶/地形解码仍需重启。`experiment` 与 `selftest`
+在子进程中运行，立刻返回作业 id；结果写到 `build/rpc/`（除非指定目录），同一时间只运行一个 GPU 作业；`job.cancel` 结束任务及其启动的进程（Unix 上为子进程组，Windows 上为其作业对象）；其回答的 `state` 仍为 `running` 并带 `cancelling`，直到 `job.finished` 报告 `cancelled`。
+检查：`python3 tools/rpc_check.py --all`（需要 GPU）；`python3 -m unittest tools/test_rpc_check.py` 无需 GPU，检查其文件名与文本编码。
+
 ## 旁白视频
 
 研究的旁白视频由 [`tools/video`](../tools/video/README.zh-CN.md) 根据其分镜脚本构建：

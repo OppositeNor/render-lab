@@ -218,3 +218,87 @@ pub fn engines(field: Field) -> Vec<&'static Engine> {
 pub fn find(path: &str) -> Option<&'static dyn Investigation> {
     all().iter().copied().find(|i| i.path() == path)
 }
+
+/// The package an investigation belongs to (`render_lab` for one without its own).
+pub fn package_of(i: &dyn Investigation) -> &'static str {
+    i.package().unwrap_or("render_lab")
+}
+
+/// Every investigation, the ones that can run here and the ones that cannot.
+pub fn every() -> Vec<&'static dyn Investigation> {
+    all()
+        .iter()
+        .copied()
+        .chain(unavailable().into_iter().map(|(i, _)| i))
+        .collect()
+}
+
+/// Why `i` cannot run on this machine, if it cannot.
+pub fn unavailable_reason(i: &'static dyn Investigation) -> Option<&'static str> {
+    unavailable()
+        .into_iter()
+        .find(|(other, _)| package_of(*other) == package_of(i) && other.path() == i.path())
+        .map(|(_, why)| why)
+}
+
+/// The one investigation of `every` that `name` (a package, or `<package>:<engine>/<feature>`) names.
+pub fn held(
+    name: &str,
+    every: &[&'static dyn Investigation],
+) -> anyhow::Result<&'static dyn Investigation> {
+    let (package, path) = name
+        .split_once(':')
+        .map_or((name, None), |(p, f)| (p, Some(f)));
+    let found: Vec<_> = every
+        .iter()
+        .copied()
+        .filter(|i| package_of(*i) == package && path.is_none_or(|p| i.path() == p))
+        .collect();
+    match found[..] {
+        [one] => Ok(one),
+        [] => {
+            let mut known: Vec<&str> = every.iter().map(|i| package_of(*i)).collect();
+            known.sort_unstable();
+            known.dedup();
+            anyhow::bail!(
+                "no investigation in package `{name}`; known: {} (render-lab --list)",
+                known.join(", ")
+            )
+        }
+        _ => anyhow::bail!(
+            "package `{package}` holds several investigations; name one: {}",
+            found
+                .iter()
+                .map(|i| format!("{package}:{}", i.path()))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+    }
+}
+
+/// The investigations as `render-lab rpc`'s `investigations` method returns them: every installed one (its
+/// package, path, title, engine, demos), and each one that cannot run here with why.
+pub fn list_json() -> Vec<serde_json::Value> {
+    let mut out = Vec::new();
+    for i in all() {
+        out.push(json_of(*i, None));
+    }
+    for (i, why) in unavailable() {
+        out.push(json_of(i, Some(why)));
+    }
+    out
+}
+
+/// One investigation's JSON for `list_json`.
+fn json_of(i: &'static dyn Investigation, reason: Option<&str>) -> serde_json::Value {
+    serde_json::json!({
+        "package": package_of(i),
+        "path": i.path(),
+        "title": i.title(),
+        "engine": i.engine().name,
+        "engineId": i.engine().id,
+        "available": reason.is_none(),
+        "reason": reason,
+        "demos": i.demos().iter().map(|d| d.key()).collect::<Vec<_>>(),
+    })
+}

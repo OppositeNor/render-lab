@@ -171,13 +171,19 @@ pub fn toml(file: &str, text: &str, name: &str) -> Result<String, String> {
 /// A resource's text as TOML: a `.lam` resource's binding named after the resource's last segment in camel case
 /// (`render_lab.scene/study-room` is `studyRoom`), else the resource's own text.
 pub fn resource_toml(resource: &str) -> Result<String, String> {
+    resource_toml_text(resource, crate::resources::get(resource).text())
+}
+
+/// `resource`, as TOML, from `text` instead of the resource's committed text: a reload validates a scene's
+/// edited Lamlet source (or TOML) before committing it.
+pub fn resource_toml_text(resource: &str, text: &str) -> Result<String, String> {
     let r = crate::resources::get(resource);
     if r.path().extension().is_some_and(|e| e == "lam") {
         let name =
             lamlet_present::vocab::camel(&[resource.rsplit('/').next().unwrap_or(resource)])?;
-        toml(&r.path().display().to_string(), r.text(), &name)
+        toml(&r.path().display().to_string(), text, &name)
     } else {
-        Ok(r.text().to_string())
+        Ok(text.to_string())
     }
 }
 

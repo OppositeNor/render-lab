@@ -558,6 +558,11 @@ fn a_story_value_resolves_against_its_declaration() {
             r("exposure", serde_json::json!(1.5)),
             channels(&[("exposure", 1.5)])
         );
+        // A clip's progress is one number, as `known` and `ShotState::try_set` take it.
+        assert_eq!(
+            r("progress.sweep", serde_json::json!(0.5)),
+            channels(&[("progress.sweep", 0.5)])
+        );
         assert_eq!(
             r("camera.yaw", serde_json::json!(40)),
             channels(&[("camera.yaw", 40.0)])
@@ -1249,4 +1254,89 @@ fn beats_accept_only_3d_and_2d_scene_types() {
         serde_json::to_value(SceneType::TwoD).unwrap(),
         serde_json::json!("2d")
     );
+}
+
+#[test]
+fn a_channel_wraps_or_refuses_its_range() {
+    // A yaw wraps into -180..180; a pitch is refused outside -85..85; a target component has no range.
+    assert_eq!(channel("camera.yaw", 370.0), Ok(10.0));
+    assert_eq!(channel("camera.yaw", 190.0), Ok(-170.0));
+    assert!(channel("camera.pitch", -100.0).is_err());
+    assert_eq!(channel("camera.x", 1000.0), Ok(1000.0));
+    // A view's channel is checked as its inner key, and reported under its full one.
+    let error = channel("view.field.camera.pitch", 100.0).expect_err("out of range");
+    assert_eq!(error.key, "view.field.camera.pitch");
+    assert_eq!(channel("view.field.camera.yaw", 370.0), Ok(10.0));
+}
+
+#[test]
+fn known_names_the_cameras_and_refuses_unknown_keys() {
+    with_test(|| {
+        assert!(known("camera.yaw"));
+        assert!(known("freeCamera.on"));
+        assert!(known("probe.radius"));
+        assert!(!known("no.such.key"));
+    });
+}
+
+#[test]
+fn a_view_reads_back_the_whole_vector_it_set() {
+    with_test(|| {
+        let mut s = shot();
+        for (channel, value) in resolve(
+            "view.field.freeCamera.target",
+            &serde_json::json!([1.0, 2.0, 3.0]),
+        )
+        .expect("a view's whole target")
+        {
+            // Resolution stores the view's components, as the dock's path does.
+            s.set(&channel, value);
+        }
+        assert_eq!(
+            s.try_get_scoped("view.field.freeCamera.target"),
+            Some(Value::Vec3([1.0, 2.0, 3.0]))
+        );
+        // The field view's target is not the main view's.
+        assert_eq!(
+            s.try_get_scoped("freeCamera.target"),
+            Some(Value::Vec3(s.free_camera.target))
+        );
+    })
+}
+
+#[test]
+fn a_view_resolves_a_whole_camera_target_into_its_components() {
+    with_test(|| {
+        // The same channels the main view's target resolves to, under the view's name.
+        assert_eq!(
+            resolve(
+                "view.field.camera.target",
+                &serde_json::json!([1.0, 2.0, 3.0])
+            ),
+            Ok(vec![
+                ("view.field.camera.x".to_string(), 1.0),
+                ("view.field.camera.y".to_string(), 2.0),
+                ("view.field.camera.z".to_string(), 3.0),
+            ])
+        );
+        // A scalar is no whole target; a camera's scalar channel still resolves.
+        assert!(resolve("view.field.camera.target", &serde_json::json!(1.0)).is_err());
+        assert_eq!(
+            resolve("view.field.camera.yaw", &serde_json::json!(30.0)),
+            Ok(vec![("view.field.camera.yaw".to_string(), 30.0)])
+        );
+    })
+}
+
+#[test]
+fn try_set_refuses_an_unknown_key_instead_of_panicking() {
+    with_test(|| {
+        let mut s = shot();
+        assert!(s.try_set("camera.yaw", 30.0).is_ok());
+        assert_eq!(s.camera.yaw, 30.0);
+        assert!(s.try_set("no.such.key", 1.0).is_err());
+        // A view's clip progress is taken before any is stored, as the main view's is.
+        assert!(s.try_set("view.main.progress.sweep", 0.5).is_ok());
+        assert!(s.try_set("view.main.no.such.key", 1.0).is_err());
+    });
 }

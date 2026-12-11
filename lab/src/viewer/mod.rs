@@ -60,6 +60,8 @@ mod events;
 mod frame;
 mod input;
 mod playback;
+/// The offscreen viewer the RPC session drives.
+pub mod session;
 mod snapshot;
 use frame::*;
 pub use snapshot::*;
@@ -239,6 +241,11 @@ pub struct App {
     /// A playing timeline moves on one frame per render, not by the wall clock (the autotest's, and a
     /// snapshot's that plays it, `snapshot_played`).
     frame_by_frame: bool,
+    /// Measure the frame's GPU time per pass even when no panel asks for it (the RPC session's `perf`).
+    measure_timing: bool,
+    /// Whether the viewer watches the checkout's shaders and reloads them by itself (the desktop's): an RPC
+    /// session reloads only when its client asks.
+    auto_reload: bool,
     pub exit: ViewerExit,
     /// The Home button was pressed: the event loop exits after this frame.
     pub leaving: bool,
@@ -342,6 +349,8 @@ impl App {
             frames: 0,
             autotest,
             frame_by_frame: false,
+            measure_timing: false,
+            auto_reload: true,
             exit: ViewerExit::Closed,
             leaving: false,
             screenshot: false,
@@ -393,6 +402,17 @@ impl App {
 
     pub fn renderer(&self) -> &Renderer {
         self.renderer.as_ref().expect("renderer")
+    }
+
+    /// Measures the frame's GPU time per pass from now on, even when no panel asks for it.
+    pub fn set_measure_timing(&mut self, on: bool) {
+        self.measure_timing = on;
+    }
+
+    /// Watches the shaders and reloads them live, as the desktop viewer does, or (the RPC session) waits for its
+    /// client's `reload`.
+    pub fn set_auto_reload(&mut self, on: bool) {
+        self.auto_reload = on;
     }
 
     /// Whether the timeline is playing (and owns the shot).

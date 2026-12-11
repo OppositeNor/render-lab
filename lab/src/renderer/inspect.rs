@@ -220,7 +220,7 @@ impl Renderer {
 
     /// What the performance panel shows (`PanelMode::Performance`): the GPU,
     /// each pass's times, and the recent frames' GPU and frame times.
-    pub(super) fn performance_view(&self) -> ui::PerformanceView {
+    pub(crate) fn performance_view(&self) -> ui::PerformanceView {
         let starts: Vec<&std::time::Instant> = self.frame_starts.iter().collect();
         let frames = starts
             .windows(2)

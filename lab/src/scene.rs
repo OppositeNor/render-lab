@@ -89,6 +89,11 @@ impl SceneId {
     }
 
     /// Its resource's full key.
+    pub fn resource_key(self) -> String {
+        self.resource()
+    }
+
+    /// Its resource's full key.
     fn resource(self) -> String {
         if self.0.contains('.') {
             self.0.to_string()
@@ -207,12 +212,19 @@ struct Description {
     camera_clear: CameraClear,
 }
 
+/// The scenes read so far, by key; a live reload of a scene clears it and they are read again.
+static SCENES: std::sync::Mutex<
+    Option<std::collections::HashMap<&'static str, &'static Description>>,
+> = std::sync::Mutex::new(None);
+
+/// Forgets every scene description read so far: a changed scene resource is read again on its next use.
+pub fn invalidate() {
+    *SCENES.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
 fn description(id: SceneId) -> &'static Description {
-    use std::collections::HashMap;
-    use std::sync::Mutex;
-    static SCENES: Mutex<Option<HashMap<&'static str, &'static Description>>> = Mutex::new(None);
-    let mut scenes = SCENES.lock().unwrap();
-    let scenes = scenes.get_or_insert_with(HashMap::new);
+    let mut scenes = SCENES.lock().unwrap_or_else(|e| e.into_inner());
+    let scenes = scenes.get_or_insert_with(std::collections::HashMap::new);
     if let Some(d) = scenes.get(id.0) {
         return d;
     }
@@ -224,6 +236,29 @@ fn description(id: SceneId) -> &'static Description {
     ));
     scenes.insert(id.0, d);
     d
+}
+
+/// Checks a scene's resource and contents without caching it: a reload validates a changed scene before it lets
+/// the descriptions be read again.
+pub fn check(id: SceneId) -> anyhow::Result<()> {
+    let resource = id.resource();
+    let text = crate::script::data::resource_toml(&resource)
+        .map_err(|e| anyhow::anyhow!("{resource}: {e}"))?;
+    check_text(id, &text).map_err(|e| anyhow::anyhow!("{resource}: {e:#}"))
+}
+
+/// `check`, on a scene resource's text a caller already has (an edited TOML scene, before it is committed).
+pub fn check_text(id: SceneId, text: &str) -> anyhow::Result<()> {
+    read_scene(id, text).map(|_| ())
+}
+
+/// `check`, on a scene resource's raw **source** (a `.lam` document or TOML): it is converted the way the lab
+/// reads it before it is parsed.
+pub fn check_source(id: SceneId, source: &str) -> anyhow::Result<()> {
+    let resource = id.resource();
+    let text = crate::script::data::resource_toml_text(&resource, source)
+        .map_err(|e| anyhow::anyhow!("{resource}: {e}"))?;
+    check_text(id, &text)
 }
 
 /// A number as Rust would read its literal: TOML's float, shortest decimal

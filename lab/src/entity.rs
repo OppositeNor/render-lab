@@ -183,10 +183,17 @@ fn object_entries(o: &SceneObject) -> Vec<&'static Entry> {
         .collect()
 }
 
+/// Each scene's movable objects' entries, by the scene's key.
+static SCENES: Mutex<Option<HashMap<&'static str, Vec<&'static Entry>>>> = Mutex::new(None);
+
+/// Forgets every scene's movable objects, so a reloaded scene's defaults are read afresh.
+pub fn invalidate() {
+    *SCENES.lock().unwrap() = None;
+}
+
 /// The entries of the values of every movable object in the current investigation's scenes (none when
 /// its frame does not follow them), each object's once.
 pub fn entries() -> Vec<&'static Entry> {
-    static SCENES: Mutex<Option<HashMap<&'static str, Vec<&'static Entry>>>> = Mutex::new(None);
     let current = investigation::current();
     if !current.movable_objects() {
         return Vec::new();

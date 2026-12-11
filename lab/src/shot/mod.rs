@@ -324,36 +324,49 @@ impl ShotState {
     /// Sets a number by name: a value (in its type: a flag on above 0.5, an
     /// index the nearest whole number), a component, a parameter, or the camera's.
     pub fn set(&mut self, name: &str, value: f32) {
+        if let Err(e) = self.try_set(name, value) {
+            panic!("{e}");
+        }
+    }
+
+    /// `set`, but a name the investigation does not have is an error instead of a panic (the RPC interface
+    /// must be able to refuse a client's key without taking the session down).
+    pub fn try_set(&mut self, name: &str, value: f32) -> Result<(), String> {
+        let unknown = || Err(format!("unknown shot parameter {name}"));
         if self.camera.set(name, Value::F32(value))
             || self.free_camera.set(name, Value::F32(value))
             || self.frame.set(name, Value::F32(value))
         {
-            return;
+            return Ok(());
         }
         // A value of another view (src/view.rs): kept by its full name, a known key.
         if let Some((_, key)) = view_key(name) {
-            assert!(self.try_get(key).is_some(), "unknown shot parameter {name}");
+            let unstored = key.starts_with(crate::clip::PROGRESS) || crate::entity::is_key(key);
+            if self.try_get(key).is_none() && !unstored {
+                // A clip's progress or an object's value may not be stored yet; any other key must exist.
+                return unknown();
+            }
             self.values.insert(name.to_string(), Value::F32(value));
-            return;
+            return Ok(());
         }
         // A clip's progress (src/clip.rs), or a movable object's value (src/entity.rs).
         if name.starts_with(crate::clip::PROGRESS) || crate::entity::is_key(name) {
             self.values.insert(name.to_string(), Value::F32(value));
-            return;
+            return Ok(());
         }
         let investigation = investigation::current();
         if let Some(demos) = investigation.demo_specs() {
-            assert!(
-                demos.set(&mut self.values, name, value),
-                "unknown shot parameter {name}"
-            );
-            return;
+            return if demos.set(&mut self.values, name, value) {
+                Ok(())
+            } else {
+                unknown()
+            };
         }
-        assert!(
-            investigation.param_default(name).is_some(),
-            "unknown shot parameter {name}"
-        );
+        if investigation.param_default(name).is_none() {
+            return unknown();
+        }
         self.values.insert(name.to_string(), Value::F32(value));
+        Ok(())
     }
 
     /// The values as a typed struct (`#[derive(serde::Deserialize)]`, its
@@ -481,6 +494,15 @@ impl ShotState {
         Some(Value::F32(
             stored.components()[values::component(entry, key)],
         ))
+    }
+
+    /// The value `key` has once applied: a view's own value (`view.<name>.<key>`) from that view's state
+    /// (`view_state`), so a whole vector reads the view's components, not the main view's.
+    pub fn try_get_scoped(&self, key: &str) -> Option<Value> {
+        match view_key(key) {
+            Some((view, inner)) => self.view_state(view).try_get(inner),
+            None => self.try_get(key),
+        }
     }
 
     /// The value of `key`; panics for a key the investigation does not have.

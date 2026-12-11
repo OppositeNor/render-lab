@@ -65,7 +65,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 mod fields;
+mod report;
 pub use fields::Field;
+pub use report::{Loaded as LibraryLoaded, json as report_json, library as library_report};
 
 /// A legal notice of a package (`[[notice]]`): its text, a key of the
 /// package's text tables, and the file of its terms, relative to the package.

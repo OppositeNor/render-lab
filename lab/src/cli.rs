@@ -9,6 +9,7 @@
 use crate::home;
 use crate::investigation::Investigation;
 use crate::investigations;
+use crate::investigations::package_of;
 use crate::text::DEFAULT_UI_SCALE;
 use crate::{investigation, layout, media, record, shaders, viewer};
 use anyhow::{Context, Result, bail};
@@ -56,6 +57,10 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Speak JSON-RPC 2.0 to one offscreen session over stdin/stdout: open a demonstration, set its values and
+    /// camera, step frames, read images and inspected resources, query the frame graph and GPU times, reload
+    /// edited content, and run experiments and self-tests as jobs (`describe` lists the methods).
+    Rpc,
     /// Open the homepage (the default): choose an engine and a feature.
     Home {
         #[arg(long, default_value_t = 1600)]
@@ -72,7 +77,7 @@ enum Command {
         /// starting (the homepage's loading page, while the title's scene loads), loading (the
         /// viewer's loading page, while the current investigation's first scene loads), viewer (the
         /// viewer on its first demonstration, with the dock), viewer:<demo> (the viewer on that demonstration), or viewer-timeline (the viewer playing
-        /// the investigation's first timeline, with its bar), viewer-timeline@<frame>[+<frames>] (that timeline
+        /// the investigation's first timeline, with its bar), viewer:<demo>?<key>=<value>&… (that demonstration with values set through the dock's path), viewer-timeline@<frame>[+<frames>] (that timeline
         /// played from a frame, one frame per render, its last frame saved), viewer-diagram (that timeline paused on its first 2D
         /// scene with an image, the image's panel zoomed in), viewer-sources (paused on its first sources card),
         /// viewer-layout (the viewer's windows moved, docked, and resized; the layout written beside the PNG as .toml), or
@@ -611,6 +616,12 @@ pub fn main(app: App) -> Result<()> {
             }
             return Ok(());
         }
+        // The session chooses its investigation at `open`; nothing is selected before the client asks.
+        Command::Rpc => {
+            return crate::rpc::run(crate::rpc::Options {
+                default_package: cli.package,
+            });
+        }
         command => command,
     };
     let chosen = choose(cli.package.as_deref(), command.draws())?;
@@ -622,7 +633,8 @@ impl Command {
     fn draws(&self) -> bool {
         matches!(
             self,
-            Command::Home { .. }
+            Command::Rpc
+                | Command::Home { .. }
                 | Command::ViewerAutotest { .. }
                 | Command::Render { .. }
                 | Command::Selftest { .. }
@@ -631,28 +643,18 @@ impl Command {
     }
 }
 
-/// The package an investigation belongs to (render_lab for one without its own).
-fn package_of(i: &dyn Investigation) -> &'static str {
-    i.package().unwrap_or("render_lab")
-}
-
 /// The investigation the package `name` holds (`<package>:<engine>/<feature>` when it holds several; the first
 /// installed when None), made the current one; one that cannot run here only for a command that does not `draw`.
 fn choose(name: Option<&str>, draw: bool) -> Result<&'static dyn Investigation> {
-    let unavailable = investigations::unavailable();
-    let every: Vec<&'static dyn Investigation> = investigations::all()
-        .iter()
-        .copied()
-        .chain(unavailable.iter().map(|(i, _)| *i))
-        .collect();
+    let every = investigations::every();
     let chosen = match name {
         None => *investigations::all()
             .first()
             .context("no investigation is installed")?,
-        Some(name) => held(name, &every)?,
+        Some(name) => investigations::held(name, &every)?,
     };
     // One that cannot run here says why for a command that draws, and is checked for one that does not.
-    if draw && let Some((_, why)) = unavailable.iter().find(|(i, _)| i.path() == chosen.path()) {
+    if draw && let Some(why) = investigations::unavailable_reason(chosen) {
         bail!(
             "package `{}` cannot run on this machine: it {why}",
             package_of(chosen)
@@ -662,37 +664,6 @@ fn choose(name: Option<&str>, draw: bool) -> Result<&'static dyn Investigation> 
     Ok(chosen)
 }
 
-/// The one investigation of `every` that `name` (a package, or `<package>:<engine>/<feature>`) names.
-fn held(name: &str, every: &[&'static dyn Investigation]) -> Result<&'static dyn Investigation> {
-    let (package, path) = name
-        .split_once(':')
-        .map_or((name, None), |(p, f)| (p, Some(f)));
-    let found: Vec<_> = every
-        .iter()
-        .copied()
-        .filter(|i| package_of(*i) == package && path.is_none_or(|p| i.path() == p))
-        .collect();
-    match found[..] {
-        [one] => Ok(one),
-        [] => {
-            let mut known: Vec<&str> = every.iter().map(|i| package_of(*i)).collect();
-            known.dedup();
-            bail!(
-                "no investigation in package `{name}`; known: {} (render-lab --list)",
-                known.join(", ")
-            )
-        }
-        _ => bail!(
-            "package `{package}` holds several investigations; name one: {}",
-            found
-                .iter()
-                .map(|i| format!("{package}:{}", i.path()))
-                .collect::<Vec<_>>()
-                .join(", ")
-        ),
-    }
-}
-
 /// The `graph` command: print the frame's graph; fail if its declarations
 /// do not compile or do not match the WGSL.
 fn graph(
@@ -700,57 +671,33 @@ fn graph(
     dot: Option<&std::path::Path>,
     json: bool,
 ) -> Result<()> {
-    let shading = chosen.scene_shading();
-    let graph = crate::graph::FrameGraph::new(shading, &[]);
-    let mut problems = graph.errors.clone();
-    if let Some(s) = shading {
-        problems.extend(crate::graph::lint(s)?);
-    }
-    // The engine passes the source index maps the nodes to.
-    let index = crate::sources::index();
-    for p in &index.passes {
-        if graph.node(&p.lab).is_none() {
-            problems.push(format!(
-                "source index: pass `{}` maps `{}`, which is no node of the graph",
-                p.engine, p.lab
-            ));
-        }
-        for k in p.sources.iter().filter(|k| !index.entries.contains_key(*k)) {
-            problems.push(format!(
-                "source index: pass `{}` cites `{k}`, which is no entry",
-                p.engine
-            ));
-        }
-    }
+    let report = crate::graph::GraphReport::of(chosen)?;
     if json {
-        let mut value = graph.json();
-        value["errors"] = serde_json::json!(problems);
-        value["engine"] = serde_json::json!(
-            index
-                .passes
-                .iter()
-                .map(|p| serde_json::json!({"node": p.lab, "pass": p.engine, "sources": p.sources}))
-                .collect::<Vec<_>>()
-        );
-        println!("{}", serde_json::to_string_pretty(&value)?);
+        println!("{}", serde_json::to_string_pretty(&report.json())?);
     } else {
-        print!("{}", graph.text());
-        if !index.passes.is_empty() {
+        print!("{}", report.graph.text());
+        if !report.index.passes.is_empty() {
             println!("engine passes ({}):", chosen.engine().name);
-            for p in &index.passes {
-                println!("  {:32} {} [{}]", p.lab, p.engine, p.sources.join(", "));
+            for pass in &report.index.passes {
+                println!(
+                    "  {:32} {} [{}]",
+                    pass.lab,
+                    pass.engine,
+                    pass.sources.join(", ")
+                );
             }
         }
     }
     if let Some(path) = dot {
-        std::fs::write(path, graph.dot()).with_context(|| format!("write {}", path.display()))?;
+        std::fs::write(path, report.graph.dot())
+            .with_context(|| format!("write {}", path.display()))?;
         eprintln!("wrote {}", path.display());
     }
-    if !problems.is_empty() {
+    if !report.problems.is_empty() {
         bail!(
             "{} problem(s):\n  {}",
-            problems.len(),
-            problems.join("\n  ")
+            report.problems.len(),
+            report.problems.join("\n  ")
         );
     }
     Ok(())

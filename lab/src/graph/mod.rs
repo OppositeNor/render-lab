@@ -21,9 +21,11 @@ use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
 mod lint;
+mod report;
 mod scene;
 mod show;
 pub use lint::*;
+pub use report::Report as GraphReport;
 pub use scene::*;
 pub use show::*;
 

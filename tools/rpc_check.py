@@ -1,0 +1,909 @@
+"""The `render-lab rpc` integration checks: a live session against the CLI's own stills.
+
+    python3 tools/rpc_check.py --phase session --out /tmp/rpc-check
+
+The checks need the release binary built (`target/release/render-lab`) and a GPU. Each phase starts one
+`render-lab rpc` process, drives it over JSON-RPC on stdin/stdout, and compares what it draws with the same
+binary's `home --snapshot` pages, decoded to pixels (as `tools/frame_identity.py` does). A phase's checks print
+`ok` lines and the run fails on the first mismatch.
+
+Phases: `session` (`open`/`step`/`read` draw the same frame as `viewer:<demo>`, and the viewport and error paths),
+`values` (the dock's path and the camera), `inspect` (graph, perf, the inspector, raw and downscaled reads),
+`reload` (shader/text/scene/script edits, broken and restored) and `jobs` (experiment/self-test progress, results,
+cancellation, busy). `--all` runs them in order.
+
+Every check is generic: the investigation, its demonstrations, and the values are read from the binary's own
+`investigations`/`packages`/`values` answers. Only the reload phase edits the lab's own public English text table
+(restored byte for byte), because a text change has to be visible in the frame.
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import contextlib
+import io
+import re
+import json
+import os
+import queue
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, NoReturn
+
+import numpy as np
+from PIL import Image
+
+ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_BINARY = (
+    ROOT / "target" / "release" / ("render-lab.exe" if sys.platform == "win32" else "render-lab")
+)
+
+# One JSON-RPC message or report object.
+Json = dict[str, Any]
+
+
+class CheckError(RuntimeError):
+    """A check did not hold."""
+
+
+def fail(message: str) -> NoReturn:
+    raise CheckError(message)
+
+
+def note(message: str) -> None:
+    print(f"ok  {message}")
+
+
+@dataclass
+class Client:
+    """One `render-lab rpc` process, spoken to over newline-delimited JSON-RPC."""
+
+    binary: Path
+    root: Path
+    timeout: float = 300.0
+    config_dir: Path = field(init=False)
+    process: subprocess.Popen[str] = field(init=False)
+    lines: "queue.Queue[Json | None]" = field(init=False)
+    stderr: list[str] = field(init=False, default_factory=list)
+    next_id: int = field(init=False, default=1)
+    notifications: list[Json] = field(init=False, default_factory=list)
+
+    def __post_init__(self) -> None:
+        self.config_dir = Path(tempfile.mkdtemp(prefix="render-lab-rpc-config-"))
+        env = dict(os.environ)
+        env["XDG_CONFIG_HOME"] = str(self.config_dir)
+        self.process = subprocess.Popen(
+            [str(self.binary), "--root", str(self.root), "rpc"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            bufsize=1,
+            env=env,
+        )
+        self.lines = queue.Queue()
+        threading.Thread(target=self._read_stdout, daemon=True).start()
+        threading.Thread(target=self._read_stderr, daemon=True).start()
+
+    def _read_stdout(self) -> None:
+        assert self.process.stdout is not None
+        for line in self.process.stdout:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                self.lines.put(json.loads(line))
+            except json.JSONDecodeError:
+                self.lines.put({"invalid": line})
+        self.lines.put(None)
+
+    def _read_stderr(self) -> None:
+        assert self.process.stderr is not None
+        for line in self.process.stderr:
+            self.stderr.append(line.rstrip())
+
+    def raw(self, message: str) -> Json:
+        """Writes a raw line, then reads the next message (an error or a notification)."""
+        assert self.process.stdin is not None
+        self.process.stdin.write(message + "\n")
+        self.process.stdin.flush()
+        return self._next()
+
+    def _next(self) -> Json:
+        try:
+            message = self.lines.get(timeout=self.timeout)
+        except queue.Empty:
+            fail(f"the RPC did not answer within {self.timeout:.0f} s; stderr: {self.tail()}")
+        if message is None:
+            fail(f"the RPC closed; stderr: {self.tail()}")
+        if "invalid" in message:
+            fail(f"stdout is not JSON-RPC: {message['invalid']}")
+        return message
+
+    def request(self, method: str, params: Json | None = None) -> Json:
+        """Sends one request and returns its result; a JSON-RPC error is raised as a CheckError."""
+        request_id = self.next_id
+        self.next_id += 1
+        message: Json = {"jsonrpc": "2.0", "id": request_id, "method": method}
+        if params is not None:
+            message["params"] = params
+        error = self.raw(json.dumps(message))
+        deadline = time.time() + self.timeout
+        while "id" not in error or error["id"] != request_id:
+            self.notifications.append(error)
+            if time.time() > deadline:
+                fail(f"no answer to {method} (requests still only notifications)")
+            error = self._next()
+        if "error" in error:
+            fail(f"{method}: {json.dumps(error['error'])}")
+        return error.get("result", {})
+
+    def call(self, method: str, params: Json | None = None) -> Json:
+        """Like `request`, but a JSON-RPC error comes back as `{"error": ...}`."""
+        request_id = self.next_id
+        self.next_id += 1
+        message: Json = {"jsonrpc": "2.0", "id": request_id, "method": method}
+        if params is not None:
+            message["params"] = params
+        answer = self.raw(json.dumps(message))
+        while answer.get("id") != request_id:
+            self.notifications.append(answer)
+            answer = self._next()
+        return answer
+
+    def close(self) -> None:
+        if self.process.stdin is not None:
+            self.process.stdin.close()
+        try:
+            self.process.wait(timeout=60)
+        except subprocess.TimeoutExpired:
+            self.process.kill()
+        shutil.rmtree(self.config_dir, ignore_errors=True)
+
+    def tail(self) -> str:
+        return " | ".join(self.stderr[-8:])
+
+
+def decode_png(data: bytes) -> np.ndarray:
+    with Image.open(io.BytesIO(data)) as image:
+        return np.asarray(image.convert("RGBA"))
+
+
+def read_image(result: Json) -> np.ndarray:
+    if result.get("format") != "png":
+        fail(f"expected a PNG, read {result.get('format')}")
+    return decode_png(base64.b64decode(result["data"]))
+
+
+def read_png(path: Path) -> np.ndarray:
+    with Image.open(path) as image:
+        return np.asarray(image.convert("RGBA"))
+
+
+def package_arg(investigation: Json) -> str:
+    return f"{investigation['package']}:{investigation['path']}"
+
+
+def snapshot_stem(page: str) -> str:
+    """A page spec as a file name: its `?` and `=` are no file name's characters on Windows."""
+    return re.sub(r"[^A-Za-z0-9_.-]+", "_", page)
+
+
+def snapshot(client: Client, investigation: Json, demo: str, out: Path) -> np.ndarray:
+    """The CLI's still of `viewer:<demo>`, drawn with the client's own binary and settings environment."""
+    out.mkdir(parents=True, exist_ok=True)
+    png = out / f"snapshot-{snapshot_stem(demo)}.png"
+    command = [
+        str(client.binary),
+        "--root",
+        str(client.root),
+        "--package",
+        package_arg(investigation),
+        "home",
+        "--snapshot",
+        str(png),
+        "--page",
+        f"viewer:{demo}",
+    ]
+    env = dict(os.environ)
+    env["XDG_CONFIG_HOME"] = str(client.config_dir)
+    completed = subprocess.run(
+        command, capture_output=True, text=True, encoding="utf-8", timeout=600, env=env
+    )
+    if completed.returncode != 0 or not png.is_file():
+        fail(
+            f"the snapshot of {demo} failed: {completed.stderr.strip()[-800:]}"
+        )
+    return read_png(png)
+
+
+def same(a: np.ndarray, b: np.ndarray, what: str) -> None:
+    if a.shape != b.shape:
+        fail(f"{what}: shape {a.shape} != {b.shape}")
+    difference = int(np.count_nonzero(np.any(a != b, axis=2)))
+    if difference:
+        fail(f"{what}: {difference} of {a.shape[0] * a.shape[1]} pixels differ")
+
+
+def run_cli(client: Client, args: list[str], timeout: float = 600.0) -> str:
+    """The client's binary as a one-shot command, with its settings environment, and its stdout."""
+    env = dict(os.environ)
+    env["XDG_CONFIG_HOME"] = str(client.config_dir)
+    completed = subprocess.run(
+        [str(client.binary), "--root", str(client.root), *args],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=timeout,
+        env=env,
+    )
+    if completed.returncode != 0:
+        fail(f"`{' '.join(args)}` failed: {completed.stderr.strip()[-800:]}")
+    return completed.stdout
+
+
+def first_investigation(client: Client, package: str | None) -> Json:
+    investigations = client.request("investigations")
+    available = [i for i in investigations if i.get("available")]
+    if package:
+        available = [i for i in available if i["package"] == package]
+    if not available:
+        fail(f"no available investigation{f' of {package}' if package else ''}")
+    return available[0]
+
+
+def check_session(client: Client, out: Path, package: str | None, demos_wanted: list[str]) -> None:
+    describe = client.request("describe")
+    names = {method["name"] for method in describe["methods"]}
+    for name in ("open", "step", "read"):
+        if name not in names:
+            fail(f"describe does not list {name}")
+    investigation = first_investigation(client, package)
+    demos = demos_wanted or list(investigation["demos"])
+    if not demos:
+        fail(f"{investigation['path']} has no demonstrations")
+    for demo in demos:
+        opened = client.request(
+            "open",
+            {"package": package_arg(investigation), "demo": demo},
+        )
+        if opened["demo"]["key"] != demo:
+            fail(f"open returned demo {opened['demo']['key']}, not {demo}")
+        read = client.request("read", {"target": "frame"})
+        expected = snapshot(client, investigation, demo, out / demo)
+        same(read_image(read), expected, f"{demo}: the whole frame")
+        viewport = client.request("read", {"target": "viewport"})
+        rect = viewport.get("rect")
+        if rect is None:
+            fail("read viewport did not say where it was")
+        cropped = expected[rect["y"] : rect["y"] + rect["height"], rect["x"] : rect["x"] + rect["width"]]
+        same(read_image(viewport), cropped, f"{demo}: the viewport")
+        stepped = client.request("step", {"frames": 1})
+        if stepped["frame"] <= opened["frame"]:
+            fail("step did not draw a frame")
+        note(f"{demo}: frame and viewport equal the snapshot, step drew a frame")
+
+
+def open_first(client: Client, package: str | None) -> tuple[Json, Json]:
+    investigation = first_investigation(client, package)
+    demo = investigation["demos"][0]
+    opened = client.request("open", {"package": package_arg(investigation), "demo": demo})
+    return investigation, opened
+
+
+def value_with_range(values: list[Json]) -> tuple[str, float]:
+    """A scalar value with a declared range, and a distinct value inside it; not a camera channel, so the
+    check exercises the dock's slider path rather than its camera action."""
+    ordered = [entry for entry in values if not entry["key"].startswith(("camera.", "freeCamera."))]
+    ordered += [entry for entry in values if entry["key"].startswith(("camera.", "freeCamera."))]
+    for entry in ordered:
+        if entry["type"] != "f32":
+            continue
+        ranges = entry.get("componentRanges") or ([entry["range"]] if entry.get("range") else [])
+        if not ranges:
+            continue
+        low, high = ranges[0]
+        default = (entry.get("default") or [low])[0]
+        wanted = (low + high) / 2.0
+        if abs(wanted - default) < 1e-6:
+            wanted = low
+        return entry["key"], wanted
+    fail("the investigation has no ranged scalar value")
+
+
+def check_values(client: Client, out: Path, package: str | None) -> None:
+    investigation, _ = open_first(client, package)
+    listed = client.request("values.list")
+    from_cli = json.loads(run_cli(client, ["--package", package_arg(investigation), "values", "--json"]))
+    if listed != from_cli:
+        fail("values.list differs from `values --json`")
+    note(f"{len(listed)} values equal `values --json`")
+    key, wanted = value_with_range(listed)
+    set_result = client.request("values.set", {"values": {key: wanted}})
+    back = set_result["values"].get(key)
+    if back is None or abs(back - wanted) > 1e-4:
+        fail(f"values.set {key}={wanted} read back {back}")
+    demo = investigation["demos"][0]
+    client.request("step", {"frames": 16})
+    read = client.request("read", {"target": "frame"})
+    expected = snapshot(client, investigation, f"{demo}?{key}={wanted}", out / "values")
+    same(read_image(read), expected, f"values.set {key}={wanted} equals the dock's still")
+    note(f"{key}={wanted}: the RPC frame equals the snapshot with the dock's value")
+    camera = client.request("camera.get")
+    yaw = camera["main"]["yaw"]
+    wanted_yaw = ((yaw + 10.0 + 180.0) % 360.0) - 180.0
+    placed = client.request("camera.set", {"main": {"yaw": wanted_yaw}})
+    if abs(placed["main"]["yaw"] - wanted_yaw) > 1e-3:
+        fail(f"camera.set yaw left {placed['main']['yaw']}, not {wanted_yaw}")
+    note("camera.set places the main camera")
+    answer = client.call("camera.set", {"main": {"pitch": 100.0}})
+    if answer.get("error", {}).get("code") != -32006:
+        fail(f"camera pitch 100 answered {answer}, not -32006")
+    note("an out-of-range camera field is -32006")
+    answer = client.call("values.set", {"values": {"no.such.key": 1.0}})
+    if answer.get("error", {}).get("code") != -32005:
+        fail(f"an unknown value answered {answer}, not -32005")
+    note("an unknown value is -32005")
+    # A view stores its vectors by component: the whole vector reads them back, not the main view's.
+    target = [1.0, 2.0, 3.0]
+    view_set = client.request("values.set", {"values": {"view.main.freeCamera.target": target}})
+    read_back = view_set["values"].get("view.main.freeCamera.target")
+    if read_back != target:
+        fail(f"a view's whole target read back {read_back}, not {target}")
+    note("a view's whole vector reads back its own components")
+    # The main view's camera target is a vector too: a scalar is refused before anything is stored.
+    answer = client.call("values.set", {"values": {"view.main.camera.target": 1}})
+    if answer.get("error", {}).get("code") != -32602:
+        fail(f"a scalar camera target answered {answer}, not -32602")
+    placed = client.request("values.set", {"values": {"view.main.camera.target": target}})
+    if placed["values"].get("view.main.camera.target") != target:
+        fail(
+            f"a view's camera target read back {placed['values'].get('view.main.camera.target')}, not {target}"
+        )
+    note("a view's whole camera target resolves into components, and a scalar is refused")
+
+
+def inspect_a_resource(client: Client, graph: Json) -> str:
+    """Read an inspector image an edge names, trying targets until one has a picture in it; the image is
+    checked stable by the caller's second read."""
+    for edge in graph.get("edges", []):
+        target = f"{edge['to']}.{edge['resource']}"
+        try:
+            first = client.request("read", {"target": target})
+            second = client.request("read", {"target": target})
+        except CheckError:
+            continue
+        a, b = read_image(first), read_image(second)
+        if np.all(a == a[0, 0]):  # one colour throughout: no picture, try the next target
+            continue
+        same(a, b, f"{target}: two inspector reads")
+        return target
+    fail("no inspector image of the frame's edges has a picture")
+
+
+def check_inspect(client: Client, out: Path, package: str | None) -> None:
+    investigation, _ = open_first(client, package)
+    graph = client.request("graph")
+    from_cli = json.loads(
+        run_cli(client, ["--package", package_arg(investigation), "graph", "--json"])
+    )
+    if graph != from_cli:
+        fail("graph differs from `graph --json`")
+    note(f"{len(graph['nodes'])} graph nodes equal `graph --json`")
+    client.request("step", {"frames": 60})
+    perf = client.request("perf")
+    if perf["timestamps"]:
+        if not perf["passes"]:
+            fail("perf has timestamps but no passes")
+        for pass_ in perf["passes"]:
+            if pass_["meanMs"] < 0 or pass_["p95Ms"] < 0:
+                fail(f"perf pass {pass_['name']} has a negative time")
+        note(f"perf reports {len(perf['passes'])} passes")
+    else:
+        if perf["passes"]:
+            fail("perf has passes without timestamps")
+        note("perf reports no timestamp queries on this GPU")
+    before = read_image(client.request("read", {"target": "frame"}))
+    target = inspect_a_resource(client, graph)
+    after = read_image(client.request("read", {"target": "frame"}))
+    same(after, before, "the frame after an inspector read")
+    note(f"{target}: the inspector image is stable and the frame is unchanged")
+    small = client.request("read", {"target": "viewport", "maxSide": 100})
+    if max(small["width"], small["height"]) > 100:
+        fail(f"maxSide left a {small['width']}x{small['height']} image")
+    rect = small.get("rect")
+    if rect is not None and (
+        rect["x"] + rect["width"] > rect["frame"][0]
+        or rect["y"] + rect["height"] > rect["frame"][1]
+    ):
+        fail(f"maxSide rect {rect} leaves its source frame")
+    note("maxSide downscales and its rect stays in the source frame")
+    raw = client.request("read", {"target": "frame", "format": "raw", "maxSide": 64})
+    if len(base64.b64decode(raw["data"])) != raw["width"] * raw["height"] * 4:
+        fail("raw read is not width x height RGBA")
+    note("a raw read is RGBA bytes")
+    answer = client.call("read", {"target": "no-such-node.hdr"})
+    error = answer.get("error", {})
+    if error.get("code") != -32602 or error.get("data", {}).get("kind") != "unknown-node":
+        fail(f"an unknown node answered {answer}, not -32602 unknown-node")
+    if not error["data"].get("known"):
+        fail("an unknown node's error does not name the known nodes")
+    note("an unknown node is -32602 with the known nodes")
+
+
+def git_clean() -> bool:
+    completed = subprocess.run(
+        ["git", "-C", str(ROOT), "status", "--porcelain"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    )
+    return completed.returncode == 0 and not completed.stdout.strip()
+
+
+@contextlib.contextmanager
+def swapped(path: Path, text: str) -> Iterator[None]:
+    """Writes `text` over a tracked file for the body's duration, restoring its bytes exactly."""
+    original = path.read_bytes()
+    try:
+        path.write_text(text, encoding="utf-8")
+        yield
+    finally:
+        path.write_bytes(original)
+
+
+def resource_files(client: Client) -> list[Json]:
+    return json.loads(run_cli(client, ["resources", "--json"]))
+
+
+def resource_path(resources: list[Json], wanted: str) -> Path:
+    for resource in resources:
+        if resource["id"] == wanted:
+            return ROOT / resource["source"]
+    fail(f"no resource `{wanted}`")
+
+
+def first_matching(resources: list[Json], predicate: Callable[[Json], bool]) -> Json:
+    for resource in resources:
+        if predicate(resource):
+            return resource
+    fail("no matching resource")
+
+
+def reload_ok(client: Client) -> Json:
+    """A reload that reports no content error."""
+    result = client.request("reload")
+    if result["errors"]:
+        fail(f"reload reported {result['errors']}")
+    return result
+
+
+def text_edit(client: Client) -> tuple[Path, str]:
+    """The lab's English table with a visible status key changed, and the file to restore."""
+    english = first_matching(resource_files(client), lambda r: r["id"] == "render_lab.text/en")
+    path = ROOT / english["source"]
+    source = path.read_text(encoding="utf-8")
+    changed = re.sub(r"(?m)^viewer-paused = .*$", "viewer-paused = paused for the reload check", source)
+    if changed == source:
+        fail("no viewer-paused key in the lab's English text")
+    return path, changed
+
+
+def check_shader_reload(
+    client: Client, investigation: Json, opened: Json, original: np.ndarray
+) -> None:
+    package_name = investigation["package"]
+    shader = first_matching(
+        resource_files(client),
+        lambda r: r["id"].startswith(f"{package_name}.")
+        and r["source"].endswith(".wgsl")
+        and not r["built"],
+    )
+    with swapped(ROOT / shader["source"], "this is not wgsl\n"):
+        result = client.request("reload")
+        if not result["errors"]:
+            fail("a broken shader reloaded without an error")
+        if result["reopened"]:
+            fail("a broken shader reopened the session")
+        same(read_image(client.request("read", {"target": "frame"})), original, "a broken shader kept the frame")
+        client.request("step", {"frames": 1})
+        # The broken shader was rolled back: opening the demonstration again still works.
+        client.request(
+            "open",
+            {"package": package_arg(investigation), "demo": opened["demo"]["key"]},
+        )
+        same(read_image(client.request("read", {"target": "frame"})), original, "a broken shader rolled back")
+        note(f"shader {shader['id']}: a broken edit is reported and rolled back")
+    reload_ok(client)
+    same(read_image(client.request("read", {"target": "frame"})), original, "the restored shader")
+    note("the restored shader draws the same frame")
+
+
+def check_package_text_reload(
+    client: Client, investigation: Json, opened: Json, original: np.ndarray
+) -> None:
+    package = investigation["package"]
+    resource = first_matching(
+        resource_files(client), lambda r: r["id"] == f"{package}.text/en"
+    )
+    path = ROOT / resource["source"]
+    source = path.read_text(encoding="utf-8")
+    title = opened["demo"]["title"]
+    changed, count = re.subn(
+        r'(?m)^([A-Za-z0-9_-]+) = "?' + re.escape(title) + r'"?$',
+        r'\1 = Reloaded demo title',
+        source,
+    )
+    if count == 0:
+        fail(f"no text key of `{package}` holds the demonstration title `{title}`")
+    broken = re.sub(
+        r'(?m)^([A-Za-z0-9_-]+) = "?' + re.escape(title) + r'"?$',
+        r'\1 = {',
+        source,
+    )
+    with swapped(path, broken):
+        result = client.request("reload")
+        if not result["errors"]:
+            fail("broken package text reloaded without an error")
+        if result["reopened"]:
+            fail("broken package text reopened the session")
+        again = client.request(
+            "open",
+            {"package": package_arg(investigation), "demo": opened["demo"]["key"]},
+        )
+        if again["demo"]["title"] != title:
+            fail("broken package text went live instead of the old table")
+        note(f"{package}: broken text is reported and not committed")
+    reload_ok(client)
+    with swapped(path, changed):
+        reload_ok(client)
+        again = client.request(
+            "open",
+            {"package": package_arg(investigation), "demo": opened["demo"]["key"]},
+        )
+        if again["demo"]["title"] != "Reloaded demo title":
+            fail("a package's own text table did not reload")
+        note(f"{package}: the package's own text table reloads")
+    reload_ok(client)
+    same(read_image(client.request("read", {"target": "frame"})), original, "the restored package text")
+
+
+def check_text_reload(client: Client, original: np.ndarray) -> None:
+    path, changed = text_edit(client)
+    with swapped(path, changed):
+        result = client.request("reload")
+        if result["errors"]:
+            fail(f"a text edit did not reload: {result['errors']}")
+        if not result["reopened"]:
+            fail("a text edit did not reopen the session")
+        if np.array_equal(read_image(client.request("read", {"target": "frame"})), original):
+            fail("a text edit left the frame unchanged")
+        note("a text edit reloads and changes the frame")
+    reload_ok(client)
+    same(read_image(client.request("read", {"target": "frame"})), original, "the restored text")
+    note("the restored text draws the same frame")
+
+
+def check_scene_reload(client: Client, opened: Json, original: np.ndarray) -> None:
+    scene_id = opened["scene"]
+    if "." not in scene_id:
+        scene_id = f"render_lab.scene/{scene_id}"
+    scene = resource_path(resource_files(client), scene_id)
+    # A valid edit is the same scene with a blank line added: a `.lam` source must be converted the way the lab
+    # reads it before it is checked, or a valid edit would be mistaken for a broken one.
+    with swapped(scene, scene.read_text(encoding="utf-8") + "\n"):
+        result = client.request("reload")
+        if result["errors"]:
+            fail(f"a valid scene edit did not reload: {result['errors']}")
+        if not result["reopened"]:
+            fail("a valid scene edit did not reopen the session")
+        same(read_image(client.request("read", {"target": "frame"})), original, "a valid scene edit")
+        note(f"scene {scene_id}: a valid edit reloads")
+    reload_ok(client)
+    same(read_image(client.request("read", {"target": "frame"})), original, "the restored valid scene")
+    with swapped(scene, "this is not a scene\n"):
+        result = client.request("reload")
+        if not result["errors"]:
+            fail("a broken scene reloaded without an error")
+        same(read_image(client.request("read", {"target": "frame"})), original, "a broken scene kept the frame")
+        client.request("step", {"frames": 1})
+        note(f"scene {scene_id}: a broken edit is reported and the frame kept")
+    # A rejected scene is not committed, so restoring it is no edit: the frame is the one the step left.
+    after = read_image(client.request("read", {"target": "frame"}))
+    reload_ok(client)
+    same(read_image(client.request("read", {"target": "frame"})), after, "the restored scene")
+    note("the restored scene leaves the frame as it was")
+
+
+def check_script_reload(client: Client, package_name: str, original: np.ndarray) -> None:
+    script = next(
+        (
+            resource
+            for resource in resource_files(client)
+            if resource["id"].startswith(f"{package_name}.") and ".script/" in resource["id"]
+        ),
+        None,
+    )
+    if script is None:
+        note("no script for this package; script reload not checked")
+        return
+    before = read_image(client.request("read", {"target": "frame"}))
+    with swapped(ROOT / script["source"], "this is not lamlet\n"):
+        result = client.request("reload")
+        if not result["errors"]:
+            fail("a broken script reloaded without an error")
+        same(read_image(client.request("read", {"target": "frame"})), before, "a broken script kept the frame")
+        client.request("step", {"frames": 1})
+        note(f"script {script['id']}: a broken edit is reported and the frame kept")
+    # A rolled-back script is not committed, so restoring it is no edit: the frame is the one the step left.
+    after = read_image(client.request("read", {"target": "frame"}))
+    reload_ok(client)
+    same(read_image(client.request("read", {"target": "frame"})), after, "the restored script")
+    note("the restored script leaves the frame as it was")
+
+
+def check_camera_reload(client: Client) -> None:
+    """A reload that reopens keeps the camera the session set."""
+    before = client.request("camera.get")["main"]["yaw"]
+    wanted = ((before + 7.0 + 180.0) % 360.0) - 180.0
+    client.request("camera.set", {"main": {"yaw": wanted}})
+    path, changed = text_edit(client)
+    with swapped(path, changed):
+        reload_ok(client)
+        if abs(client.request("camera.get")["main"]["yaw"] - wanted) > 1e-3:
+            fail("a reload did not keep the camera")
+    reload_ok(client)
+    if abs(client.request("camera.get")["main"]["yaw"] - wanted) > 1e-3:
+        fail("the second reload did not keep the camera")
+    client.request("camera.set", {"main": {"yaw": before}})
+    note("the camera survives reloads that reopen")
+
+
+def check_reload(client: Client, out: Path, package: str | None, allow_dirty: bool) -> None:
+    if not allow_dirty and not git_clean():
+        fail("the reload phase edits tracked files; commit or stash the working tree first")
+    investigation, opened = open_first(client, package)
+    original = read_image(client.request("read", {"target": "frame"}))
+    check_shader_reload(client, investigation, opened, original)
+    check_text_reload(client, original)
+    check_package_text_reload(client, investigation, opened, original)
+    check_scene_reload(client, opened, original)
+    check_script_reload(client, investigation["package"], original)
+    empty = client.request("reload")
+    if empty["errors"]:
+        fail(f"a reload with no edits reported {empty['errors']}")
+    if empty["reopened"]:
+        fail("a reload with no edits reopened the session")
+    note("a reload with no edits is clean and does not reopen")
+    check_camera_reload(client)
+    if not allow_dirty and not git_clean():
+        fail("the reload phase left the working tree dirty")
+
+
+def write_experiment(path: Path, investigation: Json, demo: str, frames: int, repeats: int = 1) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        "\n".join(
+            [
+                'name = "rpc-check"',
+                'description = "the RPC job check"',
+                f'investigation = "{investigation["path"]}"',
+                f'demo = "{demo}"',
+                "resolution = [320, 180]",
+                f"frames = {frames}",
+                "warmup = 0",
+                f"repeats = {repeats}",
+                'metrics = ["cpu_ms"]',
+                "",
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+
+def wait_job(client: Client, job_id: int, timeout: float = 900.0) -> Json:
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        status = client.request("job.status", {"id": job_id})
+        if status["state"] != "running":
+            return status
+        time.sleep(0.1)
+    fail(f"job {job_id} did not finish within {timeout:.0f} s")
+
+
+def progress_lines(client: Client, job_id: int) -> int:
+    return sum(
+        1
+        for note in client.notifications
+        if note.get("method") == "job.progress" and note.get("params", {}).get("job") == job_id
+    )
+
+
+def long_experiment(client: Client, investigation: Json, demo: str, out: Path) -> int:
+    """Starts an experiment big enough to still be running, and returns its job id."""
+    for frames in (400, 1600):
+        big = out / "experiments" / f"big-{frames}.toml"
+        write_experiment(big, investigation, demo, frames=frames)
+        job = client.request("experiment", {"file": str(big)})["job"]
+        deadline = time.time() + 30
+        while time.time() < deadline:
+            if client.request("job.status", {"id": job})["state"] == "running":
+                return job
+            time.sleep(0.05)
+    fail("no experiment stayed running long enough to cancel")
+
+
+def check_jobs(client: Client, out: Path, package: str | None) -> None:
+    investigation, opened = open_first(client, package)
+    demo = opened["demo"]["key"]
+    small = out / "experiments" / "small.toml"
+    write_experiment(small, investigation, demo, frames=1)
+    job_id = client.request("experiment", {"file": str(small)})["job"]
+    status = wait_job(client, job_id)
+    if status["state"] != "passed":
+        fail(f"a small experiment did not pass: {status}")
+    result = status.get("result") or {}
+    runs = (result.get("results") or {}).get("runs") or []
+    if len(runs) != 1 or runs[0].get("name") != "base":
+        fail(f"the experiment's results are not one base run: {runs}")
+    manifest = result.get("manifest") or {}
+    if manifest.get("investigation") not in (investigation["path"], None):
+        fail(f"the experiment's manifest names {manifest.get('investigation')}")
+    cli_out = out / "experiments" / "cli"
+    run_cli(
+        client,
+        ["--package", package_arg(investigation), "experiment", str(small), "--out", str(cli_out)],
+        timeout=900,
+    )
+    cli_results = json.loads((cli_out / "results.json").read_text(encoding="utf-8"))
+    if len(cli_results["runs"]) != len(runs) or cli_results["metrics"] != result["results"]["metrics"]:
+        fail("the job's results differ from the CLI's run of the same file")
+    note(f"experiment job {job_id}: passed, {progress_lines(client, job_id)} progress lines, results match the CLI")
+    answer = client.call("job.status", {"id": 999999})
+    if answer.get("error", {}).get("code") != -32008:
+        fail(f"an unknown job answered {answer}, not -32008")
+    note("an unknown job is -32008")
+    running = long_experiment(client, investigation, demo, out)
+    answer = client.call("step", {"frames": 1})
+    if answer.get("error", {}).get("code") != -32007:
+        fail(f"step during a job answered {answer}, not -32007")
+    note("drawing during a job is -32007")
+    cancelled = client.request("job.cancel", {"id": running})
+    if not cancelled.get("cancelled"):
+        fail(f"cancelling the long experiment answered {cancelled}")
+    status = client.request("job.status", {"id": running})
+    if status["state"] == "running":
+        if not status.get("cancelling"):
+            fail("a cancelled job is not marked cancelling while it is still busy")
+        answer = client.call("step", {"frames": 1})
+        if answer.get("error", {}).get("code") != -32007:
+            after = client.request("job.status", {"id": running})
+            if after["state"] == "running":
+                fail("the session drew while a cancelled job still ran")
+    status = wait_job(client, running)
+    if status["state"] != "cancelled":
+        fail(f"the cancelled experiment ended {status['state']}")
+    client.request("step", {"frames": 1})
+    note("a cancelled job lets the session draw again")
+    job = client.request("selftest", {"package": "no-such-package"})["job"]
+    status = wait_job(client, job)
+    if status["state"] != "failed":
+        fail(f"a self-test of an unknown package ended {status['state']}")
+    first = status["durationMs"]
+    time.sleep(0.3)
+    later = client.request("job.status", {"id": job})["durationMs"]
+    if later != first:
+        fail(f"a finished job's duration kept growing ({first} → {later})")
+    note("a self-test job that fails is reported, its duration fixed")
+
+
+def check_errors(client: Client, package: str | None) -> None:
+    answer = client.call("open", {"package": "no-such-package"})
+    error = answer.get("error", {})
+    if error.get("code") != -32001:
+        fail(f"an unknown package answered {error}, not -32001")
+    note("an unknown package is -32001")
+    investigation = first_investigation(client, package)
+    answer = client.call(
+        "open", {"package": package_arg(investigation), "demo": "no-such-demo"}
+    )
+    error = answer.get("error", {})
+    if error.get("code") != -32003:
+        fail(f"an unknown demo answered {error}, not -32003")
+    note("an unknown demo is -32003")
+
+
+def check_before_open(client: Client) -> None:
+    answer = client.call("read", {"target": "frame"})
+    error = answer.get("error", {})
+    if error.get("code") != -32000:
+        fail(f"read before open answered {error}, not -32000")
+    note("read before open is -32000")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--binary", type=Path, default=DEFAULT_BINARY)
+    parser.add_argument("--out", type=Path, default=None)
+    parser.add_argument("--package", help="the investigation's package (default: the first available)")
+    parser.add_argument("--demo", action="append", default=[], help="a demonstration to check (repeatable)")
+    parser.add_argument(
+        "--phase", action="append", default=[], choices=["session", "values", "inspect", "reload", "jobs"]
+    )
+    parser.add_argument("--all", action="store_true", help="run every phase in order")
+    parser.add_argument("--keep", action="store_true")
+    parser.add_argument(
+        "--allow-dirty",
+        action="store_true",
+        help="run the reload phase with a dirty tree (it still restores every file it edits)",
+    )
+    options = parser.parse_args()
+    if not options.binary.is_file():
+        print(
+            f"no {options.binary}; build it with `cargo build --release --locked --offline`",
+            file=sys.stderr,
+        )
+        return 2
+    phases = options.phase or (["session", "values", "inspect", "reload", "jobs"] if options.all else ["session"])
+    if options.out is None:
+        # Without `--out`, a fresh folder of this user's own, removed afterwards.
+        options.out = Path(tempfile.mkdtemp(prefix="rpc-check-"))
+        made_out = True
+    else:
+        made_out = not options.out.exists()
+        options.out.mkdir(parents=True, exist_ok=True)
+    # The run writes into a folder of its own inside `--out`, and removes only that (and `--out`, if it made it).
+    work = Path(tempfile.mkdtemp(prefix="run-", dir=options.out))
+    try:
+        for phase in phases:
+            # Each phase has a session of its own, so one phase's open viewer cannot change the next one's checks.
+            client = Client(options.binary, ROOT)
+            try:
+                run_phase(client, phase, work, options)
+            except CheckError as error:
+                print(f"FAIL {error}", file=sys.stderr)
+                print(f"stderr: {client.tail()}", file=sys.stderr)
+                return 1
+            finally:
+                client.close()
+    finally:
+        if options.keep:
+            print(f"outputs kept in {work}")
+        else:
+            shutil.rmtree(work, ignore_errors=True)
+            if made_out:
+                with contextlib.suppress(OSError):
+                    options.out.rmdir()
+    print("rpc check passed")
+    return 0
+
+
+def run_phase(client: Client, phase: str, out: Path, options: argparse.Namespace) -> None:
+    """One phase's checks on its own session."""
+    if phase == "values":
+        check_values(client, out, options.package)
+    elif phase == "inspect":
+        check_inspect(client, out, options.package)
+    elif phase == "reload":
+        check_reload(client, out, options.package, options.allow_dirty)
+    elif phase == "jobs":
+        check_jobs(client, out, options.package)
+    elif phase == "session":
+        check_before_open(client)
+        check_session(client, out, options.package, options.demo)
+        check_errors(client, options.package)
+    else:
+        fail(f"the {phase} phase is not written yet")
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
