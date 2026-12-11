@@ -1,6 +1,6 @@
 ---
 name: packages
-description: Create, change, build, and troubleshoot Render Lab packages, the self-contained folders the lab loads at run time (sources in packages/, built beside the binary). Covers the manifest (import, export, library, negotiate, provides, series, fields, notices), resource collections, kinds, full keys and references, overrides, built tool outputs, demos, a package's cdylib and its negotiation (`lab::negotiate!`), local packages with a Cargo workspace of their own, packing, the cook step, and the loader's errors. Use when adding or editing a manifest.toml or a collection, adding a resource, scene, shader module, text table, or demo entry, giving a package code, when a package or its library does not load, or when asked how packages, the loader, or the negotiation work. For an investigation's code inside its library use `new-investigation`; for live scripts use `render-lab-lamlet`.
+description: Create, change, build, and troubleshoot Render Lab packages, the self-contained folders the lab loads at run time (sources in packages/, built beside the binary). Covers the manifest (import, export, optional dependencies, library, negotiate, provides, series, fields, notices, description), resource collections, kinds, full keys and references, overrides, built tool outputs, demos, a package's cdylib and its negotiation (`lab::negotiate!`), local packages with a Cargo workspace of their own, packing, the cook step, each package's status (active, waiting, refused) and the homepage's Packages page, and the loader's errors. Use when adding or editing a manifest.toml or a collection, adding a resource, scene, shader module, text table, or demo entry, giving a package code, when a package or its library does not load, or when asked how packages, the loader, or the negotiation work. For an investigation's code inside its library use `new-investigation`; for live scripts use `render-lab-lamlet`.
 ---
 
 # Packages
@@ -33,8 +33,10 @@ packages/<name>/
 Its narrated videos are a package of their own, `packages/<name>_narration/`: no code, its demos (`for =
 "<name>"`, section 2) and the `built` timelines and narration tools/video writes into its `build/timelines/<lang>/`
 and `build/video/<lang>/` from `packages/<name>/video/`. The CI's release leaves it out of its platform archives;
-`tools/publish_narration.py` builds, checks, and uploads it beside them, the same on every platform. A manifest's
-`narration-url` (`{version}`: the lab's) lets the homepage download a missing one: the user confirms the address
+`tools/publish_narration.py` builds, checks, and uploads it beside them, the same on every platform. The
+investigation's manifest names it as an optional `[[dependency]]` with its release `url` (`{version}`: the lab's),
+and its library does without it (`optional ["<name>_narration"]`, section 5); the homepage (the selection page and
+the Packages page) then offers to download it when it is missing: the user confirms the address
 (`lab/src/download.rs`, the lab's only network access, through `curl`), and the archive is unpacked safely
 (`lab/src/archive.rs`) and installed only if it is that package's narration package and nothing more: no code, no
 shaders, no overrides (`packages::check_narration`, `lab/src/install.rs`).
@@ -67,7 +69,11 @@ negotiate = "my_feature_negotiate"
 credit-text = "notice-credit"        # optional: a short copyright and license line, after the engine's version at the top right
 requires = ["ray-tracing"]           # optional: what its investigations need of the lab (lab/src/packages.rs `REQUIREMENTS`)
 field = "render_lab.computer-graphics"   # optional: the field of study (homepage folder) its investigations are in
-narration-url = "https://…/v{version}/my_feature_narration-v{version}.zip"   # optional: where its narration package is published
+description-text = "package-description" # optional: a key of its text tables, a line on what it holds (the Packages page)
+
+[[dependency]]                       # optional: a package it can use when it is installed (below)
+name = "my_feature_narration"
+url = "https://…/v{version}/my_feature_narration-v{version}.zip"   # optional: where it is published (https)
 
 [[provides]]
 type = "resource"                    # a collection, relative to the manifest
@@ -108,8 +114,20 @@ list the package's investigations as unavailable, with the reason, and `--packag
 package's shaders still validate in its build (the lab validates with the ray-query capability).
 
 - Unknown keys are errors. `library` and `negotiate` come together or not at all.
-- Packages load after the packages they import (then by name); an import that is not in `packages/`, or a cycle, is
-  an error. The homepage lists investigations in that order.
+- Packages load after the packages they import (then by name); the homepage lists investigations in that order.
+  Each package gets a status (`packages::scan`, lab/src/packages/dependencies.rs): a manifest that does not read is
+  **refused** (named by its directory); a package whose import is not installed, waits, or was refused, that imports
+  itself, or that is part of an import cycle **waits**, with the reason; a package whose demo or field reference does
+  not resolve is refused. The rest are **active**, and the rest still load either way. Only active packages are
+  mounted; cook builds a waiting source package as its manifest alone. `render-lab packages` and the homepage's
+  Packages page list every package with its status.
+- A **`[[dependency]]`** names a package it can use when it is installed (its `name`, and its `url` if published:
+  `https`, `{version}` the lab's version). Unlike an import, it orders nothing and gives no access to keys, so a
+  dependency may import its dependent (a narration package imports its investigation). It is available when it is
+  installed and its manifest reads. A package without a library waits until all are; one with a library decides in
+  its negotiation (section 5). It may not also be an import, or the package itself.
+- `description-text` is a key of the package's own text tables (both languages), shown on the Packages page. Without
+  one, a series package shows its first series' summary and a narration package a line of the lab's.
 - Every `export` must name a resource, shader, or field the package declares.
 - A **field** groups investigations by field of study (lab/src/packages/fields.rs). Play opens the fields page, a
   folder per field that has an investigation that can run (its icon, name, and number of investigations); a folder
@@ -256,8 +274,13 @@ libraries), and calls the function. `lab::negotiate!` expands in the library: it
 version, and that the fingerprint is the one the library was compiled against (`lab::plugin::ABI`: the lab's version,
 the compiler, a hash of its sources, its derive macros', render_lab's code (`lab::utility`), and the versions its
 dependencies resolved to in the building workspace's `Cargo.lock`), resolves its C imports (below), and only then
-registers each handle in the map through the loader's `register`. A package whose imported library was refused is
-refused too, with the chain. A library built against
+hands it the names of its unavailable `[[dependency]]` packages with a flag for each (the loader's memory): it flags
+each it cannot do without (all but those `optional [..]` names: `lab::negotiate!(sym, [handles], imports [..],
+optional ["my_feature_narration"])`, either list may be left out) and answers `WAIT` without registering a handle;
+otherwise it registers each handle in the map through the loader's `register`. The loader refuses `WAIT` with no
+flag set and `NEGOTIATED` with one set. A package whose library waits keeps its content mounted, its investigations
+left out; `render-lab packages` says what it waits for. A package whose imported library was refused is refused too,
+with the chain, and one whose imported library waits waits on it. A library built against
 another lab refuses before it runs any lab code; the loader never unloads a library. Handles are looked up by name
 (`Handles::investigations`, `Handles::features`; a library without one has none); a new kind of handle is a new name and type in `lab/src/plugin.rs`, both sides.
 
@@ -319,15 +342,19 @@ theirs is an error, so rename one of them.
 
 ## 8. Commands and errors
 
-`render-lab packages` (each package's metadata, imports, exports, library and its handles and resolved imports,
-demos, series, fields), `series`, `resources`, and `cook` report them (AGENTS.md, Validation). `RENDER_LAB_ROOT` (or `--root`) names the source checkout whose packages are built (by default the one the lab was
+`render-lab packages` (each package's metadata, imports, exports, dependencies, library and its handles and resolved
+imports, demos, series, fields; then the waiting packages with what they miss, and the refused ones with the error;
+`--json` gives each a `status`), `series`, `resources`, and `cook` report them (AGENTS.md, Validation). `RENDER_LAB_ROOT` (or `--root`) names the source checkout whose packages are built (by default the one the lab was
 built from; a binary without one only reads what is beside it). `RENDER_LAB_PACKAGES` is the built packages' folder,
 instead of `packages/` beside the binary.
 
 | Message | Meaning |
 |---|---|
-| `imports `x`, which is not a package of packages` | add the package, or fix `import` |
-| `their imports form a cycle: a -> b -> a` | packages import each other, directly or not: the path |
+| `` waits: `x` is not installed `` | the package waits for an import (or, without a library, a dependency): install `x`, or fix `import` |
+| `` waits: `x` waits `` / `` `x` was refused `` | the import waits or was refused itself: fix that one first |
+| `` waits: `b` closes an import cycle: a -> b -> a `` | packages import each other, directly or not: the path |
+| `` library waits: `x` is not installed, and its library needs it `` | a missing dependency its `negotiate!` does not name `optional` |
+| `it negotiated, and flagged a dependency …` / `it waits, and flagged no dependency …` | the library's answer contradicts its flags: a hand-written negotiation, fix it |
 | `imports `x`, whose library was not loaded: …` | the imported package's library was refused (the reason follows): fix that one |
 | `it could not resolve an import: … exports no …` / `… has another signature` | the exporter lacks the symbol, or its interface changed: rebuild both against the same interface crate |
 | `` `p.k`: the package `p` does not export `k` `` | add `k` to `p`'s `export`, or name another key |
@@ -342,7 +369,8 @@ instead of `packages/` beside the binary.
 | `no negotiation function `…`` | the manifest's `negotiate` does not match `lab::negotiate!`'s symbol |
 | `no investigation is installed` | no library loaded: read the messages above it |
 
-A package whose library fails is reported and its investigations are left out; its content still mounts.
+A package whose library fails or waits is reported and its investigations are left out; its content still mounts.
+A package that waits at the dependency check (or is refused) mounts nothing; the other packages load.
 
 ## 9. Checks after changing a package
 

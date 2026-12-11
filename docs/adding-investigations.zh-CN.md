@@ -8,7 +8,8 @@
 
 一个包的代码若被另一个包使用，就以 C 函数的形式在两个库之间传递：导出方用 `lab::export!` 写出这些函数，并在一个 `interface/`
 crate 中声明它们；导入方导入它的包，并在协商中列出这些函数，库加载时即被解析（[`lab/src/plugin/abi.rs`](../lab/src/plugin/abi.rs)；
-试点见 [`packages/godot_voxelgi/interface`](../packages/godot_voxelgi/interface/src/lib.rs)）。多个包共用、与引擎无关的辅助代码属于实验室自身，放在 `lab::utility` 中。
+试点见 [`packages/godot_voxelgi/interface`](../packages/godot_voxelgi/interface/src/lib.rs)）。导入的包缺失时，导入方等待而不加载。包可以不用的包是清单中的一个可选 `[[dependency]]`，写在 `lab::negotiate!` 的
+`optional [..]` 中，每个研究的旁白都是这样。多个包共用、与引擎无关的辅助代码属于实验室自身，放在 `lab::utility` 中。
 
 以自己的方式为场景着色的研究，在其包的 `shading.toml` 中声明它（一个 `shading` 资源，运行时读入为 `SceneShading`；格式见
 [`lab/src/shading_file.rs`](../lab/src/shading_file.rs)），并用 `Investigation::shading_hooks` 注册文件中按名字引用的函数，即那些计算而非声明的部分（静态数据、更新或程序的计划）。着色是拼接在场景模块之后的 WGSL，

@@ -35,7 +35,9 @@ present, read every `AGENTS.md` inside them before working on anything else.** I
   versions and no more features (so every crate shares one build of the lab), and defines its negotiation with
   `lab::negotiate!` (`lab/src/plugin.rs`). It may also come built, in its `lib/`. The one exception: a package may
   depend on another's `interface/` crate (its `repr(C)` types and imports), to call the C functions that package's
-  library exports, if its manifest imports it (`lab/src/plugin/abi.rs`; the `packages` skill).
+  library exports, if its manifest imports it (`lab/src/plugin/abi.rs`; the `packages` skill). A package whose import
+  is missing waits and the rest load; one it can do without is an optional `[[dependency]]`, which its negotiation
+  names (`optional [..]`) or waits for.
 - **Both builds stay clean.** `cargo build --release --locked --offline` (the binary, the lab, and the public packages)
   must produce no warnings, and so must each local package's own workspace, built after it
   (`cargo build --release --locked --offline --manifest-path packages/<name>/Cargo.toml`); the public part alone (the
@@ -43,7 +45,7 @@ present, read every `AGENTS.md` inside them before working on anything else.** I
 - Make the smallest change that solves the problem; do not refactor unrelated code. Do not modify `vendor/`.
 - Shaders are WGSL; do not introduce Slang or SPIR-V passthrough.
 - Content is in packages: each source package a directory of `packages/` with a `manifest.toml` (name, author, license, `import`,
-  `export`, its `library` and `negotiate` symbol if it has code, and what it `provides`: resource collections and demos;
+  `export`, optional `[[dependency]]`s, a `description-text`, its `library` and `negotiate` symbol if it has code, and what it `provides`: resource collections and demos;
   the format is in `lab/src/packages.rs`, a collection's in `lab/src/pipeline/mod.rs`). `render_lab` is the lab's own;
   an investigation names its package with `Investigation::package`. The loader reads only the built packages beside the
   binary (`target/release/packages/<name>/`: manifest, resources, library), which every launch from a checkout first
