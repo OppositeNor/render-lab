@@ -1329,6 +1329,26 @@ fn a_view_resolves_a_whole_camera_target_into_its_components() {
 }
 
 #[test]
+fn a_negative_unsigned_value_is_out_of_range_not_zero() {
+    with_test(|| {
+        // A choice and a count keep a negative number's sign, so their range check refuses it.
+        for key in ["mode", "probe.count"] {
+            assert_eq!(
+                resolve(key, &serde_json::json!(-2)),
+                Ok(vec![(key.to_string(), -2.0)])
+            );
+            let out = crate::values::channel(key, -2.0).unwrap_err();
+            assert_eq!(out.value, -2.0, "{key}");
+        }
+        // A number in range still rounds, as before.
+        assert_eq!(
+            resolve("probe.count", &serde_json::json!(2.6)),
+            Ok(vec![("probe.count".to_string(), 3.0)])
+        );
+    })
+}
+
+#[test]
 fn try_set_refuses_an_unknown_key_instead_of_panicking() {
     with_test(|| {
         let mut s = shot();
