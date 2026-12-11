@@ -12,8 +12,8 @@ the run fails on the first property that does not hold.
 Phases:
 `values`: every value of a demonstration refuses wrong types, unknown options, and numbers outside its range with
 its error code, with a good value of it already in place; a wrapping value wraps; the session draws at each end of
-every range; and a refused call changes nothing: the frame its good value draws is drawn again, and a call's good
-key is not applied.
+every range; and a refused call changes nothing: a camera value leaves the camera as it was (`camera.get`), a value
+that shows in the frame draws the same frame again, and a call's good key is not applied.
 `state`: a demonstration opens to the same frame again, draws the same frames twice, forgets the values set
 before it was reopened, sees yaw 180 as -180, and comes back the same after the investigation's other
 demonstrations and another investigation.
@@ -59,6 +59,9 @@ SMALL = 32
 UNDRAWN_ENDS = ("frame.",)
 # How many of an investigation's values are tried for one whose setting changes the frame.
 CANDIDATES = 12
+# The share of the frame a value must change before its frame can witness what the session did to it: a stochastic
+# demonstration's frames differ by a handful of pixels of their own, which could otherwise pass for a change.
+VISIBLE = 0.001
 
 
 def investigations(client: Client, packages: list[str]) -> list[Json]:
@@ -198,7 +201,11 @@ def check_range(client: Client, entry: Json) -> None:
             if back is None or abs(back - (low + span / 4.0)) > 1e-3 * max(1.0, span):
                 fail(f"{channel} = {high + span / 4.0} wrapped to {back}, not {low + span / 4.0}")
             continue
-        for outside in (low - max(span, 1.0), high + max(span, 1.0)):
+        outsides = [low - max(span, 1.0), high + max(span, 1.0)]
+        if entry["type"] == "u32" and low >= 0:
+            # A negative number too small for an f32 still counts as negative, not as zero.
+            outsides.append(-1e-50)
+        for outside in outsides:
             answer = client.call("values.set", {"values": {channel: outside}})
             error = error_of(answer, -32006, f"{channel} = {outside}", "out-of-range")
             if error["data"].get("range") != [low, high]:
@@ -217,8 +224,55 @@ def check_ends(client: Client, entry: Json) -> None:
         viewport(client, SMALL)
 
 
-def visible_value(client: Client, investigation: Json, demo: str, values: list[Json]) -> tuple[str, Any] | None:
-    """A ranged value of the investigation's own, and a setting of it, that changes the demonstration's frame."""
+def camera_refusals(entry: Json) -> list[tuple[str, Any, int, str]]:
+    """Calls a camera value must refuse: a wrong-typed value, and one past its range unless it wraps."""
+    refused: list[tuple[str, Any, int, str]] = [("a wrong-typed value", None, -32602, "bad-value")]
+    if ranges(entry) and not entry.get("wrap"):
+        low, high = ranges(entry)[0]
+        span = high - low
+        refused.append(("a number outside its range", low - max(span, 1.0), -32006, "out-of-range"))
+    return refused
+
+
+def check_camera_values(client: Client, values: list[Json]) -> None:
+    """A refused camera value leaves the camera as it was: `camera.get` answers the same before and after."""
+    checked = 0
+    for entry in values:
+        if not entry["key"].startswith(("camera.", "freeCamera.")):
+            continue
+        # The camera's own state is readable, so this is the one place a refused value's retention is exact.
+        set_good(client, entry, "before refusing a camera value")
+        before = client.request("camera.get")
+        for what, value, code, kind in camera_refusals(entry):
+            answer = client.call("values.set", {"values": {entry["key"]: value}})
+            error_of(answer, code, f"{entry['key']} with {what}", kind)
+            if client.request("camera.get") != before:
+                fail(f"{entry['key']} changed the camera after refusing {what}")
+        checked += 1
+    if checked:
+        note(f"{checked} camera values keep the camera through a refused value")
+
+
+def differing(a: np.ndarray, b: np.ndarray) -> int:
+    """How many of the frame's pixels differ between `a` and `b`."""
+    return int(np.count_nonzero(np.any(a != b, axis=2)))
+
+
+def same_state(got: np.ndarray, drawn: np.ndarray, other: np.ndarray, what: str) -> None:
+    """`got` drew `drawn`'s state, not `other`'s: a frame of a stochastic demonstration carries a few pixels of
+    noise of its own, so only a difference far below the one between the two states is allowed."""
+    if got.shape != drawn.shape:
+        fail(f"{what}: shape {got.shape} != {drawn.shape}")
+    close, apart = differing(got, drawn), differing(got, other)
+    if close and close * 4 >= apart:
+        fail(f"{what}: {close} pixels differ from the frame it should repeat, {apart} from the other state's")
+
+
+def visible_value(
+    client: Client, investigation: Json, demo: str, values: list[Json], minimum: float = 0.0
+) -> tuple[str, Any] | None:
+    """A ranged value of the investigation's own, and a setting of it, that changes the demonstration's frame by at
+    least `minimum` of its pixels (by any amount without one)."""
     open_demo(client, investigation, demo)
     first = stepped(client)
     candidates = [
@@ -230,32 +284,36 @@ def visible_value(client: Client, investigation: Json, demo: str, values: list[J
         wanted = high if abs(high - default) > abs(low - default) else low
         open_demo(client, investigation, demo)
         client.request("values.set", {"values": {entry["key"]: wanted}})
-        if np.any(stepped(client) != first):
-            return entry["key"], wanted
+        frame = stepped(client)
+        needed = int(frame.shape[0] * frame.shape[1] * minimum) if minimum else 1
+        if differing(frame, first) < needed:
+            continue
+        return entry["key"], wanted
     return None
 
 
 def check_refused_call_changes_nothing(client: Client, investigation: Json, demo: str, values: list[Json]) -> None:
     """A refused call changes nothing: the frame a good key, or a value already set, draws is drawn again."""
-    found = visible_value(client, investigation, demo, values)
+    found = visible_value(client, investigation, demo, values, VISIBLE)
     if found is None:
-        note(f"{investigation['package']}: no value of its first {CANDIDATES} changes {demo}'s frame; refused-call check skipped")
+        note(f"{investigation['package']}: no value of its first {CANDIDATES} changes {demo}'s frame enough; refused-call check skipped")
         return
     key, wanted = found
     entry = next(e for e in values if e["key"] == key)
     low, high = ranges(entry)[0]
     span = high - low
-    # The frame with the value unset: a call refused whole applies none of its keys, so this frame is drawn again.
+    # The two frames a refusal must leave alone: the value unset, and the value set to the one that shows.
     open_demo(client, investigation, demo)
     unset = stepped(client)
     open_demo(client, investigation, demo)
-    answer = client.call("values.set", {"values": {key: wanted, "no.such.key": 1.0}})
-    error_of(answer, -32005, f"a call with an unknown key beside {key}", "unknown-value")
-    same(stepped(client), unset, f"{key} after a call with an unknown key")
-    # The frame the good value draws: a refused value leaves the value as it was, so this one is drawn again.
-    open_demo(client, investigation, demo)
     client.request("values.set", {"values": {key: wanted}})
     applied = stepped(client)
+    # A call refused whole applies none of its keys, so the frame with the value unset is drawn again.
+    open_demo(client, investigation, demo)
+    answer = client.call("values.set", {"values": {key: wanted, "no.such.key": 1.0}})
+    error_of(answer, -32005, f"a call with an unknown key beside {key}", "unknown-value")
+    same_state(stepped(client), unset, applied, f"{key} after a call with an unknown key")
+    # A refused value leaves the value as it was, so the frame the good value draws is drawn again.
     refused: list[tuple[str, Any, int, str]] = [("a wrong-typed value", wrong_types(entry)[0], -32602, "bad-value")]
     if not entry.get("wrap"):
         # A clamped value would land on the end nearest the refused number, so that end is not the wanted one.
@@ -265,7 +323,7 @@ def check_refused_call_changes_nothing(client: Client, investigation: Json, demo
         open_demo(client, investigation, demo)
         client.request("values.set", {"values": {key: wanted}})
         error_of(client.call("values.set", {"values": {key: value}}), code, f"{key} with {what}", kind)
-        same(stepped(client), applied, f"{key} after {what}")
+        same_state(stepped(client), applied, unset, f"{key} after {what}")
     note(f"{investigation['package']}: a refused call leaves {key} as it was")
 
 
@@ -280,6 +338,7 @@ def check_values(client: Client, packages: list[str]) -> None:
             check_ends(client, entry)
         ranged = sum(1 for entry in values if ranges(entry))
         note(f"{investigation['package']}: {len(values)} values refuse wrong types, {ranged} their ranges' outsides")
+        check_camera_values(client, values)
         check_refused_call_changes_nothing(client, investigation, demo, values)
 
 
@@ -296,7 +355,7 @@ def check_reopen(client: Client, investigation: Json, demo: str, first: np.ndarr
     note(f"{investigation['package']}: {demo} opens and draws the same twice")
     found = visible_value(client, investigation, demo, values)
     if found is None:
-        note(f"{investigation['package']}: no value of its first {CANDIDATES} changes {demo}; reopening not checked")
+        note(f"{investigation['package']}: no value of its first {CANDIDATES} changes {demo}'s frame; reopening not checked")
         return
     key, wanted = found
     open_demo(client, investigation, demo)

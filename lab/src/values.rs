@@ -479,6 +479,19 @@ pub trait Choice: Sized + Copy {
     fn from_index(index: u32) -> Option<Self>;
 }
 
+/// A `u32` value's channel as a number: a negative one keeps its sign, a tiny negative when narrowing or rounding
+/// would make it `-0.0`, so the range check refuses it; a nonnegative one rounds.
+fn unsigned_number(n: f64) -> f32 {
+    let narrowed = n as f32;
+    if n >= 0.0 {
+        n.round() as f32
+    } else if narrowed < 0.0 {
+        narrowed
+    } else {
+        -f32::MIN_POSITIVE
+    }
+}
+
 /// A value as a timeline or a story writes it (a number; `true` or
 /// `false`; an option's name; an array of numbers for a vector), as the
 /// numbers of the channels a timeline blends: one per component of a
@@ -517,13 +530,7 @@ pub fn resolve(name: &str, json: &serde_json::Value) -> Result<Vec<(String, f32)
                 })?,
             };
             let numbers = match (e.ty, json.as_f64()) {
-                // An unsigned number keeps its sign, so the range check refuses a negative one; only a nonnegative
-                // one rounds (a small negative one rounds to -0.0, which no comparison calls below zero).
-                (Type::U32, Some(n)) => vec![if n < 0.0 {
-                    n as f32
-                } else {
-                    n.round() as f32
-                }],
+                (Type::U32, Some(n)) => vec![unsigned_number(n)],
                 _ => value.components(),
             };
             Ok(e.channels()

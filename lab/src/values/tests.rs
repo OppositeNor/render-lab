@@ -1352,6 +1352,13 @@ fn a_negative_unsigned_value_is_out_of_range_not_zero() {
         );
         let out = crate::values::channel("probe.count", -0.25).unwrap_err();
         assert_eq!(out.value, -0.25);
+        // A negative number too small for an f32 narrows to -0.0, so it is kept as a tiny negative.
+        assert_eq!(
+            resolve("probe.count", &serde_json::json!(-1e-50)),
+            Ok(vec![("probe.count".to_string(), -f32::MIN_POSITIVE)])
+        );
+        let out = crate::values::channel("probe.count", -f32::MIN_POSITIVE).unwrap_err();
+        assert_eq!(out.value, -f32::MIN_POSITIVE);
     })
 }
 

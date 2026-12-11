@@ -24,7 +24,7 @@ Notable changes to Render Lab. The format follows [Keep a Changelog](https://kee
 ### Fixed
 
 - A negative number for an unsigned value (a choice or a count) is refused as outside its range, instead of being
-  read as 0 (`values::resolve`); a small one that would round to -0.0 is no exception.
+  read as 0 (`values::resolve`); a tiny one that would round or narrow to -0.0 is no exception.
 
 ## [0.1.0] - 2026-12-09
 
