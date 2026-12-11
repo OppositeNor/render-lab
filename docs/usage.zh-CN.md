@@ -74,6 +74,7 @@ printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"describe"}' | cargo run --relea
 `params.toml`/`demos/`、WGSL 标记值与结构布局、`shading.toml` 以及环境/茶壶/地形解码仍需重启。`experiment` 与 `selftest`
 在子进程中运行，立刻返回作业 id；结果写到 `build/rpc/`（除非指定目录），同一时间只运行一个 GPU 作业；`job.cancel` 结束任务及其启动的进程（Unix 上为子进程组，Windows 上为其作业对象）；其回答的 `state` 仍为 `running` 并带 `cancelling`，直到 `job.finished` 报告 `cancelled`。
 检查：`python3 tools/rpc_check.py --all`（需要 GPU）；`python3 -m unittest tools/test_rpc_check.py` 无需 GPU，检查其文件名与文本编码。
+`python3 tools/rpc_properties.py --all`（需要 GPU）检查任何输入下都应成立的性质，覆盖每个调查（`--package` 可缩小范围）：每个值拒绝错误类型与超出范围的数，并能在范围两端绘制；被拒绝的调用不改变任何东西；一个演示打开两次、绘制两次结果相同，切换到其他演示后回来也相同；帧图列出的每个资源都能在检查器中读取；每个方法拒绝其 `describe` 模式所拒绝的参数。CI 在软件 Vulkan 上对一个调查运行这两项检查。
 
 ## 旁白视频
 
