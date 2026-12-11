@@ -1,6 +1,6 @@
 ---
 name: packages
-description: Create, change, build, and troubleshoot Render Lab packages, the self-contained folders the lab loads at run time (sources in packages/, built beside the binary). Covers the manifest (import, export, optional dependencies, library, negotiate, provides, series, fields, notices, description), resource collections, kinds, full keys and references, overrides, built tool outputs, demos, a package's cdylib and its negotiation (`lab::negotiate!`), local packages with a Cargo workspace of their own, packing, the cook step, each package's status (active, waiting, refused) and the homepage's Packages page, and the loader's errors. Use when adding or editing a manifest.toml or a collection, adding a resource, scene, shader module, text table, or demo entry, giving a package code, when a package or its library does not load, or when asked how packages, the loader, or the negotiation work. For an investigation's code inside its library use `new-investigation`; for live scripts use `render-lab-lamlet`.
+description: Create, change, build, and troubleshoot Render Lab packages, the self-contained folders the lab loads at run time (sources in packages/, built beside the binary). Covers the manifest (import, optional imports, export, optional dependencies, library, negotiate, provides, series, fields, notices, description), resource collections (TOML or Lamlet), kinds, full keys and references, overrides, built tool outputs, demos, a package's cdylib and its negotiation (`lab::negotiate!`), local packages with a Cargo workspace of their own, packing, the cook step, package statuses and the Packages page, and the loader's errors. Use when adding or editing a manifest.toml or a collection, adding a resource, scene, shader module, text table, or demo entry, giving a package code, when a package or its library does not load, or when asked how packages, the loader, or the negotiation work. For an investigation's code inside its library use `new-investigation`; for live scripts use `render-lab-lamlet`.
 ---
 
 # Packages
@@ -63,6 +63,7 @@ author = "Your Name"
 contact = "you@example.com"          # optional
 license = "MIT"                      # the package's own content; each resource also names its source's license
 import = ["render_lab"]              # the packages whose resources it names (a list, may be empty)
+optional-import = ["other_feature"]  # optional: packages it uses when they are installed (below)
 export = ["scene/garden"]            # its own keys other packages may name (a list, may be empty)
 library = "my_feature"               # optional, with `negotiate`: its code (section 5)
 negotiate = "my_feature_negotiate"
@@ -126,6 +127,12 @@ package's shaders still validate in its build (the lab validates with the ray-qu
   dependency may import its dependent (a narration package imports its investigation). It is available when it is
   installed and its manifest reads. A package without a library waits until all are; one with a library decides in
   its negotiation (section 5). It may not also be an import, or the package itself.
+- An **`optional-import`** is a package it uses when it is installed: installed, it orders the package as an import
+  does (a cycle through it waits); it is **available** when it is active. Then the package's content may name its
+  exported keys, from a Lamlet collection's `some` branch (section 3), and its library is handed the optional
+  import's library (`optional imports [..]`, section 5). Unavailable (not installed, waiting, refused, or its library
+  not active), it is a missing name in the negotiation, and the package still loads. It may not also be an import or
+  a dependency, or the package itself.
 - `description-text` is a key of the package's own text tables (both languages), shown on the Packages page. Without
   one, a series package shows its first series' summary and a narration package a line of the lab's.
 - Every `export` must name a resource, shader, or field the package declares.
@@ -188,6 +195,26 @@ parts = ["render_lab.shader/scene", "wgsl/my-shading"]
   an HDRI into the environment's levels, and `mesh` makes an OBJ into a BVH, at `cooked/<key>.bin`. The build remakes
   an output only when its stamp changes (its kind, processor code, parameters, and its source's size and time). A new
   kind is a processor in `lab/src/pipeline/`. A source must be inside its package.
+- **Lamlet collections.** A `[[provides]]` collection may be a `.lam` file whose static binding `collection` is the
+  record a TOML collection is (`{. resource {' …} shader {' …}}`, each entry a record of the same fields;
+  lab/src/pipeline/lamlet.rs). It imports `render_lab_imports`, which the lab writes from the package's
+  optional imports: each is a binding in camel case (`other_feature` is `otherFeature`) of type `Option Imported`,
+  `some` while it is available, and `{key p "wgsl/x"}` is `p`'s full key. So the type check makes the collection name
+  an optional import's keys only where it has it:
+
+  ```text
+  $[Import* std]
+  $[Import* render_lab_imports]
+
+  $[# _own [% {' {. id "wgsl/ao" kind "file" source "wgsl/ao.wgsl" license "MIT"}}]]
+  $[# {_compare v} {' {. id "shader/compare" parts {' {key v "wgsl/cone-trace"} "wgsl/ao"}}}]
+  $[# collection [% {. resource _own shader {caseOption otherFeature {^ {} {'}} _compare}}]]
+  ```
+
+  The cook evaluates it with the checkout's packages and builds what it lists (marked `conditional` in the built
+  collection, the `.lam` kept in the built package's `collections/`); the loader evaluates it again with the packages
+  it found, and mounts only what it lists then (a resource it lists that was not built asks for a cook). The build's
+  shader check skips it; the run time validates its shaders as it composes them.
 - **Overrides.** A resource marked `overridable = true` (and exported) may be replaced, for everyone, by a resource of
   a package that imports it: `override = "<package>.<key>"`. Two packages may not override the same key.
 - **Tool outputs.** `built = true` marks a file (or directory) a tool writes into the source package
@@ -274,9 +301,10 @@ libraries), and calls the function. `lab::negotiate!` expands in the library: it
 version, and that the fingerprint is the one the library was compiled against (`lab::plugin::ABI`: the lab's version,
 the compiler, a hash of its sources, its derive macros', render_lab's code (`lab::utility`), and the versions its
 dependencies resolved to in the building workspace's `Cargo.lock`), resolves its C imports (below), and only then
-hands it the names of its unavailable `[[dependency]]` packages with a flag for each (the loader's memory): it flags
-each it cannot do without (all but those `optional [..]` names: `lab::negotiate!(sym, [handles], imports [..],
-optional ["my_feature_narration"])`, either list may be left out) and answers `WAIT` without registering a handle;
+hands it the names of its unavailable `[[dependency]]` packages and optional imports with a flag for each (the
+loader's memory): it flags each it cannot do without (all but those `optional [..]` names:
+`lab::negotiate!(sym, [handles], imports [..], optional imports [..], optional ["my_feature_narration"])`, each
+list may be left out, in that order) and answers `WAIT` without registering a handle;
 otherwise it registers each handle in the map through the loader's `register`. The loader refuses `WAIT` with no
 flag set and `NEGOTIATED` with one set. A package whose library waits keeps its content mounted, its investigations
 left out; `render-lab packages` says what it waits for. A package whose imported library was refused is refused too,
@@ -304,6 +332,10 @@ for code that is one package's and that another uses.
   `lab::negotiate!(sym, [handles], imports [iface::LTC_DIFFUSE, …])`. They are resolved before any handle is
   registered; a missing symbol or another signature refuses the package at load. `render-lab packages` lists what
   each library `resolved`.
+- **An optional importer** lists the package in `optional-import` and names the statics under `optional imports
+  [iface::CONE_TRACE, …]`: each is resolved when the loader hands that package's library and stays empty otherwise.
+  It calls one through `Import::try_get()`, an `Option` of the function (`get()` is for required imports), and names
+  the package in `optional [..]` to load without it.
 - `lab/abi-test/` holds a test exporter and importer the lab's tests load (`src/packages/library_tests.rs`).
 
 ## 6. A local package
@@ -342,7 +374,7 @@ theirs is an error, so rename one of them.
 
 ## 8. Commands and errors
 
-`render-lab packages` (each package's metadata, imports, exports, dependencies, library and its handles and resolved
+`render-lab packages` (each package's metadata, imports, optional imports, exports, dependencies, library and its handles and resolved
 imports, demos, series, fields; then the waiting packages with what they miss, and the refused ones with the error;
 `--json` gives each a `status`), `series`, `resources`, and `cook` report them (AGENTS.md, Validation). `RENDER_LAB_ROOT` (or `--root`) names the source checkout whose packages are built (by default the one the lab was
 built from; a binary without one only reads what is beside it). `RENDER_LAB_PACKAGES` is the built packages' folder,
@@ -358,7 +390,9 @@ instead of `packages/` beside the binary.
 | `imports `x`, whose library was not loaded: …` | the imported package's library was refused (the reason follows): fix that one |
 | `it could not resolve an import: … exports no …` / `… has another signature` | the exporter lacks the symbol, or its interface changed: rebuild both against the same interface crate |
 | `` `p.k`: the package `p` does not export `k` `` | add `k` to `p`'s `export`, or name another key |
-| `` names the package `p`, which `import` does not list `` | add `p` to `import` |
+| `` names the package `p`, which `import` does not list `` | add `p` to `import` (or `optional-import`) |
+| `` names the optional import `p`, which is not available `` | a key of an optional import outside a Lamlet collection's `some` branch |
+| `` `…` was not built (the package was cooked without an optional import it needs …) `` | cook the package again with that package installed |
 | `exports `k`, which it does not declare` | a typo in `export`, or a missing resource |
 | `` overrides `…`, which is not `overridable` `` / `is overridden by … and …` | the override rules (section 3) |
 | `library …: not built` | build the workspace (or the local package, section 6); the next launch links it in |
