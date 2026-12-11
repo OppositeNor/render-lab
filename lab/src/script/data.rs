@@ -157,7 +157,17 @@ pub fn document(d: &Data, name: &str) -> Result<String, String> {
 
 /// The static top-level binding `name` of the Lamlet document `text` (its diagnostics naming `file`), as TOML.
 pub fn toml(file: &str, text: &str, name: &str) -> Result<String, String> {
-    let engine = super::engine(&[], None)?;
+    toml_with(file, text, name, &[])
+}
+
+/// `toml`, the document able to import `packages` (a Lamlet collection's `render_lab_imports`).
+pub fn toml_with(
+    file: &str,
+    text: &str,
+    name: &str,
+    packages: &[super::Package],
+) -> Result<String, String> {
+    let engine = super::engine(packages, None)?;
     let doc = engine
         .check(SourceFile::new(file, text))
         .map_err(|e| e.render())?;

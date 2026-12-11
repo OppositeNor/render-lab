@@ -47,7 +47,7 @@
 //!   `optional`); a package without one waits until all are available;
 //! - `optional-import`, if given: packages it uses when they are installed. An installed one orders the package
 //!   as an import does; it is available when it is active, and then the package's content may name its exported
-//!   keys (from a Lamlet collection, which has it as `some`) and its library resolve its
+//!   keys (from a Lamlet collection, which has it as `some`: src/pipeline/lamlet.rs) and its library resolve its
 //!   C functions (`negotiate!`'s `optional imports`). Unavailable, it is a missing dependency of the negotiation,
 //!   and the package still loads;
 //! - `field`, if given: the field its investigations are in, `<package>.<key>` of a field a package declares

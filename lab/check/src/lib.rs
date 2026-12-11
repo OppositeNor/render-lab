@@ -128,7 +128,8 @@ fn full_key(package: &str, reference: &str) -> String {
     }
 }
 
-/// One collection's resources and shaders; overrides go to `overrides`.
+/// One collection's resources and shaders; overrides go to `overrides`. A Lamlet collection (`.lam`) is left to
+/// the run time, which evaluates it with the packages it finds and validates its shaders as it composes them.
 fn read_collection(
     package: &str,
     path: &Path,
@@ -136,6 +137,9 @@ fn read_collection(
     overrides: &mut Vec<(String, PathBuf)>,
 ) {
     println!("cargo:rerun-if-changed={}", path.display());
+    if path.extension().is_some_and(|e| e == "lam") {
+        return;
+    }
     let text = fs::read_to_string(path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
     let document =
         toml_edit::Document::parse(text).unwrap_or_else(|e| panic!("{}: {e}", path.display()));

@@ -310,7 +310,7 @@ fn read_collections(
                 root,
                 &package.dir,
                 collection,
-                &package.name,
+                (&package.name, &package.optional_imports),
                 Form::Built,
                 &resolve,
             )
