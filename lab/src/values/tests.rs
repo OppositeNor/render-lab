@@ -1,5 +1,7 @@
 use super::*;
 
+mod rpc;
+
 /// A struct as a package would declare it.
 #[derive(Clone, Debug, PartialEq, lab::Values)]
 #[values(scope = "probe", package = "render_lab")]
@@ -1359,33 +1361,6 @@ fn a_negative_unsigned_value_is_out_of_range_not_zero() {
         );
         let out = crate::values::channel("probe.count", -f32::MIN_POSITIVE).unwrap_err();
         assert_eq!(out.value, -f32::MIN_POSITIVE);
-    })
-}
-
-#[test]
-fn a_map_with_one_refused_value_resolves_none_of_its_keys() {
-    with_test(|| {
-        let values = |json: serde_json::Value| json.as_object().unwrap().clone();
-        // The good key beside a wrong type or an out-of-range number is not resolved either, so a refused call
-        // applies nothing and every value it named keeps what it had.
-        for refused in [
-            serde_json::json!({"probe.count": 4.0, "probe.radius": null}),
-            serde_json::json!({"probe.count": 4.0, "probe.radius": 99.0}),
-        ] {
-            let named = refused.to_string();
-            assert!(
-                crate::viewer::session::resolve_values(&values(refused)).is_err(),
-                "{named}"
-            );
-        }
-        // The good key alone resolves.
-        assert_eq!(
-            crate::viewer::session::resolve_values(&values(
-                serde_json::json!({"probe.count": 4.0})
-            ))
-            .unwrap(),
-            vec![("probe.count".to_string(), 4.0)]
-        );
     })
 }
 
