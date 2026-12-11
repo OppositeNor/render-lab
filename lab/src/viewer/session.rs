@@ -771,12 +771,11 @@ fn crop(rgba: &[u8], size: [u32; 2], rect: [u32; 4]) -> Image {
     }
 }
 
-/// Applies `values` to `app` as the dock does: each key is resolved and range-checked, then set through
-/// `App::set_value` (the dock's own path), and every input key is read back.
-pub(crate) fn apply_values(
-    app: &mut App,
+/// The channels `values` resolves to, each checked: a map with one key that does not resolve, or whose number is
+/// outside its range, resolves to none of them, so a refused call has nothing to apply.
+pub(crate) fn resolve_values(
     map: &serde_json::Map<String, serde_json::Value>,
-) -> Result<serde_json::Map<String, serde_json::Value>, SessionError> {
+) -> Result<Vec<(String, f32)>, SessionError> {
     let mut resolved: Vec<(String, f32)> = Vec::new();
     for (key, value) in map {
         if !crate::values::known(key) {
@@ -804,6 +803,16 @@ pub(crate) fn apply_values(
             resolved.push((channel, number));
         }
     }
+    Ok(resolved)
+}
+
+/// Applies `values` to `app` as the dock does: each key is resolved and range-checked (`resolve_values`), then set
+/// through `App::set_value` (the dock's own path), and every input key is read back.
+pub(crate) fn apply_values(
+    app: &mut App,
+    map: &serde_json::Map<String, serde_json::Value>,
+) -> Result<serde_json::Map<String, serde_json::Value>, SessionError> {
+    let resolved = resolve_values(map)?;
     for (channel, number) in &resolved {
         app.set_value(channel, *number);
     }

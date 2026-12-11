@@ -1,5 +1,7 @@
 use super::*;
 
+mod rpc;
+
 /// A struct as a package would declare it.
 #[derive(Clone, Debug, PartialEq, lab::Values)]
 #[values(scope = "probe", package = "render_lab")]
@@ -1325,6 +1327,40 @@ fn a_view_resolves_a_whole_camera_target_into_its_components() {
             resolve("view.field.camera.yaw", &serde_json::json!(30.0)),
             Ok(vec![("view.field.camera.yaw".to_string(), 30.0)])
         );
+    })
+}
+
+#[test]
+fn a_negative_unsigned_value_is_out_of_range_not_zero() {
+    with_test(|| {
+        // A choice and a count keep a negative number's sign, so their range check refuses it.
+        for key in ["mode", "probe.count"] {
+            assert_eq!(
+                resolve(key, &serde_json::json!(-2)),
+                Ok(vec![(key.to_string(), -2.0)])
+            );
+            let out = crate::values::channel(key, -2.0).unwrap_err();
+            assert_eq!(out.value, -2.0, "{key}");
+        }
+        // A number in range still rounds, as before.
+        assert_eq!(
+            resolve("probe.count", &serde_json::json!(2.6)),
+            Ok(vec![("probe.count".to_string(), 3.0)])
+        );
+        // A small negative number would round to -0.0, which passes as zero, so it keeps its sign too.
+        assert_eq!(
+            resolve("probe.count", &serde_json::json!(-0.25)),
+            Ok(vec![("probe.count".to_string(), -0.25)])
+        );
+        let out = crate::values::channel("probe.count", -0.25).unwrap_err();
+        assert_eq!(out.value, -0.25);
+        // A negative number too small for an f32 narrows to -0.0, so it is kept as a tiny negative.
+        assert_eq!(
+            resolve("probe.count", &serde_json::json!(-1e-50)),
+            Ok(vec![("probe.count".to_string(), -f32::MIN_POSITIVE)])
+        );
+        let out = crate::values::channel("probe.count", -f32::MIN_POSITIVE).unwrap_err();
+        assert_eq!(out.value, -f32::MIN_POSITIVE);
     })
 }
 

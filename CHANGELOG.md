@@ -15,6 +15,16 @@ Notable changes to Render Lab. The format follows [Keep a Changelog](https://kee
   one method table drives both it and the dispatch. Package, investigation, demo, and value names are read at run
   time, so the interface names no package. `docs/usage.md`, `docs/usage.zh-CN.md`, and `tools/rpc_check.py` (the
   GPU checks) document and verify it; the `home --snapshot` page grammar gained `viewer:<demo>?<key>=<value>`.
+- `tools/rpc_properties.py`: what every RPC session must hold, checked through the session's own answers over
+  every investigation: each value's wrong types, range ends, and refused calls; a demonstration's frames when it
+  is reopened, drawn twice, or left and returned to; every inspector read of the frame graph; and each method's
+  parameters against its `describe` schema. The CI runs it and `tools/rpc_check.py` on one investigation on
+  software Vulkan, and their GPU-free tests on Linux and Windows.
+
+### Fixed
+
+- A negative number for an unsigned value (a choice or a count) is refused as outside its range, instead of being
+  read as 0 (`values::resolve`); a tiny one that would round or narrow to -0.0 is no exception.
 
 ## [0.1.0] - 2026-12-09
 

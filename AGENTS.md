@@ -121,6 +121,8 @@ cargo clippy --release --locked --offline --workspace --all-targets   # clippy, 
 python3 tools/check_sizes.py                                # files of at most 1400 lines, Python functions of at most 100
 python3 tools/rpc_check.py --all                            # the RPC session's checks (GPU): open/step/read, values, graph/perf, reload, jobs
 python3 -m unittest tools/test_rpc_check.py                 # the RPC check's file names and UTF-8 text, without a GPU (its Windows tests skipped elsewhere)
+python3 tools/rpc_properties.py --all                       # what any RPC session holds (GPU): every value's errors and range ends, reopening and switching, every inspector read, each method's schema
+python3 -m unittest tools/test_rpc_properties.py            # its values and parameter sets, without a GPU
 python3 tools/frame_identity.py --base <baseline>/target/release/render-lab --head target/release/render-lab --out /path/to/dir   # the frame identity check (below)
 cargo run --release -- home --autotest /path/to/home.json   # the homepage's controls, offscreen (its own settings file)
 cargo run --release -- home --snapshot /path/to/home.png    # the title screen as a PNG, offscreen; look at it
