@@ -86,7 +86,7 @@ pub struct Negotiation {
     pub imports_len: usize,
     /// The loader's buffer for why the library refused.
     pub message: RlBuffer,
-    /// The `[[dependency]]` packages that are unavailable, by name, in the manifest's order.
+    /// The `[[dependency]]` packages and optional imports that are unavailable, by name, in the manifest's order.
     pub missing: *const RlStr,
     pub missing_len: usize,
     /// The loader's flags, `missing_len` of them, all 0: the library sets 1 for each missing dependency it cannot
@@ -110,20 +110,22 @@ pub type FeaturesFn = fn() -> &'static [&'static dyn crate::feature::Feature];
 /// them, `imports [A, B]` names the package's `abi::Import` statics: each is
 /// resolved from the loader's handles before any handle is registered, and
 /// the first that fails refuses the negotiation with its reason. Then
-/// `optional ["name", …]` names the `[[dependency]]` packages it can do
-/// without; it waits for any other that is missing.
+/// `optional imports [C, D]` names the `Import` statics of its optional
+/// imports (`optional-import`): each is resolved when the loader hands that
+/// package's library, and stays empty otherwise (`Import::try_get`). Then
+/// `optional ["name", …]` names the dependencies and optional imports it can
+/// do without when they are missing; it waits for any other that is missing.
+/// Each of the three is left out when it is empty.
 #[macro_export]
 macro_rules! negotiate {
-    ($symbol:ident, [$($name:literal => $handle:expr),* $(,)?]) => {
-        $crate::negotiate!($symbol, [$($name => $handle),*], imports [], optional []);
-    };
-    ($symbol:ident, [$($name:literal => $handle:expr),* $(,)?], imports [$($import:expr),* $(,)?]) => {
-        $crate::negotiate!($symbol, [$($name => $handle),*], imports [$($import),*], optional []);
-    };
-    ($symbol:ident, [$($name:literal => $handle:expr),* $(,)?], optional [$($optional:literal),* $(,)?]) => {
-        $crate::negotiate!($symbol, [$($name => $handle),*], imports [], optional [$($optional),*]);
-    };
-    ($symbol:ident, [$($name:literal => $handle:expr),* $(,)?], imports [$($import:expr),* $(,)?], optional [$($optional:literal),* $(,)?]) => {
+    (
+        $symbol:ident,
+        [$($name:literal => $handle:expr),* $(,)?]
+        $(, imports [$($import:expr),* $(,)?])?
+        $(, optional imports [$($optional_import:expr),* $(,)?])?
+        $(, optional [$($optional:literal),* $(,)?])?
+        $(,)?
+    ) => {
         /// The package's negotiation function (the lab's src/plugin.rs).
         ///
         /// # Safety
@@ -148,19 +150,23 @@ macro_rules! negotiate {
                 return ERROR_ABI;
             }
             // The imports, resolved from the handles of the packages imported, before any handle can run.
-            let imports: &[&dyn $crate::plugin::abi::Resolve] = &[$(&$import),*];
-            if !imports.is_empty() {
+            let imports: &[&dyn $crate::plugin::abi::Resolve] = &[$($(&$import),*)?];
+            // And the optional imports, from the handles of those available.
+            let optional_imports: &[&dyn $crate::plugin::abi::Resolve] = &[$($(&$optional_import),*)?];
+            if !imports.is_empty() || !optional_imports.is_empty() {
                 // SAFETY: the loader's list, `imports_len` handles alive for the call.
                 let packages = unsafe { $crate::plugin::imports(n) };
-                for import in imports {
-                    if let Err(e) = import.resolve(packages) {
+                let required = imports.iter().map(|i| i.resolve(packages));
+                let optional = optional_imports.iter().map(|i| i.resolve_optional(packages));
+                for result in required.chain(optional) {
+                    if let Err(e) = result {
                         n.message.write(&e);
                         return ERROR_IMPORT;
                     }
                 }
             }
-            // The missing dependencies it does without; it flags the rest and waits.
-            let optional: &[&str] = &[$($optional),*];
+            // The missing dependencies and optional imports it does without; it flags the rest and waits.
+            let optional: &[&str] = &[$($($optional),*)?];
             // SAFETY: the loader's names and flags, `missing_len` of each, alive for the call.
             if unsafe { $crate::plugin::flag_required(n, optional) } {
                 return WAIT;

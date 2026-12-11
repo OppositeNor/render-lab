@@ -472,6 +472,15 @@ impl<F: CFunction> Import<F> {
         }
     }
 
+    /// The function of an optional import (`negotiate!`'s `optional imports`): None when its package's library
+    /// was not handed to the negotiation (not installed, or not active).
+    pub fn try_get(&self) -> Option<F> {
+        let address = self.slot.load(Ordering::Acquire);
+        // SAFETY: `resolve` stored a function whose signature is `F`'s.
+        (!address.is_null())
+            .then(|| unsafe { std::mem::transmute_copy::<*mut c_void, F>(&address) })
+    }
+
     /// The function; `negotiate!` resolved it before the lab could call into the library.
     pub fn get(&self) -> F {
         let address = self.slot.load(Ordering::Acquire);
@@ -491,6 +500,8 @@ pub trait Resolve: Sync {
     fn symbol(&self) -> String;
     /// Finds it in the handles, checks its signature, and stores it.
     fn resolve(&self, packages: &[RlPackage]) -> Result<(), String>;
+    /// As `resolve` when its package's handle is among `packages`; otherwise it stays empty.
+    fn resolve_optional(&self, packages: &[RlPackage]) -> Result<(), String>;
 }
 
 impl<F: CFunction> Resolve for Import<F> {
@@ -528,6 +539,14 @@ impl<F: CFunction> Resolve for Import<F> {
             ));
         }
         self.slot.store(function.cast_mut(), Ordering::Release);
+        Ok(())
+    }
+
+    fn resolve_optional(&self, packages: &[RlPackage]) -> Result<(), String> {
+        if packages.iter().any(|p| p.name() == self.package) {
+            return self.resolve(packages);
+        }
+        self.slot.store(std::ptr::null_mut(), Ordering::Release);
         Ok(())
     }
 }
