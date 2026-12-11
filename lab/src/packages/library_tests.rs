@@ -35,7 +35,7 @@ fn directory(test: &str, negotiate: &str) -> PathBuf {
 /// The importer's result of loading both packages.
 fn load_importer(test: &str, negotiate: &str) -> Result<Handles, String> {
     let dir = directory(test, negotiate);
-    let packages = scan(&dir, &dir).unwrap();
+    let packages = scan(&dir, &dir).unwrap().active;
     let mut loaded = load_all(&packages, load);
     assert_eq!(loaded[0].0.name, "abi_exporter");
     assert!(loaded[0].1.is_ok(), "{:?}", loaded[0].1.as_ref().err());

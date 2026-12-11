@@ -48,10 +48,13 @@
 //! without a `.` is to one of its own keys, and `<package>.<key>` is to a key
 //! that an imported package exports. The lab's code names full keys.
 //!
-//! `scan` reads the manifests and orders the packages so that each comes
-//! after the packages it imports; the resource registry (src/resources.rs)
-//! reads their collections in that order, and `load_all` opens the
-//! packages' libraries in that order when the lab first needs its
+//! `scan` reads the manifests and decides each package's status
+//! (src/packages/dependencies.rs): a package whose manifest does not read is
+//! refused, one that misses an import (not installed, waiting, refused, or in
+//! a cycle) waits, and the rest are active, ordered so that each comes after
+//! the packages it imports. The resource registry (src/resources.rs) reads
+//! the active packages' collections in that order, and `load_all` opens
+//! their libraries in that order when the lab first needs its
 //! investigations (src/investigations.rs): each library gets the handles of
 //! its imports' libraries (src/plugin/abi.rs), and one whose import was
 //! refused is refused too.
@@ -64,8 +67,10 @@ use std::ffi::c_void;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+mod dependencies;
 mod fields;
 mod report;
+pub use dependencies::{Missing, Scan, Why, scan};
 pub use fields::Field;
 pub use report::{Loaded as LibraryLoaded, json as report_json, library as library_report};
 
@@ -631,86 +636,6 @@ fn read_notices(
     Ok(notices)
 }
 
-/// Every package in `dir`, each after the packages it imports (and otherwise by name).
-pub fn scan(root: &Path, dir: &Path) -> Result<Vec<Package>, String> {
-    let mut entries: Vec<PathBuf> = fs::read_dir(dir)
-        .map_err(|e| format!("packages: read {}: {e}", dir.display()))?
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.join("manifest.toml").is_file())
-        .collect();
-    entries.sort();
-    let mut read_packages = BTreeMap::new();
-    for entry in entries {
-        let (package, references) = read(root, &entry)?;
-        read_packages.insert(package.name.clone(), (package, references));
-    }
-    for (package, _) in read_packages.values() {
-        for import in &package.imports {
-            if import == &package.name || !read_packages.contains_key(import) {
-                return Err(format!(
-                    "packages: {}: imports `{import}`, which is not a package of {}",
-                    package.manifest,
-                    relative(root, dir)
-                ));
-            }
-        }
-    }
-    // Imports first: take, by name, a package whose imports are all taken.
-    let mut ordered: Vec<Package> = Vec::new();
-    let mut pending: Vec<(Package, Vec<(String, String)>)> = read_packages.into_values().collect();
-    while !pending.is_empty() {
-        let Some(i) = pending.iter().position(|(m, _)| {
-            m.imports
-                .iter()
-                .all(|i| ordered.iter().any(|o| &o.name == i))
-        }) else {
-            return Err(format!(
-                "packages: their imports form a cycle: {}",
-                cycle(pending.iter().map(|(m, _)| m)).join(" -> ")
-            ));
-        };
-        let (mut package, references) = pending.remove(i);
-        // A demo's timeline and audio resolve against the packages taken before it.
-        for (n, (timeline, audio)) in references.iter().enumerate() {
-            let fail = |e: String| {
-                format!(
-                    "packages: {}: demo `{}`: {e}",
-                    package.manifest, package.demos[n].key
-                )
-            };
-            let (timeline, audio) = (
-                resolve(&package, &ordered, timeline).map_err(fail)?,
-                resolve(&package, &ordered, audio).map_err(fail)?,
-            );
-            (package.demos[n].timeline, package.demos[n].audio) = (timeline, audio);
-        }
-        fields::resolve_fields(&mut package, &ordered)?;
-        ordered.push(package);
-    }
-    Ok(ordered)
-}
-
-/// A cycle among `pending` packages, none of which has all its imports
-/// taken: its names in order, the first again at the end.
-fn cycle<'a>(pending: impl Iterator<Item = &'a Package> + Clone) -> Vec<&'a str> {
-    let find = |name: &str| pending.clone().find(|p| p.name == name);
-    let mut path: Vec<&Package> = pending.clone().take(1).collect();
-    loop {
-        // Each pending package imports a pending one; follow it until a package comes round again.
-        let last = path[path.len() - 1];
-        let Some(next) = last.imports.iter().find_map(|i| find(i)) else {
-            return path.iter().map(|p| p.name.as_str()).collect();
-        };
-        if let Some(start) = path.iter().position(|p| p.name == next.name) {
-            let mut names: Vec<&str> = path[start..].iter().map(|p| p.name.as_str()).collect();
-            names.push(&next.name);
-            return names;
-        }
-        path.push(next);
-    }
-}
-
 /// The directory of the running binary (for a test, of the binary it tests),
 /// where the Cargo build puts the packages' libraries.
 pub fn bin_dir() -> PathBuf {
@@ -917,6 +842,13 @@ mod tests {
         dir
     }
 
+    /// The error of the one package `scan` refused in `dir`.
+    pub(super) fn refusal(dir: &Path) -> String {
+        let scan = scan(dir, dir).unwrap();
+        assert_eq!(scan.refused.len(), 1, "{:?}", scan.refused);
+        scan.refused[0].1.clone()
+    }
+
     pub(super) fn manifest(name: &str, import: &str, export: &str) -> String {
         format!(
             "name = \"{name}\"\nauthor = \"a\"\nlicense = \"MIT\"\nimport = [{import}]\nexport = [{export}]\n"
@@ -932,7 +864,7 @@ mod tests {
                 ("b", &manifest("b", "", "\"x/y\"")),
             ],
         );
-        let packages = scan(&dir, &dir).unwrap();
+        let packages = scan(&dir, &dir).unwrap().active;
         assert_eq!(
             packages.iter().map(|m| m.name.as_str()).collect::<Vec<_>>(),
             ["b", "a"]
@@ -955,40 +887,6 @@ mod tests {
     }
 
     #[test]
-    fn missing_import_and_cycle() {
-        let dir = directory("missing", &[("a", &manifest("a", "\"c\"", ""))]);
-        assert!(scan(&dir, &dir).err().unwrap().contains("imports `c`"));
-        let dir = directory(
-            "cycle",
-            &[
-                ("a", &manifest("a", "\"b\"", "")),
-                ("b", &manifest("b", "\"a\"", "")),
-            ],
-        );
-        assert!(
-            scan(&dir, &dir)
-                .err()
-                .unwrap()
-                .contains("cycle: a -> b -> a")
-        );
-        // A package importing the cycle is not part of it.
-        let dir = directory(
-            "cycle-path",
-            &[
-                ("a", &manifest("a", "\"b\"", "")),
-                ("b", &manifest("b", "\"c\"", "")),
-                ("c", &manifest("c", "\"b\"", "")),
-            ],
-        );
-        assert!(
-            scan(&dir, &dir)
-                .err()
-                .unwrap()
-                .contains("cycle: b -> c -> b")
-        );
-    }
-
-    #[test]
     fn a_refused_import_refuses_its_importers() {
         let library = "library = \"x\"\nnegotiate = \"x_negotiate\"\n";
         let dir = directory(
@@ -1001,7 +899,7 @@ mod tests {
                 ("e", &(manifest("e", "\"c\"", "") + library)),
             ],
         );
-        let packages = scan(&dir, &dir).unwrap();
+        let packages = scan(&dir, &dir).unwrap().active;
         // `d` fails to open; every library is opened after its imports', with theirs.
         let mut opened = Vec::new();
         let loaded = load_all(&packages, |p, imports: &[(&str, &String)]| {
@@ -1040,7 +938,7 @@ mod tests {
                 ("c", &manifest("c", "", "")),
             ],
         );
-        let packages = scan(&dir, &dir).unwrap();
+        let packages = scan(&dir, &dir).unwrap().active;
         let s = &packages.iter().find(|p| p.name == "a").unwrap().series[0];
         assert_eq!(s.parts, ["b", "c"]);
         assert_eq!(
@@ -1056,7 +954,7 @@ mod tests {
                 ("c", &manifest("c", "", "")),
             ],
         );
-        assert!(scan(&dir, &dir).err().unwrap().contains("part `c`"));
+        assert!(refusal(&dir).contains("part `c`"));
     }
 
     #[test]
@@ -1067,7 +965,7 @@ mod tests {
             "narrates",
             &[("b_narration", &narration), ("b", &manifest("b", "", ""))],
         );
-        let packages = scan(&dir, &dir).unwrap();
+        let packages = scan(&dir, &dir).unwrap().active;
         let d = &packages
             .iter()
             .find(|p| p.name == "b_narration")
@@ -1082,7 +980,7 @@ mod tests {
             "narrates-unimported",
             &[("b_narration", &unimported), ("b", &manifest("b", "", ""))],
         );
-        assert!(scan(&dir, &dir).err().unwrap().contains("`for` names `b`"));
+        assert!(refusal(&dir).contains("`for` names `b`"));
     }
 
     #[test]
@@ -1140,11 +1038,6 @@ mod tests {
     #[test]
     fn name_matches_directory() {
         let dir = directory("name", &[("a", &manifest("b", "", ""))]);
-        assert!(
-            scan(&dir, &dir)
-                .err()
-                .unwrap()
-                .contains("directory of another name")
-        );
+        assert!(refusal(&dir).contains("directory of another name"));
     }
 }

@@ -2,7 +2,7 @@
 //! returns and the command prints.
 
 use crate::investigations;
-use crate::packages::Package;
+use crate::packages::{Package, Why};
 use serde_json::{Value, json};
 
 /// What opening a package's library gave: its handles, or why it could not be loaded.
@@ -35,30 +35,54 @@ pub fn library(m: &Package) -> Option<(String, Loaded)> {
     ))
 }
 
-/// Every installed package as JSON: metadata, imports, exports, library, demos, fields.
+/// Every installed package as JSON: metadata, imports, exports, library, demos, fields, and its status (`active`,
+/// `waiting` with what it misses, or `refused` with the error, a refused package having only its name).
 pub fn json() -> Vec<Value> {
-    crate::resources::packages()
+    let active = crate::resources::packages()
         .iter()
-        .map(|m| {
-            let demos: Vec<Value> = m
-                .demos
-                .iter()
-                .map(|d| {
-                    json!({"key": d.key, "title": d.title, "timeline": d.timeline, "audio": d.audio, "for": d.narrates})
-                })
-                .collect();
-            let library = library(m).map(|(file, loaded)| match loaded {
-                Ok((handles, imports)) => json!({"file": file, "handles": handles, "imports": imports}),
-                Err(error) => json!({"file": file, "error": error}),
-            });
-            let fields: Vec<Value> = m
-                .fields
-                .iter()
-                .map(|f| {
-                    json!({"key": f.key, "title": f.title, "summary": f.summary, "icon": f.icon, "order": f.order})
-                })
-                .collect();
-            json!({"name": m.name, "author": m.author, "contact": m.contact, "license": m.license, "manifest": m.manifest, "import": m.imports, "export": m.exports, "library": library, "demos": demos, "fields": fields, "field": m.field})
+        .map(|m| package(m, json!({"status": "active"})));
+    let waiting = crate::resources::waiting().iter().map(|(m, missing)| {
+        let missing: Vec<Value> = missing
+            .iter()
+            .map(|d| {
+                let cycle = match &d.why {
+                    Why::Cycle(path) => Some(path),
+                    _ => None,
+                };
+                json!({"name": d.name, "why": d.word(), "cycle": cycle})
+            })
+            .collect();
+        package(m, json!({"status": "waiting", "missing": missing}))
+    });
+    let refused = crate::resources::refused()
+        .iter()
+        .map(|(name, error)| json!({"name": name, "status": "refused", "error": error}));
+    active.chain(waiting).chain(refused).collect()
+}
+
+/// One read package as JSON, with `status`'s fields added.
+fn package(m: &Package, status: Value) -> Value {
+    let demos: Vec<Value> = m
+        .demos
+        .iter()
+        .map(|d| {
+            json!({"key": d.key, "title": d.title, "timeline": d.timeline, "audio": d.audio, "for": d.narrates})
         })
-        .collect()
+        .collect();
+    let library = library(m).map(|(file, loaded)| match loaded {
+        Ok((handles, imports)) => json!({"file": file, "handles": handles, "imports": imports}),
+        Err(error) => json!({"file": file, "error": error}),
+    });
+    let fields: Vec<Value> = m
+        .fields
+        .iter()
+        .map(|f| {
+            json!({"key": f.key, "title": f.title, "summary": f.summary, "icon": f.icon, "order": f.order})
+        })
+        .collect();
+    let mut out = json!({"name": m.name, "author": m.author, "contact": m.contact, "license": m.license, "manifest": m.manifest, "import": m.imports, "export": m.exports, "library": library, "demos": demos, "fields": fields, "field": m.field});
+    if let (Some(out), Value::Object(status)) = (out.as_object_mut(), status) {
+        out.extend(status);
+    }
+    out
 }

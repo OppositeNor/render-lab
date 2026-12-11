@@ -92,7 +92,7 @@ pub(super) fn resolve_fields(package: &mut Package, ordered: &[Package]) -> Resu
 #[cfg(test)]
 mod tests {
     use super::super::scan;
-    use super::super::tests::{directory, manifest};
+    use super::super::tests::{directory, manifest, refusal};
 
     /// `a` declares the field `f`, which it exports; `b` joins it by full key.
     fn field(key: &str) -> String {
@@ -109,7 +109,7 @@ mod tests {
             "fields",
             &[("a", &a), ("b", &b), ("c", &manifest("c", "", ""))],
         );
-        let packages = scan(&dir, &dir).unwrap();
+        let packages = scan(&dir, &dir).unwrap().active;
         let find = |name: &str| packages.iter().find(|p| p.name == name).unwrap();
         let f = &find("a").fields[0];
         assert_eq!(
@@ -125,12 +125,7 @@ mod tests {
     fn a_duplicate_field_is_refused() {
         let a = manifest("a", "", "") + &field("f") + &field("f");
         let dir = directory("fields-duplicate", &[("a", &a)]);
-        assert!(
-            scan(&dir, &dir)
-                .err()
-                .unwrap()
-                .contains("unique in its package")
-        );
+        assert!(refusal(&dir).contains("unique in its package"));
     }
 
     #[test]
@@ -155,7 +150,7 @@ mod tests {
             ),
         ] {
             let dir = directory(&format!("fields-{test}"), &[("a", &a), ("b", &b)]);
-            let error = scan(&dir, &dir).err().unwrap();
+            let error = refusal(&dir);
             assert!(error.contains(expected), "{test}: {error}");
         }
     }

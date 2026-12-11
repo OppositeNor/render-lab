@@ -37,6 +37,10 @@ pub struct Report {
     pub libraries: Vec<String>,
     /// Files and packages removed (no source names them any more).
     pub removed: Vec<PathBuf>,
+    /// Source packages that wait, each with what it misses: each built as its manifest alone.
+    pub waiting: Vec<(String, Vec<packages::Missing>)>,
+    /// Source packages refused, by name, with why: none is built.
+    pub refused: Vec<(String, String)>,
 }
 
 /// A TOML basic string.
@@ -357,9 +361,8 @@ fn write_demos(manifest: &mut String, demos: &[packages::Demo]) {
     }
 }
 
-/// The built package's manifest: what the source's says, with where it was cooked from and its one collection.
-fn built_manifest(package: &Package, source: &str) -> String {
-    let mut manifest = format!("# Built from {source}; rebuilt when it changes. Do not edit.\n");
+/// A built manifest's top-level keys, as the source's give them, before `cooked-from`.
+fn manifest_head(manifest: &mut String, package: &Package) {
     writeln!(
         manifest,
         "name = {}\nauthor = {}",
@@ -400,6 +403,23 @@ fn built_manifest(package: &Package, source: &str) -> String {
     if let Some(field) = &package.field {
         writeln!(manifest, "field = {}", quote(field)).unwrap();
     }
+}
+
+/// The built manifest of a source package that waits: its top-level keys and where it was cooked from, with nothing
+/// it provides, so the loader lists it as waiting and mounts none of its content.
+fn waiting_manifest(package: &Package, source: &str) -> String {
+    let mut manifest = format!(
+        "# Built from {source}, which waits on its imports; rebuilt when it changes. Do not edit.\n"
+    );
+    manifest_head(&mut manifest, package);
+    writeln!(manifest, "cooked-from = {}", quote(source)).unwrap();
+    manifest
+}
+
+/// The built package's manifest: what the source's says, with where it was cooked from and its one collection.
+fn built_manifest(package: &Package, source: &str) -> String {
+    let mut manifest = format!("# Built from {source}; rebuilt when it changes. Do not edit.\n");
+    manifest_head(&mut manifest, package);
     writeln!(
         manifest,
         "cooked-from = {}\n\n[[provides]]\ntype = \"resource\"\npath = \"resources.toml\"",
@@ -456,35 +476,69 @@ fn built_manifest(package: &Package, source: &str) -> String {
 }
 
 /// Builds every package of `source_dir` into `out_dir`, and removes the
-/// packages there that were built from it but no longer exist.
+/// packages there that were built from it but no longer exist. A source
+/// package that waits is built as its manifest alone (`build_waiting`); a
+/// refused one is not built, and its old build is removed.
 pub fn cook(root: &Path, source_dir: &Path, out_dir: &Path) -> Result<Report, String> {
     let _lock = lock(out_dir)?;
     let sources = packages::scan(root, source_dir)?;
     let mut report = Report::default();
-    for (i, package) in sources.iter().enumerate() {
+    for (i, package) in sources.active.iter().enumerate() {
         build(
             root,
             package,
-            &sources[..i],
+            &sources.active[..i],
             &out_dir.join(&package.name),
             &mut report,
         )?;
     }
+    for (package, missing) in &sources.waiting {
+        build_waiting(package, &out_dir.join(&package.name))?;
+        report.waiting.push((package.name.clone(), missing.clone()));
+    }
+    report.refused.clone_from(&sources.refused);
     let source_dir = fs::canonicalize(source_dir)
         .map_err(|e| format!("packages: {}: {e}", source_dir.display()))?;
+    let kept = |name: &std::ffi::OsStr| {
+        let built = |p: &Package| name == std::ffi::OsStr::new(&p.name);
+        sources.active.iter().any(built) || sources.waiting.iter().any(|(p, _)| built(p))
+    };
     for entry in fs::read_dir(out_dir).into_iter().flatten().flatten() {
         let dir = entry.path();
         let built_here =
             cooked_from(&dir).is_some_and(|from| Path::new(&from).starts_with(&source_dir));
-        if built_here
-            && !sources
-                .iter()
-                .any(|p| dir.file_name() == Some(p.name.as_ref()))
-        {
+        if built_here && !dir.file_name().is_some_and(kept) {
             fs::remove_dir_all(&dir)
                 .map_err(|e| format!("packages: remove {}: {e}", dir.display()))?;
             report.removed.push(dir);
         }
     }
     Ok(report)
+}
+
+/// Builds a source package that waits into `out` as its manifest alone, replacing what an earlier build put there
+/// (none of its content may mount); a build that already is that manifest alone is kept.
+fn build_waiting(package: &Package, out: &Path) -> Result<(), String> {
+    let source = fs::canonicalize(&package.dir)
+        .map_err(|e| format!("packages: {}: {e}", package.dir.display()))?
+        .to_string_lossy()
+        .into_owned();
+    if out.join("manifest.toml").is_file() && cooked_from(out).as_deref() != Some(source.as_str()) {
+        return Err(format!(
+            "packages: {} was not built from {source} (it came from elsewhere): remove it or rename the source package",
+            out.display()
+        ));
+    }
+    let manifest = waiting_manifest(package, &source);
+    let mut present = Vec::new();
+    files(out, out, &mut present);
+    let current = fs::read_to_string(out.join("manifest.toml")).ok();
+    if present == ["manifest.toml"] && current.as_deref() == Some(manifest.as_str()) {
+        return Ok(());
+    }
+    if out.exists() {
+        fs::remove_dir_all(out).map_err(|e| format!("packages: remove {}: {e}", out.display()))?;
+    }
+    fs::create_dir_all(out).map_err(|e| format!("packages: create {}: {e}", out.display()))?;
+    write(&out.join("manifest.toml"), &manifest)
 }

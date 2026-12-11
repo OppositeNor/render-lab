@@ -347,7 +347,25 @@ fn packages(json: bool) -> Result<()> {
         }
         field_lines(m);
     }
+    unmounted_lines();
     Ok(())
+}
+
+/// The packages that wait, with what each misses, and those refused, with why: none of their content is mounted.
+fn unmounted_lines() {
+    for (m, missing) in crate::resources::waiting() {
+        println!(
+            "{}  by {}, {}  ({})  waiting",
+            m.name, m.author, m.license, m.manifest
+        );
+        for missing in missing {
+            println!("    waits: {}", missing.describe());
+        }
+    }
+    for (name, error) in crate::resources::refused() {
+        println!("{name}  refused");
+        println!("    error: {error}");
+    }
 }
 
 /// The fields of study a package declares, and the one it joins; a package with code that joins none is told
@@ -412,6 +430,16 @@ fn cook() -> Result<()> {
     }
     for path in &report.removed {
         println!("removed {}", path.display());
+    }
+    for (package, missing) in &report.waiting {
+        let why: Vec<String> = missing
+            .iter()
+            .map(crate::packages::Missing::describe)
+            .collect();
+        println!("waiting {package}: {}", why.join("; "));
+    }
+    for (package, error) in &report.refused {
+        println!("refused {package}: {error}");
     }
     println!(
         "{} built, {} up to date, in {}",
