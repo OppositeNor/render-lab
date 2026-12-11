@@ -191,8 +191,6 @@ def check_wrong_types(client: Client, entry: Json) -> None:
 def check_range(client: Client, entry: Json) -> None:
     """Outside each component's range: refused with the range, or wrapped into it for a wrapping value."""
     channels = entry.get("components") or [entry["key"]]
-    # A good value is in place first, so each refusal below is the only thing that could change it.
-    set_good(client, entry, "before refusing a number outside its range")
     for channel, (low, high) in zip(channels, ranges(entry) * len(channels)):
         span = high - low
         if entry.get("wrap") and span > 0:
@@ -206,6 +204,7 @@ def check_range(client: Client, entry: Json) -> None:
             # A negative number too small for an f32 still counts as negative, not as zero.
             outsides.append(-1e-50)
         for outside in outsides:
+            set_good(client, entry, f"before refusing {channel} = {outside}")
             answer = client.call("values.set", {"values": {channel: outside}})
             error = error_of(answer, -32006, f"{channel} = {outside}", "out-of-range")
             if error["data"].get("range") != [low, high]:
@@ -224,18 +223,24 @@ def check_ends(client: Client, entry: Json) -> None:
         viewport(client, SMALL)
 
 
-def camera_refusals(entry: Json) -> list[tuple[str, Any, int, str]]:
-    """Calls a camera value must refuse: a wrong-typed value, and one past its range unless it wraps."""
-    refused: list[tuple[str, Any, int, str]] = [("a wrong-typed value", None, -32602, "bad-value")]
+def camera_refusals(entry: Json) -> list[tuple[str, Json, int, str]]:
+    """Calls a camera value must refuse: each wrong type, and each side of its range unless it wraps."""
+    refused: list[tuple[str, Json, int, str]] = [
+        (f"a wrong-typed value ({json.dumps(wrong)})", wrong, -32602, "bad-value") for wrong in wrong_types(entry)
+    ]
     if ranges(entry) and not entry.get("wrap"):
         low, high = ranges(entry)[0]
-        span = high - low
-        refused.append(("a number outside its range", low - max(span, 1.0), -32006, "out-of-range"))
+        span = max(high - low, 1.0)
+        refused.append(("a number below its range", low - span, -32006, "out-of-range"))
+        refused.append(("a number above its range", high + span, -32006, "out-of-range"))
+        if entry["type"] == "u32" and low >= 0:
+            refused.append(("a negative number too small for an f32", -1e-50, -32006, "out-of-range"))
     return refused
 
 
 def check_camera_values(client: Client, values: list[Json]) -> None:
-    """A refused camera value leaves the camera as it was: `camera.get` answers the same before and after."""
+    """A refused camera value leaves the camera as it was: `camera.get` answers the same before and after each of
+    the calls the value must refuse."""
     checked = 0
     for entry in values:
         if not entry["key"].startswith(("camera.", "freeCamera.")):
@@ -250,7 +255,7 @@ def check_camera_values(client: Client, values: list[Json]) -> None:
                 fail(f"{entry['key']} changed the camera after refusing {what}")
         checked += 1
     if checked:
-        note(f"{checked} camera values keep the camera through a refused value")
+        note(f"{checked} camera values keep the camera through every refused value")
 
 
 def differing(a: np.ndarray, b: np.ndarray) -> int:
