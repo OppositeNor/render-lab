@@ -7,6 +7,8 @@
 name = "render_lab"
 author = "OppositeNor"
 license = "MIT"
+# A line on what it holds, on the homepage's Packages page (lab/src/packages.rs).
+description-text = "package-description"
 import = []
 # The scenes demonstrations show, the shader modules investigations build on, and the
 # knowledge graph investigations name the nodes of (`render_lab.knowledge#<key>`, lab/src/knowledge.rs),

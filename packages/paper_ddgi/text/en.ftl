@@ -195,3 +195,4 @@ diagram-map-atlas-dist = distance and distance², 16 × 16
 diagram-map-query = Query
 diagram-map-query-what = 8 probes, weighted
 diagram-map-next = next frame
+package-description = DDGI, a published method for diffuse global illumination from probes, demonstrated in the lab: the investigation's code, demonstrations, and references.

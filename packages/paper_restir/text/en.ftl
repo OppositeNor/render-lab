@@ -273,3 +273,4 @@ biasmath-runs = runs of RIS behind each line
 biasmath-neighbour = like a neighbour's reservoir
 biasmath-balance = the balance heuristic,
 biasmath-balance-mis = from multiple importance sampling
+package-description = ReSTIR, a published method for sampling many lights with reservoirs, demonstrated in the lab: the investigation's code, demonstrations, and references.

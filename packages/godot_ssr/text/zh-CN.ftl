@@ -276,3 +276,4 @@ controls-fade_probe = 点选的射线长度
 help-fadeProbe = 在淡化图上标出的射线长度，并读出它的淡化；点击图表即可设置。小于 0：不标。
 controls-back_rule = 背面检查
 help-backRule = 追踪的背面检查是否生效（1，Godot 的做法）或去掉（0），以便看出它拒绝了什么。
+package-description = Godot 引擎的屏幕空间反射，移植到实验室：这项研究的代码、演示和源码出处。

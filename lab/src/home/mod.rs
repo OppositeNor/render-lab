@@ -4,7 +4,7 @@
 //!
 //! - While the scene behind it loads, the window shows the loading page
 //!   (src/loading.rs); the title page follows.
-//! - The title page: "Render Lab", Play, Config, and Quit, the language (a
+//! - The title page: "Render Lab", Play, Config, Packages, and Quit, the language (a
 //!   globe) in the top-right corner, which opens the Config page at the
 //!   Language option, and the copyright, license, and version in the
 //!   bottom-left corner. A photosensitivity warning covers it at start, and
@@ -26,6 +26,9 @@
 //!   narrated timeline (from the start or from a chapter) and
 //!   demonstrations. Esc or Back closes an open series, then returns to the
 //!   fields, then to the title.
+//! - Packages lists every package (src/home/packages_page.rs): what it holds, and
+//!   whether it is active, waits (and for what), or was refused; a missing
+//!   narration package can be downloaded there.
 //!
 //! F11 saves a screenshot of the window, here and in the viewer
 //! (build/screenshots). Opening a timeline or the demonstrations runs the viewer on the same event
@@ -74,6 +77,7 @@ mod autotest;
 mod config_page;
 mod fields_page;
 mod narration;
+mod packages_page;
 mod pages;
 mod painter;
 mod select_page;
@@ -145,6 +149,7 @@ pub enum Page {
     Fields,
     Select,
     Config,
+    Packages,
 }
 
 impl Page {
@@ -154,7 +159,10 @@ impl Page {
             "fields" => Ok(Page::Fields),
             "select" => Ok(Page::Select),
             "config" => Ok(Page::Config),
-            _ => anyhow::bail!("unknown homepage page `{name}` (title, fields, select, or config)"),
+            "packages" => Ok(Page::Packages),
+            _ => anyhow::bail!(
+                "unknown homepage page `{name}` (title, fields, select, config, or packages)"
+            ),
         }
     }
 }
@@ -500,7 +508,7 @@ impl Home {
                 self.discard_settings();
                 true
             }
-            Page::Fields => {
+            Page::Fields | Page::Packages => {
                 self.page = Page::Title;
                 true
             }

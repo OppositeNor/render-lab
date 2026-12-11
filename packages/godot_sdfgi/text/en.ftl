@@ -399,3 +399,4 @@ listing-voxelize-dispatch = for each fragment, drawn along X, Y, and Z
 
 # The Scene window's entities (Investigation::entities).
 entity-light = Light
+package-description = SDFGI in the Godot Engine, ported to the lab: the investigation's code, demonstrations, and source references.

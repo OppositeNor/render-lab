@@ -21,6 +21,9 @@
 //! - `credit-text`, if given: a key of its text tables, a short line of the
 //!   copyright and license of what it holds, shown after the engine's version
 //!   at the top right of its frames (`{year}` in it is the current year);
+//! - `description-text`, if given: a key of its text tables, a line on what it holds, shown on the homepage's
+//!   Packages page (without one, a series package shows its first series' summary, and a narration package a line
+//!   of the lab's);
 //! - `[[notice]]` tables, the legal notices of what it holds (an engine's
 //!   copyright, license, and trademarks), shown wherever its content is (the
 //!   homepage's selection page, the end of its videos, beside a video's file):
@@ -164,6 +167,8 @@ pub struct Package {
     pub notices: Vec<Notice>,
     /// Its copyright and license line (`credit-text`), a text key.
     pub credit: Option<String>,
+    /// A line on what it holds (`description-text`), a text key.
+    pub description: Option<String>,
     /// What its investigations need of the lab (`requires`, of `REQUIREMENTS`).
     pub requires: Vec<String>,
     /// The packages it can use when they are installed, in the manifest's order.
@@ -198,6 +203,7 @@ const FIELDS: &[&str] = &[
     "provides",
     "notice",
     "credit-text",
+    "description-text",
     "requires",
     "field",
     "dependency",
@@ -352,6 +358,7 @@ fn read(root: &Path, dir: &Path) -> Result<(Package, Vec<(String, String)>), Str
     } = read_provides(table, dir, &imports, &fail)?;
     let notices = read_notices(table, dir, &fail)?;
     let credit = string(table, "credit-text", &fail)?;
+    let description = string(table, "description-text", &fail)?;
     let field = string(table, "field", &fail)?;
     // What it requires: optional, each one the lab knows.
     let requires = if table.contains_key("requires") {
@@ -387,6 +394,7 @@ fn read(root: &Path, dir: &Path) -> Result<(Package, Vec<(String, String)>), Str
         field,
         notices,
         credit,
+        description,
         requires,
         dependencies,
     };

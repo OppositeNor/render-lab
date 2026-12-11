@@ -663,3 +663,4 @@ help-atlasPick = The atlas map a click on the illustrated atlas picked; a cube f
 values-probeCage = Probe cage
 help-probeCage = The eight probes of the grid cell around the inspected point, joined as a cage.
 demos-list_entry = list entry
+package-description = The Open 3D Engine's lighting model, ported to the lab: the investigation's code, demonstrations, and source references.

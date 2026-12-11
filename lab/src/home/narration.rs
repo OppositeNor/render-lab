@@ -28,6 +28,12 @@ impl Home {
         let Some(package) = chosen.package().filter(|_| !playable) else {
             return WatchButton::Watch;
         };
+        self.download_button(package)
+    }
+
+    /// The narration download of `package`, as a button: Download when it is missing and published (on a release
+    /// binary), its progress or Restart while it is installed, else Watch (no download to offer).
+    pub(super) fn download_button(&self, package: &'static str) -> WatchButton {
         if let Some(install) = self.install.as_ref() {
             // One download at a time: another investigation's leaves this one's button disabled.
             if install.package != package {

@@ -128,10 +128,27 @@ impl Offscreen {
 /// Render the homepage offscreen to a PNG; `trial` shows the Config page's
 /// popup, with Full Screen being tried (the window stays as it is).
 pub fn snapshot(options: &HomeOptions, page: Page, trial: bool, png: &Path) -> Result<()> {
+    // The photosensitivity warning covers the title, as at start; another page shows itself.
+    snapshot_page(options, page, page == Page::Title, trial, png)
+}
+
+/// The title page offscreen without the photosensitivity warning over it, as Continue leaves it
+/// (`home --snapshot … --page title-card`).
+pub fn snapshot_title_card(options: &HomeOptions, png: &Path) -> Result<()> {
+    snapshot_page(options, Page::Title, false, false, png)
+}
+
+/// The homepage's `page` offscreen to a PNG, the photosensitivity warning over it if `pse`.
+fn snapshot_page(
+    options: &HomeOptions,
+    page: Page,
+    pse: bool,
+    trial: bool,
+    png: &Path,
+) -> Result<()> {
     let mut home = Home::new(options.manifest_dir.clone(), options.config_path.clone());
     home.page = page;
-    // The photosensitivity warning covers the title, as at start; another page shows itself.
-    home.pse = page == Page::Title;
+    home.pse = pse;
     if trial {
         home.page = Page::Config;
         home.settings.category = Category::Render;

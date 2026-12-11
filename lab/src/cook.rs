@@ -394,6 +394,9 @@ fn manifest_head(manifest: &mut String, package: &Package) {
     if let Some(credit) = &package.credit {
         writeln!(manifest, "credit-text = {}", quote(credit)).unwrap();
     }
+    if let Some(description) = &package.description {
+        writeln!(manifest, "description-text = {}", quote(description)).unwrap();
+    }
     if !package.requires.is_empty() {
         writeln!(manifest, "requires = {}", list(&package.requires)).unwrap();
     }

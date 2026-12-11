@@ -276,3 +276,4 @@ controls-fade_probe = Clicked ray length
 help-fadeProbe = A ray length marked on the fade chart, its fade read out; a click on the chart sets it. Below 0: none.
 controls-back_rule = Back-face test
 help-backRule = Whether the trace's back-face test applies (1, Godot's) or is left out (0), to see what it rejects.
+package-description = Screen-space reflections in the Godot Engine, ported to the lab: the investigation's code, demonstrations, and source references.
