@@ -328,6 +328,16 @@ fn packages(json: bool) -> Result<()> {
             None => {}
         }
         let unavailable = crate::packages::unavailable(m);
+        for d in &m.optional_imports {
+            let state = if unavailable.contains(&d.name) {
+                "unavailable, it loads without it"
+            } else if d.available {
+                "available"
+            } else {
+                "unavailable"
+            };
+            println!("    optional import {}: {state}", d.name);
+        }
         for d in &m.dependencies {
             let state = if unavailable.contains(&d.name) {
                 "unavailable, its library does without it"

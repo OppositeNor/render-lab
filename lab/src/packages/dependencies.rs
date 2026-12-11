@@ -2,7 +2,9 @@
 //! status (`resolve_all`). A package whose manifest does not read is refused, named by its directory. A package
 //! whose imports are not all usable waits: an import that is not installed, that waits itself, or that was refused,
 //! a package that imports itself, and the packages of an import cycle (each waits on the next, with the cycle's
-//! path). A `[[dependency]]` is available when it is installed and its manifest reads; a package without a library
+//! path). An optional import that is installed orders the package as an import does (a cycle through it waits
+//! too); it is available when it is active, and the package loads either way. A `[[dependency]]` is available
+//! when it is installed and its manifest reads; a package without a library
 //! waits until all are (one with a library decides in its negotiation, src/packages.rs `load_all`). A package whose
 //! imports are all usable is active once its content's references to them resolve (its
 //! demos' files, its fields), and refused with the error when one does not. The rest load either way.
@@ -133,15 +135,17 @@ fn resolve_all(mut pending: Vec<Gathered>, refused: Refusals) -> Scan {
     while !pending.is_empty() {
         let is_pending = |name: &str| pending.iter().any(|(p, _)| p.name == name);
         let ready = pending.iter().position(|(p, _)| {
-            p.imports
-                .iter()
+            p.orders()
                 .all(|i| i == &p.name || decided.contains_key(i) || !is_pending(i))
         });
         let Some(i) = ready else {
             wait_on_cycle(&mut pending, &mut decided, &mut scan);
             continue;
         };
-        let (package, references) = pending.remove(i);
+        let (mut package, references) = pending.remove(i);
+        for optional in &mut package.optional_imports {
+            optional.available = decided.get(&optional.name) == Some(&State::Active);
+        }
         let mut missing = unavailable(&package, &decided, &pending);
         missing.extend(unavailable_dependencies(&package, &decided));
         let name = package.name.clone();
@@ -286,15 +290,15 @@ fn wait_on_cycle(
     }
 }
 
-/// A cycle among `pending` packages, none of which has all its imports
-/// taken: its names in order, the first again at the end.
+/// A cycle among `pending` packages (through imports and installed optional imports), none of which has all its
+/// imports taken: its names in order, the first again at the end.
 fn cycle<'a>(pending: impl Iterator<Item = &'a Package> + Clone) -> Vec<&'a str> {
     let find = |name: &str| pending.clone().find(|p| p.name == name);
     let mut path: Vec<&Package> = pending.clone().take(1).collect();
     loop {
         // Each pending package imports a pending one; follow it until a package comes round again.
         let last = path[path.len() - 1];
-        let Some(next) = last.imports.iter().find_map(|i| find(i)) else {
+        let Some(next) = last.orders().find_map(|i| find(i)) else {
             return path.iter().map(|p| p.name.as_str()).collect();
         };
         if let Some(start) = path.iter().position(|p| p.name == next.name) {
@@ -447,6 +451,51 @@ mod tests {
         let b = &scan.active[0].dependencies[0];
         assert_eq!((b.name.as_str(), b.available), ("x", false));
         assert!(scan.active[2].dependencies[0].available);
+    }
+
+    #[test]
+    fn an_optional_import_orders_its_importer_and_never_makes_it_wait() {
+        let optional = |names: &str| format!("optional-import = [{names}]\n");
+        let dir = directory(
+            "optional",
+            &[
+                // `b` is active, `x` not installed, `w` waits: `a` comes after `b` and `w`, and loads.
+                (
+                    "a",
+                    &(manifest("a", "", "") + &optional("\"b\", \"x\", \"w\"")),
+                ),
+                ("b", &manifest("b", "", "\"k\"")),
+                // A cycle through an optional import waits, as an import cycle does.
+                ("c", &(manifest("c", "", "") + &optional("\"d\""))),
+                ("d", &manifest("d", "\"c\"", "")),
+                ("e", &(manifest("e", "\"b\"", "") + &optional("\"b\""))),
+                ("w", &manifest("w", "\"nowhere\"", "")),
+            ],
+        );
+        let scan = scan(&dir, &dir).unwrap();
+        assert_eq!(names(&scan.active), ["b", "a"]);
+        let a = &scan.active[1];
+        let available: Vec<(&str, bool)> = a
+            .optional_imports
+            .iter()
+            .map(|o| (o.name.as_str(), o.available))
+            .collect();
+        assert_eq!(available, [("b", true), ("x", false), ("w", false)]);
+        assert_eq!(resolve(a, &scan.active, "b.k").unwrap(), "b.k");
+        let absent = resolve(a, &scan.active, "x.k").unwrap_err();
+        assert!(
+            absent.contains("optional import `x`, which is not available"),
+            "{absent}"
+        );
+        let waiting: Vec<&str> = scan.waiting.iter().map(|(p, _)| p.name.as_str()).collect();
+        assert_eq!(waiting, ["w", "c", "d"]);
+        assert!(matches!(scan.waiting[1].1[0].why, Why::Cycle(_)));
+        assert_eq!(scan.refused.len(), 1);
+        assert!(
+            scan.refused[0].1.contains("also an import"),
+            "{}",
+            scan.refused[0].1
+        );
     }
 
     #[test]

@@ -381,6 +381,14 @@ fn manifest_head(manifest: &mut String, package: &Package) {
         list(&package.exports)
     )
     .unwrap();
+    if !package.optional_imports.is_empty() {
+        let names: Vec<String> = package
+            .optional_imports
+            .iter()
+            .map(|o| o.name.clone())
+            .collect();
+        writeln!(manifest, "optional-import = {}", list(&names)).unwrap();
+    }
     if let Some((library, negotiate)) = &package.library {
         writeln!(
             manifest,

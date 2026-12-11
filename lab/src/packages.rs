@@ -45,6 +45,11 @@
 //!   access to its keys (an import does both); it is available when it is installed and its manifest reads. A
 //!   package's library decides in its negotiation which unavailable ones it can do without (src/plugin.rs,
 //!   `optional`); a package without one waits until all are available;
+//! - `optional-import`, if given: packages it uses when they are installed. An installed one orders the package
+//!   as an import does; it is available when it is active, and then the package's content may name its exported
+//!   keys (from a Lamlet collection, which has it as `some`) and its library resolve its
+//!   C functions (`negotiate!`'s `optional imports`). Unavailable, it is a missing dependency of the negotiation,
+//!   and the package still loads;
 //! - `field`, if given: the field its investigations are in, `<package>.<key>` of a field a package declares
 //!   (an import's, which exports the key, or its own); without it they are in the homepage's Other folder.
 //!
@@ -173,12 +178,30 @@ pub struct Package {
     pub requires: Vec<String>,
     /// The packages it can use when they are installed, in the manifest's order.
     pub dependencies: Vec<Dependency>,
+    /// The packages it imports when they are installed (`optional-import`; no url).
+    pub optional_imports: Vec<Dependency>,
 }
 
 /// What a package may require: hardware ray tracing (src/gpu.rs `ray_tracing`).
 pub const REQUIREMENTS: &[&str] = &["ray-tracing"];
 
 impl Package {
+    /// The packages it comes after when they are installed: its imports, then its optional imports.
+    pub fn orders(&self) -> impl Iterator<Item = &String> + Clone {
+        self.imports
+            .iter()
+            .chain(self.optional_imports.iter().map(|o| &o.name))
+    }
+
+    /// Its unavailable dependencies and optional imports, by name: what its negotiation is told is missing.
+    pub fn unavailable(&self) -> impl Iterator<Item = &str> {
+        self.dependencies
+            .iter()
+            .chain(&self.optional_imports)
+            .filter(|d| !d.available)
+            .map(|d| d.name.as_str())
+    }
+
     /// Why its investigations cannot run here, or None when the lab offers all it requires.
     pub fn unmet(&self) -> Option<&'static str> {
         self.requires
@@ -207,6 +230,7 @@ const FIELDS: &[&str] = &[
     "requires",
     "field",
     "dependency",
+    "optional-import",
 ];
 
 /// A package's name: lower-case words joined by `_`.
@@ -376,6 +400,7 @@ fn read(root: &Path, dir: &Path) -> Result<(Package, Vec<(String, String)>), Str
         )));
     }
     let dependencies = read_dependencies(table, (&name, &imports), &fail)?;
+    let optional_imports = read_optional_imports(table, (&name, &imports, &dependencies), &fail)?;
     let package = Package {
         author: required("author")?,
         contact: string(table, "contact", &fail)?,
@@ -397,6 +422,7 @@ fn read(root: &Path, dir: &Path) -> Result<(Package, Vec<(String, String)>), Str
         description,
         requires,
         dependencies,
+        optional_imports,
     };
     Ok((package, references))
 }
@@ -430,7 +456,8 @@ pub fn check_narration(dir: &Path, narrated: &str) -> Result<(), String> {
     let provides_more = !(package.series.is_empty()
         && package.fields.is_empty()
         && package.requires.is_empty()
-        && package.dependencies.is_empty());
+        && package.dependencies.is_empty()
+        && package.optional_imports.is_empty());
     if provides_more {
         return fail("a narration package provides only demos and their files".into());
     }
@@ -666,6 +693,40 @@ fn read_dependencies(
     Ok(dependencies)
 }
 
+/// A manifest's `optional-import`: each a package's name, once, neither the package itself nor one it imports or
+/// depends on.
+fn read_optional_imports(
+    table: &toml_edit::Table,
+    (name, imports, dependencies): (&str, &[String], &[Dependency]),
+    fail: &dyn Fn(String) -> String,
+) -> Result<Vec<Dependency>, String> {
+    if !table.contains_key("optional-import") {
+        return Ok(Vec::new());
+    }
+    let listed = strings(table, "optional-import", fail)?;
+    for (i, optional) in listed.iter().enumerate() {
+        if !valid_name(optional) || optional == name || listed[..i].contains(optional) {
+            return Err(fail(format!(
+                "optional import `{optional}`: a package's name, once, not its own"
+            )));
+        }
+        let depends = dependencies.iter().any(|d| &d.name == optional);
+        if imports.contains(optional) || depends {
+            return Err(fail(format!(
+                "optional import `{optional}` is also an import or a dependency"
+            )));
+        }
+    }
+    Ok(listed
+        .into_iter()
+        .map(|name| Dependency {
+            name,
+            url: None,
+            available: false,
+        })
+        .collect())
+}
+
 /// A manifest's `[[notice]]`s: each its text key and its license's file (inside the package).
 fn read_notices(
     table: &toml_edit::Table,
@@ -775,12 +836,14 @@ impl<T> Status<T> {
 }
 
 /// Opens the libraries of `packages` (in their order, imports first) with
-/// `open`, each given the opened libraries of its imports (those that have
-/// one). A package whose imported library was refused is refused too, with
-/// the reason down the chain, and one whose imported library waits waits on it.
+/// `open`, each given the opened libraries of its imports and available
+/// optional imports (those that have one), and its optional imports whose
+/// library waits or was refused (unavailable to it). A package whose imported
+/// library was refused is refused too, with the reason down the chain, and
+/// one whose imported library waits waits on it.
 pub fn load_all<'a, T>(
     packages: &'a [Package],
-    mut open: impl FnMut(&'a Package, &[(&'a str, &T)]) -> Status<T>,
+    mut open: impl FnMut(&'a Package, &[(&'a str, &T)], &[&'a str]) -> Status<T>,
 ) -> Vec<(&'a Package, Status<T>)> {
     let mut loaded: Vec<(&'a Package, Status<T>)> = Vec::new();
     for package in packages.iter().filter(|p| p.library.is_some()) {
@@ -810,9 +873,21 @@ pub fn load_all<'a, T>(
                     }
                 }
             }
+            // An available optional import's library is handed when it is active, and is unavailable otherwise.
+            let mut dropped: Vec<&'a str> = Vec::new();
+            for optional in package.optional_imports.iter().filter(|o| o.available) {
+                let found = loaded.iter().find(|(p, _)| p.name == optional.name);
+                match found {
+                    Some((import, Status::Active { opened, .. })) => {
+                        imports.push((import.name.as_str(), opened))
+                    }
+                    Some(_) => dropped.push(optional.name.as_str()),
+                    None => {}
+                }
+            }
             match blocked {
                 Some(status) => status,
-                None => open(package, &imports),
+                None => open(package, &imports, &dropped),
             }
         };
         loaded.push((package, result));
@@ -846,17 +921,14 @@ unsafe extern "C" fn lookup(library: *const c_void, name: RlStr) -> *const c_voi
 }
 
 /// Opens `package`'s library and negotiates with it, handing it the
-/// libraries of its `imports` and the names of its unavailable dependencies:
+/// libraries of its `imports` and the names of its unavailable dependencies
+/// and optional imports (`dropped`: those whose library is not active):
 /// the handles it registers, the dependencies it waits for, or why it cannot
 /// be used. The library stays loaded for the rest of the run (its handles are
 /// `'static`).
-pub fn load(package: &Package, imports: &[(&str, &Handles)]) -> Status<Handles> {
-    let unavailable: Vec<&str> = package
-        .dependencies
-        .iter()
-        .filter(|d| !d.available)
-        .map(|d| d.name.as_str())
-        .collect();
+pub fn load(package: &Package, imports: &[(&str, &Handles)], dropped: &[&str]) -> Status<Handles> {
+    let mut unavailable: Vec<&str> = package.unavailable().collect();
+    unavailable.extend(dropped);
     let Some((name, symbol)) = &package.library else {
         return Status::Active {
             opened: Handles::default(),
@@ -942,10 +1014,22 @@ pub fn resolve(package: &Package, imported: &[Package], reference: &str) -> Resu
     if name == package.name {
         return Ok(reference.to_string());
     }
+    let optional = package.optional_imports.iter().find(|o| o.name == name);
     if !package.imports.iter().any(|i| i == name) {
-        return Err(format!(
-            "`{reference}` names the package `{name}`, which `import` does not list"
-        ));
+        // An optional import's keys are named only while it is available.
+        match optional {
+            None => {
+                return Err(format!(
+                    "`{reference}` names the package `{name}`, which `import` does not list"
+                ));
+            }
+            Some(o) if !o.available => {
+                return Err(format!(
+                    "`{reference}` names the optional import `{name}`, which is not available (name it only where a Lamlet collection has it as `some`)"
+                ));
+            }
+            Some(_) => {}
+        }
     }
     let other = imported
         .iter()
@@ -1039,7 +1123,7 @@ mod tests {
         let packages = scan(&dir, &dir).unwrap().active;
         // `d` fails to open; every library is opened after its imports', with theirs.
         let mut opened = Vec::new();
-        let loaded = load_all(&packages, |p, imports: &[(&str, &String)]| {
+        let loaded = load_all(&packages, |p, imports: &[(&str, &String)], _| {
             opened.push(p.name.clone());
             if p.name == "d" {
                 return Status::Refused("d: broken".into());
@@ -1065,7 +1149,7 @@ mod tests {
         assert!(a.contains("imports `b`, whose library was not loaded") && a.contains("d: broken"));
         assert!(!loaded.iter().any(|(p, _)| p.name == "c"));
         // A library that waits makes its importers wait on it, unopened.
-        let loaded = load_all(&packages, |p, _: &[(&str, &())]| {
+        let loaded = load_all(&packages, |p, _: &[(&str, &())], _| {
             if p.name == "d" {
                 return Status::Wait(Vec::new());
             }
@@ -1076,6 +1160,40 @@ mod tests {
         });
         let b = &loaded.iter().find(|(p, _)| p.name == "b").unwrap().1;
         assert!(matches!(b, Status::Wait(m) if m[0].name == "d" && m[0].why == Why::Waiting));
+    }
+
+    #[test]
+    fn an_optional_import_is_handed_only_while_its_library_is_active() {
+        let library = "library = \"x\"\nnegotiate = \"x_negotiate\"\n";
+        let optional = "optional-import = [\"b\", \"c\", \"z\"]\n";
+        let dir = directory(
+            "optional-load",
+            &[
+                ("a", &(manifest("a", "", "") + optional + library)),
+                ("b", &(manifest("b", "", "") + library)),
+                ("c", &(manifest("c", "", "") + library)),
+            ],
+        );
+        let packages = scan(&dir, &dir).unwrap().active;
+        // `b`'s library is refused: `a` loads, `c` handed and `b` dropped (`z` is not installed, so neither).
+        let mut seen = Vec::new();
+        let loaded = load_all(&packages, |p, imports: &[(&str, &())], dropped| {
+            if p.name == "b" {
+                return Status::Refused("b: broken".into());
+            }
+            if p.name == "a" {
+                let names: Vec<&str> = imports.iter().map(|(n, _)| *n).collect();
+                seen.push((names, dropped.to_vec()));
+            }
+            Status::Active {
+                opened: (),
+                unavailable: Vec::new(),
+            }
+        });
+        assert_eq!(seen, [(vec!["c"], vec!["b"])]);
+        let a = &loaded.iter().find(|(p, _)| p.name == "a").unwrap();
+        assert!(a.1.active().is_some());
+        assert_eq!(a.0.unavailable().collect::<Vec<_>>(), ["z"]);
     }
 
     #[test]

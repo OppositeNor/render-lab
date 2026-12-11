@@ -34,7 +34,8 @@ pub fn library(m: &Package) -> Option<(String, Loaded)> {
 }
 
 /// A mounted package's status, as its library's negotiation left it: active, with the dependencies it does without;
-/// waiting for those it cannot; or refused. A package without a library is active (it would wait otherwise).
+/// waiting for those it cannot; or refused. A package without a library is active, without its unavailable optional
+/// imports (it would wait for an unavailable dependency).
 pub fn status(m: &Package) -> Status<()> {
     let library = investigations::libraries()
         .iter()
@@ -48,7 +49,7 @@ pub fn status(m: &Package) -> Status<()> {
         Some(Status::Refused(error)) => Status::Refused(error.clone()),
         None => Status::Active {
             opened: (),
-            unavailable: Vec::new(),
+            unavailable: m.unavailable().map(String::from).collect(),
         },
     }
 }
@@ -75,7 +76,7 @@ fn missing_json(missing: &[Missing]) -> Vec<Value> {
         .collect()
 }
 
-/// Every installed package as JSON: metadata, imports, exports, dependencies, library, demos, fields, and its
+/// Every installed package as JSON: metadata, imports, optional imports, exports, dependencies, library, demos, fields, and its
 /// status: `active` with the dependencies its library does without (`unavailable`), `waiting` with what it misses,
 /// or `refused` with the error (a package whose manifest did not read has only its name). A mounted package whose
 /// library waits or was refused has that status, its content mounted.
@@ -129,7 +130,12 @@ fn package(m: &Package, status: Value) -> Value {
         .iter()
         .map(|d| json!({"name": d.name, "url": d.url, "available": d.available}))
         .collect();
-    let mut out = json!({"dependencies": dependencies, "name": m.name, "author": m.author, "contact": m.contact, "license": m.license, "manifest": m.manifest, "import": m.imports, "export": m.exports, "library": library, "demos": demos, "fields": fields, "field": m.field});
+    let optional: Vec<Value> = m
+        .optional_imports
+        .iter()
+        .map(|d| json!({"name": d.name, "available": d.available}))
+        .collect();
+    let mut out = json!({"dependencies": dependencies, "optional-import": optional, "name": m.name, "author": m.author, "contact": m.contact, "license": m.license, "manifest": m.manifest, "import": m.imports, "export": m.exports, "library": library, "demos": demos, "fields": fields, "field": m.field});
     if let (Some(out), Value::Object(status)) = (out.as_object_mut(), status) {
         out.extend(status);
     }
