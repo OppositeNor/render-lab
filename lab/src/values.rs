@@ -517,8 +517,13 @@ pub fn resolve(name: &str, json: &serde_json::Value) -> Result<Vec<(String, f32)
                 })?,
             };
             let numbers = match (e.ty, json.as_f64()) {
-                // An unsigned number keeps its sign, so the range check refuses a negative one instead of reading 0.
-                (Type::U32, Some(n)) => vec![n.round() as f32],
+                // An unsigned number keeps its sign, so the range check refuses a negative one; only a nonnegative
+                // one rounds (a small negative one rounds to -0.0, which no comparison calls below zero).
+                (Type::U32, Some(n)) => vec![if n < 0.0 {
+                    n as f32
+                } else {
+                    n.round() as f32
+                }],
                 _ => value.components(),
             };
             Ok(e.channels()

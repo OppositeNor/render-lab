@@ -1345,6 +1345,13 @@ fn a_negative_unsigned_value_is_out_of_range_not_zero() {
             resolve("probe.count", &serde_json::json!(2.6)),
             Ok(vec![("probe.count".to_string(), 3.0)])
         );
+        // A small negative number would round to -0.0, which passes as zero, so it keeps its sign too.
+        assert_eq!(
+            resolve("probe.count", &serde_json::json!(-0.25)),
+            Ok(vec![("probe.count".to_string(), -0.25)])
+        );
+        let out = crate::values::channel("probe.count", -0.25).unwrap_err();
+        assert_eq!(out.value, -0.25);
     })
 }
 

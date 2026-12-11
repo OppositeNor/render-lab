@@ -11,8 +11,9 @@ the run fails on the first property that does not hold.
 
 Phases:
 `values`: every value of a demonstration refuses wrong types, unknown options, and numbers outside its range with
-its error code; it keeps a good value after refusing a bad one; a wrapping value wraps; the session draws at each
-end of every range; and a refused call changes nothing, not even its good keys.
+its error code, with a good value of it already in place; a wrapping value wraps; the session draws at each end of
+every range; and a refused call changes nothing: the frame its good value draws is drawn again, and a call's good
+key is not applied.
 `state`: a demonstration opens to the same frame again, draws the same frames twice, forgets the values set
 before it was reopened, sees yaw 180 as -180, and comes back the same after the investigation's other
 demonstrations and another investigation.
@@ -177,14 +178,18 @@ def set_good(client: Client, entry: Json, what: str) -> None:
 def check_wrong_types(client: Client, entry: Json) -> None:
     key = entry["key"]
     for wrong in wrong_types(entry):
+        # The good value is in place first, so a refusal is the only thing that could change it.
+        set_good(client, entry, f"before refusing {json.dumps(wrong)}")
         answer = client.call("values.set", {"values": {key: wrong}})
         error_of(answer, -32602, f"{key} = {json.dumps(wrong)}", "bad-value")
-        set_good(client, entry, f"after refusing {json.dumps(wrong)}")
+    set_good(client, entry, "after every refusal")
 
 
 def check_range(client: Client, entry: Json) -> None:
     """Outside each component's range: refused with the range, or wrapped into it for a wrapping value."""
     channels = entry.get("components") or [entry["key"]]
+    # A good value is in place first, so each refusal below is the only thing that could change it.
+    set_good(client, entry, "before refusing a number outside its range")
     for channel, (low, high) in zip(channels, ranges(entry) * len(channels)):
         span = high - low
         if entry.get("wrap") and span > 0:
@@ -198,7 +203,7 @@ def check_range(client: Client, entry: Json) -> None:
             error = error_of(answer, -32006, f"{channel} = {outside}", "out-of-range")
             if error["data"].get("range") != [low, high]:
                 fail(f"{channel}'s out-of-range error names {error['data'].get('range')}, not {[low, high]}")
-        set_good(client, entry, "after refusing a number outside its range")
+    set_good(client, entry, "after every refusal")
 
 
 def check_ends(client: Client, entry: Json) -> None:
@@ -231,18 +236,36 @@ def visible_value(client: Client, investigation: Json, demo: str, values: list[J
 
 
 def check_refused_call_changes_nothing(client: Client, investigation: Json, demo: str, values: list[Json]) -> None:
-    """A call with one bad key is refused whole: its good key, which alone changes the frame, is not applied."""
+    """A refused call changes nothing: the frame a good key, or a value already set, draws is drawn again."""
     found = visible_value(client, investigation, demo, values)
     if found is None:
         note(f"{investigation['package']}: no value of its first {CANDIDATES} changes {demo}'s frame; refused-call check skipped")
         return
     key, wanted = found
+    entry = next(e for e in values if e["key"] == key)
+    low, high = ranges(entry)[0]
+    span = high - low
+    # The frame with the value unset: a call refused whole applies none of its keys, so this frame is drawn again.
+    open_demo(client, investigation, demo)
+    unset = stepped(client)
     open_demo(client, investigation, demo)
     answer = client.call("values.set", {"values": {key: wanted, "no.such.key": 1.0}})
-    error_of(answer, -32005, "a call with an unknown key")
-    after = stepped(client)
+    error_of(answer, -32005, f"a call with an unknown key beside {key}", "unknown-value")
+    same(stepped(client), unset, f"{key} after a call with an unknown key")
+    # The frame the good value draws: a refused value leaves the value as it was, so this one is drawn again.
     open_demo(client, investigation, demo)
-    same(after, stepped(client), f"{key} after a refused call that set it")
+    client.request("values.set", {"values": {key: wanted}})
+    applied = stepped(client)
+    refused: list[tuple[str, Any, int, str]] = [("a wrong-typed value", wrong_types(entry)[0], -32602, "bad-value")]
+    if not entry.get("wrap"):
+        # A clamped value would land on the end nearest the refused number, so that end is not the wanted one.
+        outside = high + max(span, 1.0) if wanted == low else low - max(span, 1.0)
+        refused.append(("a number outside its range", outside, -32006, "out-of-range"))
+    for what, value, code, kind in refused:
+        open_demo(client, investigation, demo)
+        client.request("values.set", {"values": {key: wanted}})
+        error_of(client.call("values.set", {"values": {key: value}}), code, f"{key} with {what}", kind)
+        same(stepped(client), applied, f"{key} after {what}")
     note(f"{investigation['package']}: a refused call leaves {key} as it was")
 
 
