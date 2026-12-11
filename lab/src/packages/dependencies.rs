@@ -2,7 +2,9 @@
 //! status (`resolve_all`). A package whose manifest does not read is refused, named by its directory. A package
 //! whose imports are not all usable waits: an import that is not installed, that waits itself, or that was refused,
 //! a package that imports itself, and the packages of an import cycle (each waits on the next, with the cycle's
-//! path). A package whose imports are all usable is active once its content's references to them resolve (its
+//! path). A `[[dependency]]` is available when it is installed and its manifest reads; a package without a library
+//! waits until all are (one with a library decides in its negotiation, src/packages.rs `load_all`). A package whose
+//! imports are all usable is active once its content's references to them resolve (its
 //! demos' files, its fields), and refused with the error when one does not. The rest load either way.
 
 use super::{Package, fields, read, resolve};
@@ -21,6 +23,8 @@ pub enum Why {
     Refused,
     /// It closes an import cycle: the cycle's path, from the waiting package round to it again.
     Cycle(Vec<String>),
+    /// A dependency (`[[dependency]]`) the package's library cannot do without (src/plugin.rs).
+    Required,
 }
 
 /// A package another needs and cannot have, and why.
@@ -39,6 +43,7 @@ impl Missing {
             Why::Waiting => format!("`{name}` waits"),
             Why::Refused => format!("`{name}` was refused"),
             Why::Cycle(path) => format!("`{name}` closes an import cycle: {}", path.join(" -> ")),
+            Why::Required => format!("`{name}` is not installed, and its library needs it"),
         }
     }
 
@@ -49,6 +54,7 @@ impl Missing {
             Why::Waiting => "waiting",
             Why::Refused => "refused",
             Why::Cycle(_) => "cycle",
+            Why::Required => "required",
         }
     }
 }
@@ -114,6 +120,12 @@ fn resolve_all(mut pending: Vec<Gathered>, refused: Refusals) -> Scan {
         .iter()
         .map(|(name, _)| (name.clone(), State::Refused))
         .collect();
+    let installed: Vec<String> = pending.iter().map(|(p, _)| p.name.clone()).collect();
+    for (package, _) in &mut pending {
+        for dependency in &mut package.dependencies {
+            dependency.available = installed.contains(&dependency.name);
+        }
+    }
     let mut scan = Scan {
         refused,
         ..Scan::default()
@@ -130,7 +142,8 @@ fn resolve_all(mut pending: Vec<Gathered>, refused: Refusals) -> Scan {
             continue;
         };
         let (package, references) = pending.remove(i);
-        let missing = unavailable(&package, &decided, &pending);
+        let mut missing = unavailable(&package, &decided, &pending);
+        missing.extend(unavailable_dependencies(&package, &decided));
         let name = package.name.clone();
         let state = take(package, &references, missing, &mut scan);
         decided.insert(name, state);
@@ -163,6 +176,28 @@ fn unavailable(
         });
     }
     missing
+}
+
+/// The dependencies a package without a library waits on: those unavailable (a package with a library decides in
+/// its negotiation).
+fn unavailable_dependencies(package: &Package, decided: &BTreeMap<String, State>) -> Vec<Missing> {
+    if package.library.is_some() {
+        return Vec::new();
+    }
+    let refused = |name: &str| decided.get(name) == Some(&State::Refused);
+    package
+        .dependencies
+        .iter()
+        .filter(|d| !d.available)
+        .map(|d| Missing {
+            name: d.name.clone(),
+            why: if refused(&d.name) {
+                Why::Refused
+            } else {
+                Why::NotInstalled
+            },
+        })
+        .collect()
 }
 
 /// Records a package whose imports are all decided: waiting when it misses one, else active once its demos and
@@ -383,6 +418,35 @@ mod tests {
         assert_eq!(scan.refused[0].0, "a");
         assert!(scan.refused[0].1.contains("parse"), "{}", scan.refused[0].1);
         assert_eq!(waiting(&scan), [("b", vec![missing("a", Why::Refused)])]);
+    }
+
+    #[test]
+    fn a_missing_dependency_makes_only_a_package_without_code_wait() {
+        let needs = |name: &str| format!("\n[[dependency]]\nname = \"{name}\"\n");
+        let library = "library = \"x\"\nnegotiate = \"x_negotiate\"\n";
+        let dir = directory(
+            "dependency",
+            &[
+                ("a", &(manifest("a", "", "") + &needs("x"))),
+                ("b", &(manifest("b", "", "") + library + &needs("x"))),
+                ("c", &(manifest("c", "", "") + &needs("b"))),
+                // A dependency may import its dependent: it orders nothing.
+                ("d", &(manifest("d", "\"e\"", "") + &needs("x"))),
+                ("e", &(manifest("e", "", "") + library + &needs("d"))),
+            ],
+        );
+        let scan = scan(&dir, &dir).unwrap();
+        assert_eq!(names(&scan.active), ["b", "c", "e"]);
+        assert_eq!(
+            waiting(&scan),
+            [
+                ("a", vec![missing("x", Why::NotInstalled)]),
+                ("d", vec![missing("x", Why::NotInstalled)])
+            ]
+        );
+        let b = &scan.active[0].dependencies[0];
+        assert_eq!((b.name.as_str(), b.available), ("x", false));
+        assert!(scan.active[2].dependencies[0].available);
     }
 
     #[test]

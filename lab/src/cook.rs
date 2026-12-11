@@ -413,7 +413,23 @@ fn waiting_manifest(package: &Package, source: &str) -> String {
     );
     manifest_head(&mut manifest, package);
     writeln!(manifest, "cooked-from = {}", quote(source)).unwrap();
+    write_dependencies(&mut manifest, package);
     manifest
+}
+
+/// A built manifest's `[[dependency]]` tables, as the source's give them.
+fn write_dependencies(manifest: &mut String, package: &Package) {
+    for dependency in &package.dependencies {
+        writeln!(
+            manifest,
+            "\n[[dependency]]\nname = {}",
+            quote(&dependency.name)
+        )
+        .unwrap();
+        if let Some(url) = &dependency.url {
+            writeln!(manifest, "url = {}", quote(url)).unwrap();
+        }
+    }
 }
 
 /// The built package's manifest: what the source's says, with where it was cooked from and its one collection.
@@ -472,6 +488,7 @@ fn built_manifest(package: &Package, source: &str) -> String {
             writeln!(manifest, "license = {}", quote(file)).unwrap();
         }
     }
+    write_dependencies(&mut manifest, package);
     manifest
 }
 

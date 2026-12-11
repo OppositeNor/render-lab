@@ -39,6 +39,11 @@
 //! - `narration-url`, if given: where its narration package (`<name>_narration`, its demos `for` it) is
 //!   published, an `https` address in which `{version}` stands for the lab's version; the homepage offers to
 //!   download it when it is missing (src/install.rs, through src/download.rs);
+//! - `[[dependency]]` tables, packages it can use when they are installed: each a `name` and, if given, a `url`
+//!   where it is published (`https`, `{version}` the lab's version). A dependency orders nothing and gives no
+//!   access to its keys (an import does both); it is available when it is installed and its manifest reads. A
+//!   package's library decides in its negotiation which unavailable ones it can do without (src/plugin.rs,
+//!   `optional`); a package without one waits until all are available;
 //! - `field`, if given: the field its investigations are in, `<package>.<key>` of a field a package declares
 //!   (an import's, which exports the key, or its own); without it they are in the homepage's Other folder.
 //!
@@ -60,7 +65,7 @@
 //! refused is refused too.
 
 use crate::plugin::abi::{RlPackage, RlStr};
-use crate::plugin::{self, Handles, NegotiateFn};
+use crate::plugin::{self, Handles, NegotiateFn, Negotiated};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::ffi::c_void;
@@ -72,7 +77,9 @@ mod fields;
 mod report;
 pub use dependencies::{Missing, Scan, Why, scan};
 pub use fields::Field;
-pub use report::{Loaded as LibraryLoaded, json as report_json, library as library_report};
+pub use report::{
+    Loaded as LibraryLoaded, json as report_json, library as library_report, status, unavailable,
+};
 
 /// A legal notice of a package (`[[notice]]`): its text, a key of the
 /// package's text tables, and the file of its terms, relative to the package.
@@ -122,6 +129,16 @@ impl Series {
     }
 }
 
+/// A package another can use when it is installed (`[[dependency]]`).
+#[derive(Clone)]
+pub struct Dependency {
+    pub name: String,
+    /// Where it is published (`{version}` the lab's version).
+    pub url: Option<String>,
+    /// Whether it is installed and its manifest reads (decided by `scan`).
+    pub available: bool,
+}
+
 pub struct Package {
     pub name: String,
     pub author: String,
@@ -153,6 +170,8 @@ pub struct Package {
     pub requires: Vec<String>,
     /// Where its narration package is published (`narration-url`; `{version}` the lab's version).
     pub narration_url: Option<String>,
+    /// The packages it can use when they are installed, in the manifest's order.
+    pub dependencies: Vec<Dependency>,
 }
 
 /// What a package may require: hardware ray tracing (src/gpu.rs `ray_tracing`).
@@ -186,6 +205,7 @@ const FIELDS: &[&str] = &[
     "requires",
     "field",
     "narration-url",
+    "dependency",
 ];
 
 /// A package's name: lower-case words joined by `_`.
@@ -362,6 +382,7 @@ fn read(root: &Path, dir: &Path) -> Result<(Package, Vec<(String, String)>), Str
             REQUIREMENTS.join(", ")
         )));
     }
+    let dependencies = read_dependencies(table, (&name, &imports), &fail)?;
     let package = Package {
         author: required("author")?,
         contact: string(table, "contact", &fail)?,
@@ -382,6 +403,7 @@ fn read(root: &Path, dir: &Path) -> Result<(Package, Vec<(String, String)>), Str
         credit,
         requires,
         narration_url,
+        dependencies,
     };
     Ok((package, references))
 }
@@ -412,7 +434,11 @@ pub fn check_narration(dir: &Path, narrated: &str) -> Result<(), String> {
             "a narration package's demos are each `for = \"{narrated}\"`"
         ));
     }
-    if !(package.series.is_empty() && package.fields.is_empty() && package.requires.is_empty()) {
+    let provides_more = !(package.series.is_empty()
+        && package.fields.is_empty()
+        && package.requires.is_empty()
+        && package.dependencies.is_empty());
+    if provides_more {
         return fail("a narration package provides only demos and their files".into());
     }
     for collection in &package.collections {
@@ -597,6 +623,56 @@ fn read_series(
     })
 }
 
+/// A manifest's `[[dependency]]`s: each a package's name, once, neither the package itself nor one it imports,
+/// and, if given, an `https` address.
+fn read_dependencies(
+    table: &toml_edit::Table,
+    (name, imports): (&str, &[String]),
+    fail: &dyn Fn(String) -> String,
+) -> Result<Vec<Dependency>, String> {
+    let listed = match table.get("dependency") {
+        None => Vec::new(),
+        Some(item) => item
+            .as_array_of_tables()
+            .ok_or_else(|| fail("`dependency` is a list of `[[dependency]]` tables".into()))?
+            .iter()
+            .collect(),
+    };
+    let mut dependencies: Vec<Dependency> = Vec::new();
+    for entry in listed {
+        if let Some((key, _)) = entry.iter().find(|(key, _)| !["name", "url"].contains(key)) {
+            return Err(fail(format!(
+                "a dependency has no field `{key}` (it has name, url)"
+            )));
+        }
+        let dependency = string(entry, "name", fail)?
+            .ok_or_else(|| fail("a `[[dependency]]` needs `name`, a package's name".into()))?;
+        let repeated = dependencies.iter().any(|d| d.name == dependency);
+        if !valid_name(&dependency) || dependency == name || repeated {
+            return Err(fail(format!(
+                "dependency `{dependency}`: a package's name, once, not its own"
+            )));
+        }
+        if imports.contains(&dependency) {
+            return Err(fail(format!(
+                "dependency `{dependency}` is also an import (an import is required)"
+            )));
+        }
+        let url = string(entry, "url", fail)?;
+        if let Some(url) = url.as_ref().filter(|u| !u.starts_with("https://")) {
+            return Err(fail(format!(
+                "dependency `{dependency}`: `url` `{url}` is not an https address"
+            )));
+        }
+        dependencies.push(Dependency {
+            name: dependency,
+            url,
+            available: false,
+        });
+    }
+    Ok(dependencies)
+}
+
 /// A manifest's `[[notice]]`s: each its text key and its license's file (inside the package).
 fn read_notices(
     table: &toml_edit::Table,
@@ -671,37 +747,78 @@ pub fn library_path(package: &Package, name: &str) -> PathBuf {
     }
 }
 
+/// What opening a package's library gave (src/plugin.rs): the opened library and the missing dependencies it does
+/// without; the dependencies it waits for (or the import that waits); or why it was refused.
+pub enum Status<T> {
+    Active { opened: T, unavailable: Vec<String> },
+    Wait(Vec<Missing>),
+    Refused(String),
+}
+
+impl<T> Status<T> {
+    /// The opened library, when it is active.
+    pub fn active(&self) -> Option<&T> {
+        match self {
+            Status::Active { opened, .. } => Some(opened),
+            _ => None,
+        }
+    }
+
+    /// Why it is not active, in English: what it waits for, or why it was refused.
+    pub fn problem(&self) -> Option<String> {
+        match self {
+            Status::Active { .. } => None,
+            Status::Wait(missing) => Some(format!(
+                "waits: {}",
+                missing
+                    .iter()
+                    .map(Missing::describe)
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            )),
+            Status::Refused(error) => Some(error.clone()),
+        }
+    }
+}
+
 /// Opens the libraries of `packages` (in their order, imports first) with
 /// `open`, each given the opened libraries of its imports (those that have
 /// one). A package whose imported library was refused is refused too, with
-/// the reason down the chain.
+/// the reason down the chain, and one whose imported library waits waits on it.
 pub fn load_all<'a, T>(
     packages: &'a [Package],
-    mut open: impl FnMut(&'a Package, &[(&'a str, &T)]) -> Result<T, String>,
-) -> Vec<(&'a Package, Result<T, String>)> {
-    let mut loaded: Vec<(&'a Package, Result<T, String>)> = Vec::new();
+    mut open: impl FnMut(&'a Package, &[(&'a str, &T)]) -> Status<T>,
+) -> Vec<(&'a Package, Status<T>)> {
+    let mut loaded: Vec<(&'a Package, Status<T>)> = Vec::new();
     for package in packages.iter().filter(|p| p.library.is_some()) {
         let result = {
             let mut imports: Vec<(&'a str, &T)> = Vec::new();
-            let mut refused = None;
+            let mut blocked = None;
             for name in &package.imports {
                 // An import without a library has no handle to give.
                 let Some((import, result)) = loaded.iter().find(|(p, _)| &p.name == name) else {
                     continue;
                 };
                 match result {
-                    Ok(opened) => imports.push((import.name.as_str(), opened)),
-                    Err(e) => {
-                        refused = Some(format!(
+                    Status::Active { opened, .. } => imports.push((import.name.as_str(), opened)),
+                    Status::Wait(_) => {
+                        blocked = Some(Status::Wait(vec![Missing {
+                            name: name.clone(),
+                            why: Why::Waiting,
+                        }]));
+                        break;
+                    }
+                    Status::Refused(e) => {
+                        blocked = Some(Status::Refused(format!(
                             "packages: {}: imports `{name}`, whose library was not loaded: {e}",
                             package.manifest
-                        ));
+                        )));
                         break;
                     }
                 }
             }
-            match refused {
-                Some(e) => Err(e),
+            match blocked {
+                Some(status) => status,
                 None => open(package, &imports),
             }
         };
@@ -736,31 +853,45 @@ unsafe extern "C" fn lookup(library: *const c_void, name: RlStr) -> *const c_voi
 }
 
 /// Opens `package`'s library and negotiates with it, handing it the
-/// libraries of its `imports`: the handles it registers, or why it cannot be
-/// used. The library stays loaded for the rest of the run (its handles are
+/// libraries of its `imports` and the names of its unavailable dependencies:
+/// the handles it registers, the dependencies it waits for, or why it cannot
+/// be used. The library stays loaded for the rest of the run (its handles are
 /// `'static`).
-pub fn load(package: &Package, imports: &[(&str, &Handles)]) -> Result<Handles, String> {
+pub fn load(package: &Package, imports: &[(&str, &Handles)]) -> Status<Handles> {
+    let unavailable: Vec<&str> = package
+        .dependencies
+        .iter()
+        .filter(|d| !d.available)
+        .map(|d| d.name.as_str())
+        .collect();
     let Some((name, symbol)) = &package.library else {
-        return Ok(Handles::default());
+        return Status::Active {
+            opened: Handles::default(),
+            unavailable: unavailable.iter().map(|u| u.to_string()).collect(),
+        };
     };
     let path = library_path(package, name);
     let fail = |message: String| {
-        format!(
+        Status::Refused(format!(
             "packages: {}: library {}: {message}",
             package.manifest,
             path.display()
-        )
+        ))
     };
     if !path.is_file() {
-        return Err(fail("not built (`cargo build --release` builds the repository's packages, and the next launch puts them in their built packages; a local package's Cargo.toml says how to build it)".into()));
+        return fail("not built (`cargo build --release` builds the repository's packages, and the next launch puts them in their built packages; a local package's Cargo.toml says how to build it)".into());
     }
     // SAFETY: a package's library is Render Lab code that links this lab; its
     // initialisers do nothing else.
-    let library = unsafe { libloading::Library::new(&path) }
-        .map_err(|e| fail(format!("{e} (rebuild it against this lab)")))?;
+    let library = match unsafe { libloading::Library::new(&path) } {
+        Ok(library) => &*Box::leak(Box::new(library)),
+        Err(e) => return fail(format!("{e} (rebuild it against this lab)")),
+    };
     // SAFETY: the manifest names the function's symbol; its type is the negotiation's.
-    let negotiate: NegotiateFn = *unsafe { library.get::<NegotiateFn>(symbol.as_bytes()) }
-        .map_err(|e| fail(format!("no negotiation function `{symbol}`: {e}")))?;
+    let negotiate: NegotiateFn = match unsafe { library.get::<NegotiateFn>(symbol.as_bytes()) } {
+        Ok(f) => *f,
+        Err(e) => return fail(format!("no negotiation function `{symbol}`: {e}")),
+    };
     let lookups: Vec<Lookup> = imports
         .iter()
         .filter_map(|(package, handles)| {
@@ -780,9 +911,19 @@ pub fn load(package: &Package, imports: &[(&str, &Handles)]) -> Result<Handles, 
         })
         .collect();
     // SAFETY: as above; the handles point to `lookups`, alive for the call.
-    let mut handles = unsafe { plugin::negotiate(negotiate, &handed) }
-        .map_err(|e| fail(format!("negotiation `{symbol}`: {e}")))?;
-    handles.library = Some(Box::leak(Box::new(library)));
+    let answer = unsafe { plugin::negotiate(negotiate, &handed, &unavailable) };
+    let (mut handles, unavailable) = match answer {
+        Ok(Negotiated::Active(handles, unavailable)) => (handles, unavailable),
+        Ok(Negotiated::Wait(names)) => {
+            let missing = names.into_iter().map(|name| Missing {
+                name,
+                why: Why::Required,
+            });
+            return Status::Wait(missing.collect());
+        }
+        Err(e) => return fail(format!("negotiation `{symbol}`: {e}")),
+    };
+    handles.library = Some(library);
     handles.resolved = lookups
         .into_iter()
         .flat_map(|l| {
@@ -793,7 +934,10 @@ pub fn load(package: &Package, imports: &[(&str, &Handles)]) -> Result<Handles, 
                 .map(move |s| (package.clone(), s))
         })
         .collect();
-    Ok(handles)
+    Status::Active {
+        opened: handles,
+        unavailable,
+    }
 }
 
 /// The full key a reference in `package`'s content names: its own key, or a
@@ -905,18 +1049,21 @@ mod tests {
         let loaded = load_all(&packages, |p, imports: &[(&str, &String)]| {
             opened.push(p.name.clone());
             if p.name == "d" {
-                return Err("d: broken".into());
+                return Status::Refused("d: broken".into());
             }
             let names: Vec<&str> = imports.iter().map(|(n, _)| *n).collect();
-            Ok(format!("{}({})", p.name, names.join(",")))
+            Status::Active {
+                opened: format!("{}({})", p.name, names.join(",")),
+                unavailable: Vec::new(),
+            }
         });
         assert_eq!(opened, ["d", "e"]);
         let result = |name: &str| {
-            loaded
-                .iter()
-                .find(|(p, _)| p.name == name)
-                .map(|(_, r)| r.clone())
-                .unwrap()
+            let status = &loaded.iter().find(|(p, _)| p.name == name).unwrap().1;
+            status
+                .active()
+                .cloned()
+                .ok_or_else(|| status.problem().unwrap())
         };
         assert_eq!(result("e").unwrap(), "e()");
         let b = result("b").unwrap_err();
@@ -924,6 +1071,18 @@ mod tests {
         let a = result("a").unwrap_err();
         assert!(a.contains("imports `b`, whose library was not loaded") && a.contains("d: broken"));
         assert!(!loaded.iter().any(|(p, _)| p.name == "c"));
+        // A library that waits makes its importers wait on it, unopened.
+        let loaded = load_all(&packages, |p, _: &[(&str, &())]| {
+            if p.name == "d" {
+                return Status::Wait(Vec::new());
+            }
+            Status::Active {
+                opened: (),
+                unavailable: Vec::new(),
+            }
+        });
+        let b = &loaded.iter().find(|(p, _)| p.name == "b").unwrap().1;
+        assert!(matches!(b, Status::Wait(m) if m[0].name == "d" && m[0].why == Why::Waiting));
     }
 
     #[test]

@@ -2,8 +2,9 @@
 //! the packages' libraries hand the lab when they negotiate (src/packages.rs,
 //! src/plugin.rs). The libraries are opened the first time the lab needs the
 //! list, in the packages' order; a library that cannot be used is reported
-//! (and so are the libraries that import it), and its package's content
-//! stays mounted.
+//! (and so are the libraries that import it), and so is one that waits for a
+//! missing dependency it cannot do without; its package's content stays
+//! mounted.
 
 use crate::investigation::{Engine, Investigation};
 use crate::plugin::Handles;
@@ -13,7 +14,14 @@ use std::sync::OnceLock;
 /// What opening one package's library gave.
 pub struct Library {
     pub package: &'static str,
-    pub loaded: Result<Handles, String>,
+    pub status: packages::Status<Handles>,
+}
+
+impl Library {
+    /// Its handles, when it is active.
+    pub fn handles(&self) -> Option<&Handles> {
+        self.status.active()
+    }
 }
 
 static TITLE: OnceLock<&'static str> = OnceLock::new();
@@ -30,14 +38,21 @@ pub fn libraries() -> &'static [Library] {
     LIBRARIES.get_or_init(|| {
         let libraries: Vec<Library> = packages::load_all(resources::packages(), packages::load)
             .into_iter()
-            .map(|(m, loaded)| Library {
+            .map(|(m, status)| Library {
                 package: &m.name,
-                loaded,
+                status,
             })
             .collect();
+        // A library that waits or was refused is told on the log; its investigations are left out.
         for library in &libraries {
-            if let Err(e) = &library.loaded {
-                eprintln!("{e}");
+            match &library.status {
+                packages::Status::Wait(_) => eprintln!(
+                    "packages: `{}`'s library {}",
+                    library.package,
+                    library.status.problem().unwrap_or_default()
+                ),
+                packages::Status::Refused(e) => eprintln!("{e}"),
+                packages::Status::Active { .. } => {}
             }
         }
         libraries
@@ -62,7 +77,7 @@ fn handed() -> &'static [(&'static dyn Investigation, Option<&'static str>)] {
         libraries.sort_by_key(|l| l.package);
         libraries
             .into_iter()
-            .filter_map(|l| Some((l.package, l.loaded.as_ref().ok()?.investigations()?)))
+            .filter_map(|l| Some((l.package, l.handles()?.investigations()?)))
             .flat_map(|(package, f)| f().iter().map(move |i| (*i, unmet(package))))
             .collect()
     })
@@ -95,7 +110,7 @@ pub fn all() -> &'static [&'static dyn Investigation] {
 pub fn features() -> Vec<(&'static str, &'static dyn crate::feature::Feature)> {
     libraries()
         .iter()
-        .filter_map(|l| Some((l.package, l.loaded.as_ref().ok()?.features()?)))
+        .filter_map(|l| Some((l.package, l.handles()?.features()?)))
         .flat_map(|(package, f)| f().iter().map(move |f| (package, *f)))
         .collect()
 }

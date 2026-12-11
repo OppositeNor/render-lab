@@ -323,8 +323,21 @@ fn packages(json: bool) -> Result<()> {
                     println!("    resolved: {}", imports.join(", "));
                 }
             }
+            Some((file, Err(e))) if e.starts_with("waits") => println!("    library: {file}, {e}"),
             Some((file, Err(_))) => println!("    library: {file}, not loaded (above)"),
             None => {}
+        }
+        let unavailable = crate::packages::unavailable(m);
+        for d in &m.dependencies {
+            let state = if unavailable.contains(&d.name) {
+                "unavailable, its library does without it"
+            } else if d.available {
+                "available"
+            } else {
+                "unavailable"
+            };
+            let url = d.url.as_ref().map(|u| format!(", {u}")).unwrap_or_default();
+            println!("    dependency {}: {state}{url}", d.name);
         }
         for d in &m.demos {
             let narrates = d.narrates.as_ref().map(|p| format!(" (for {p})"));

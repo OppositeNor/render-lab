@@ -38,8 +38,15 @@ fn load_importer(test: &str, negotiate: &str) -> Result<Handles, String> {
     let packages = scan(&dir, &dir).unwrap().active;
     let mut loaded = load_all(&packages, load);
     assert_eq!(loaded[0].0.name, "abi_exporter");
-    assert!(loaded[0].1.is_ok(), "{:?}", loaded[0].1.as_ref().err());
-    loaded.pop().unwrap().1
+    assert!(
+        loaded[0].1.active().is_some(),
+        "{:?}",
+        loaded[0].1.problem()
+    );
+    match loaded.pop().unwrap().1 {
+        Status::Active { opened, .. } => Ok(opened),
+        other => Err(other.problem().unwrap_or_default()),
+    }
 }
 
 #[test]
