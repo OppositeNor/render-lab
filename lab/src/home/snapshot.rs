@@ -185,12 +185,12 @@ pub fn snapshot_download(options: &HomeOptions, install: bool, png: &Path) -> Re
         .selected()
         .package()
         .ok_or_else(|| anyhow::anyhow!("the investigation has no package"))?;
-    let url = resources::packages()
-        .iter()
-        .find(|p| p.name == package)
-        .and_then(|p| p.narration_url.clone())
-        .ok_or_else(|| anyhow::anyhow!("`{package}` names no `narration-url`"))?;
-    home.start_install(package, &url);
+    let url = crate::install::published_narration(package).ok_or_else(|| {
+        anyhow::anyhow!(
+            "`{package}`'s narration package is installed, or not published (an optional `[[dependency]]` with a `url`)"
+        )
+    })?;
+    home.start_install(package, url);
     let mut offscreen = Offscreen::new(options, true)?;
     offscreen.frame(&mut home, Vec::new());
     if install && let Some(i) = home.install.as_mut() {

@@ -1,5 +1,6 @@
 //! The homepage's narration download: an investigation with no narrated video whose package says where its narration
-//! package is published (`narration-url`) gets a Download button where Watch was (src/install.rs; the address is
+//! package is published (an optional `[[dependency]]` with a `url`, `install::published_narration`) gets a Download
+//! button where Watch was (src/install.rs; the address is
 //! confirmed first, src/download.rs). Once installed, the button restarts the lab, which reads its packages at start.
 
 use super::*;
@@ -9,7 +10,7 @@ use crate::install::{Install, Status};
 pub(super) enum WatchButton {
     /// Watch its narrated video (enabled when it has one).
     Watch,
-    /// Download its narration package from this address (its manifest's `narration-url`).
+    /// Download its narration package from this address (its narration dependency's `url`).
     Download(&'static str),
     /// A download under way: its label, the button disabled.
     Busy(String),
@@ -43,11 +44,7 @@ impl Home {
             };
         }
         // A checkout builds its own narration packages: nothing is downloaded beside them.
-        let url = resources::packages()
-            .iter()
-            .find(|p| p.name == package)
-            .and_then(|p| p.narration_url.as_deref());
-        match url {
+        match crate::install::published_narration(package) {
             Some(url) if resources::sources_dir().is_none() => WatchButton::Download(url),
             _ => WatchButton::Watch,
         }

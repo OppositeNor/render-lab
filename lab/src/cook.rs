@@ -381,9 +381,6 @@ fn manifest_head(manifest: &mut String, package: &Package) {
         list(&package.exports)
     )
     .unwrap();
-    if let Some(url) = &package.narration_url {
-        writeln!(manifest, "narration-url = {}", quote(url)).unwrap();
-    }
     if let Some((library, negotiate)) = &package.library {
         writeln!(
             manifest,

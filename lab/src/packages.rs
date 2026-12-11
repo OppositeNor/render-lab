@@ -36,11 +36,9 @@
 //!     investigations it narrates (a narration package's; without it, its own);
 //!   - `"series"`: investigations told as the parts of one story (`Series`);
 //!   - `"field"`: a field of study, a folder of the homepage (src/packages/fields.rs);
-//! - `narration-url`, if given: where its narration package (`<name>_narration`, its demos `for` it) is
-//!   published, an `https` address in which `{version}` stands for the lab's version; the homepage offers to
-//!   download it when it is missing (src/install.rs, through src/download.rs);
 //! - `[[dependency]]` tables, packages it can use when they are installed: each a `name` and, if given, a `url`
-//!   where it is published (`https`, `{version}` the lab's version). A dependency orders nothing and gives no
+//!   where it is published (`https`, `{version}` the lab's version; an investigation's narration package,
+//!   `<name>_narration`, is one, which the homepage offers to download when it is missing: src/install.rs). A dependency orders nothing and gives no
 //!   access to its keys (an import does both); it is available when it is installed and its manifest reads. A
 //!   package's library decides in its negotiation which unavailable ones it can do without (src/plugin.rs,
 //!   `optional`); a package without one waits until all are available;
@@ -168,8 +166,6 @@ pub struct Package {
     pub credit: Option<String>,
     /// What its investigations need of the lab (`requires`, of `REQUIREMENTS`).
     pub requires: Vec<String>,
-    /// Where its narration package is published (`narration-url`; `{version}` the lab's version).
-    pub narration_url: Option<String>,
     /// The packages it can use when they are installed, in the manifest's order.
     pub dependencies: Vec<Dependency>,
 }
@@ -204,7 +200,6 @@ const FIELDS: &[&str] = &[
     "credit-text",
     "requires",
     "field",
-    "narration-url",
     "dependency",
 ];
 
@@ -358,15 +353,6 @@ fn read(root: &Path, dir: &Path) -> Result<(Package, Vec<(String, String)>), Str
     let notices = read_notices(table, dir, &fail)?;
     let credit = string(table, "credit-text", &fail)?;
     let field = string(table, "field", &fail)?;
-    let narration_url = string(table, "narration-url", &fail)?;
-    if let Some(url) = narration_url
-        .as_ref()
-        .filter(|u| !u.starts_with("https://"))
-    {
-        return Err(fail(format!(
-            "`narration-url` `{url}` is not an https address"
-        )));
-    }
     // What it requires: optional, each one the lab knows.
     let requires = if table.contains_key("requires") {
         strings(table, "requires", &fail)?
@@ -402,7 +388,6 @@ fn read(root: &Path, dir: &Path) -> Result<(Package, Vec<(String, String)>), Str
         notices,
         credit,
         requires,
-        narration_url,
         dependencies,
     };
     Ok((package, references))

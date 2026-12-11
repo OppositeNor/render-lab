@@ -16,4 +16,9 @@ fn investigations() -> &'static [&'static dyn Investigation] {
 
 // The package's negotiation function (manifest.toml's `negotiate`): it hands
 // the lab its handles once the lab's interface version and build match its own.
-lab::negotiate!(paper_ddgi_negotiate, ["investigations" => investigations as InvestigationsFn]);
+// It does without its narration package (`optional`), which the homepage then offers to download.
+lab::negotiate!(
+    paper_ddgi_negotiate,
+    ["investigations" => investigations as InvestigationsFn],
+    optional ["paper_ddgi_narration"]
+);

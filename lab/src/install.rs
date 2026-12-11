@@ -1,5 +1,6 @@
 //! Installing a package's narration package from the internet: the homepage offers it when an investigation has no
-//! narrated video and its package names where one is published (`narration-url`, src/packages.rs). The archive is
+//! narrated video and its package names where one is published (its `[[dependency]]` on `<package>_narration`, with
+//! a `url`, which its library does without: src/packages.rs, `published_narration`). The archive is
 //! downloaded through src/download.rs (so the user confirms its address first), unpacked into a folder of its own
 //! (src/archive.rs), checked to be that package's narration package and nothing more
 //! (`packages::check_narration`: no code, no shaders, no overrides), and only then moved into the packages folder.
@@ -47,8 +48,22 @@ pub fn narration_name(package: &str) -> String {
     format!("{package}_narration")
 }
 
+/// Where `package`'s narration package is published, when it is missing: its `[[dependency]]` on it is unavailable,
+/// its library does without it (the package is active), and it has a `url` (`{version}` the lab's version).
+pub fn published_narration(package: &str) -> Option<&'static str> {
+    let name = narration_name(package);
+    let manifest = crate::resources::packages()
+        .iter()
+        .find(|p| p.name == package)?;
+    if !packages::unavailable(manifest).contains(&name) {
+        return None;
+    }
+    let dependency = manifest.dependencies.iter().find(|d| d.name == name)?;
+    dependency.url.as_deref()
+}
+
 impl Install {
-    /// The installation of `package`'s narration package from `url` (its manifest's `narration-url`), into
+    /// The installation of `package`'s narration package from `url` (`published_narration`), into
     /// `packages_dir`; it waits for the user to confirm the download.
     pub fn new(package: &str, url: &str, packages_dir: &Path) -> Result<Install> {
         let name = narration_name(package);
