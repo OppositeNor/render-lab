@@ -180,6 +180,12 @@ pub struct Package {
     pub dependencies: Vec<Dependency>,
     /// The packages it imports when they are installed (`optional-import`; no url).
     pub optional_imports: Vec<Dependency>,
+    /// A built package that waited when it was cooked (`waits-on`, src/cook.rs): what it missed then. It waits
+    /// until it is cooked again, whatever is installed now.
+    pub waits_on: Vec<String>,
+    /// A built package's optional imports it was cooked without (`cooked-without`, src/cook.rs): unavailable to it
+    /// until it is cooked again, as its Lamlet collections' resources for them were not built.
+    pub cooked_without: Vec<String>,
 }
 
 /// What a package may require: hardware ray tracing (src/gpu.rs `ray_tracing`).
@@ -231,6 +237,8 @@ const FIELDS: &[&str] = &[
     "field",
     "dependency",
     "optional-import",
+    "waits-on",
+    "cooked-without",
 ];
 
 /// A package's name: lower-case words joined by `_`.
@@ -401,6 +409,13 @@ fn read(root: &Path, dir: &Path) -> Result<(Package, Vec<(String, String)>), Str
     }
     let dependencies = read_dependencies(table, (&name, &imports), &fail)?;
     let optional_imports = read_optional_imports(table, (&name, &imports, &dependencies), &fail)?;
+    let listed = |field: &str| -> Result<Vec<String>, String> {
+        match table.contains_key(field) {
+            true => strings(table, field, &fail),
+            false => Ok(Vec::new()),
+        }
+    };
+    let (waits_on, cooked_without) = (listed("waits-on")?, listed("cooked-without")?);
     let package = Package {
         author: required("author")?,
         contact: string(table, "contact", &fail)?,
@@ -423,6 +438,8 @@ fn read(root: &Path, dir: &Path) -> Result<(Package, Vec<(String, String)>), Str
         requires,
         dependencies,
         optional_imports,
+        waits_on,
+        cooked_without,
     };
     Ok((package, references))
 }
@@ -716,6 +733,16 @@ fn read_optional_imports(
                 "optional import `{optional}` is also an import or a dependency"
             )));
         }
+        // Each is a binding of a Lamlet collection's `render_lab_imports`, beside its function `key`.
+        let binding = crate::pipeline::lamlet::camel(optional);
+        let clash = listed[..i]
+            .iter()
+            .find(|other| crate::pipeline::lamlet::camel(other) == binding);
+        if binding == "key" || clash.is_some() {
+            return Err(fail(format!(
+                "optional import `{optional}`: its Lamlet binding `{binding}` is taken (by `key` or another optional import)"
+            )));
+        }
     }
     Ok(listed
         .into_iter()
@@ -922,13 +949,19 @@ unsafe extern "C" fn lookup(library: *const c_void, name: RlStr) -> *const c_voi
 
 /// Opens `package`'s library and negotiates with it, handing it the
 /// libraries of its `imports` and the names of its unavailable dependencies
-/// and optional imports (`dropped`: those whose library is not active):
-/// the handles it registers, the dependencies it waits for, or why it cannot
-/// be used. The library stays loaded for the rest of the run (its handles are
-/// `'static`).
+/// and optional imports (`dropped`: those whose library is not active), in
+/// the manifest's order: the handles it registers, the dependencies it waits
+/// for, or why it cannot be used. An active library stays loaded for the rest
+/// of the run (its handles are `'static`); any other is closed.
 pub fn load(package: &Package, imports: &[(&str, &Handles)], dropped: &[&str]) -> Status<Handles> {
-    let mut unavailable: Vec<&str> = package.unavailable().collect();
-    unavailable.extend(dropped);
+    // In the manifest's order: the dependencies, then the optional imports, each unavailable or dropped.
+    let unavailable: Vec<&str> = package
+        .dependencies
+        .iter()
+        .chain(&package.optional_imports)
+        .filter(|d| !d.available || dropped.contains(&d.name.as_str()))
+        .map(|d| d.name.as_str())
+        .collect();
     let Some((name, symbol)) = &package.library else {
         return Status::Active {
             opened: Handles::default(),
@@ -949,7 +982,7 @@ pub fn load(package: &Package, imports: &[(&str, &Handles)], dropped: &[&str]) -
     // SAFETY: a package's library is Render Lab code that links this lab; its
     // initialisers do nothing else.
     let library = match unsafe { libloading::Library::new(&path) } {
-        Ok(library) => &*Box::leak(Box::new(library)),
+        Ok(library) => library,
         Err(e) => return fail(format!("{e} (rebuild it against this lab)")),
     };
     // SAFETY: the manifest names the function's symbol; its type is the negotiation's.
@@ -988,7 +1021,8 @@ pub fn load(package: &Package, imports: &[(&str, &Handles)], dropped: &[&str]) -
         }
         Err(e) => return fail(format!("negotiation `{symbol}`: {e}")),
     };
-    handles.library = Some(library);
+    // Only an active library stays loaded: its handles are `'static`.
+    handles.library = Some(&*Box::leak(Box::new(library)));
     handles.resolved = lookups
         .into_iter()
         .flat_map(|l| {
@@ -1006,8 +1040,28 @@ pub fn load(package: &Package, imports: &[(&str, &Handles)], dropped: &[&str]) -
 }
 
 /// The full key a reference in `package`'s content names: its own key, or a
-/// key an imported package (one of `imported`) exports.
+/// key an imported package (one of `imported`) exports. An optional import's
+/// keys are named only from a Lamlet collection (`resolve_optional`).
 pub fn resolve(package: &Package, imported: &[Package], reference: &str) -> Result<String, String> {
+    resolve_in(package, imported, reference, false)
+}
+
+/// `resolve`, also naming a key of an available optional import: a Lamlet collection's references (the collection
+/// reader keeps a TOML collection's to `resolve`'s, src/pipeline/mod.rs).
+pub fn resolve_optional(
+    package: &Package,
+    imported: &[Package],
+    reference: &str,
+) -> Result<String, String> {
+    resolve_in(package, imported, reference, true)
+}
+
+fn resolve_in(
+    package: &Package,
+    imported: &[Package],
+    reference: &str,
+    optional_allowed: bool,
+) -> Result<String, String> {
     let Some((name, key)) = reference.split_once('.') else {
         return Ok(format!("{}.{reference}", package.name));
     };
@@ -1021,6 +1075,11 @@ pub fn resolve(package: &Package, imported: &[Package], reference: &str) -> Resu
             None => {
                 return Err(format!(
                     "`{reference}` names the package `{name}`, which `import` does not list"
+                ));
+            }
+            Some(_) if !optional_allowed => {
+                return Err(format!(
+                    "`{reference}` names the optional import `{name}`: only a Lamlet collection names its keys"
                 ));
             }
             Some(o) if !o.available => {

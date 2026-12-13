@@ -188,8 +188,10 @@ fn valid_id(id: &str) -> bool {
 /// Reads one collection of the package `package` (in `package_dir`), in
 /// `form`: its ids become full keys, and `resolve` turns its references into
 /// full keys. A source must be inside its package. A Lamlet collection is
-/// evaluated with `optional`, the package's optional imports; a built one's
-/// conditional resources mount only when its `.lam` selects them again.
+/// evaluated with `optional`, the package's optional imports, and only it may
+/// name their keys (`resolve` accepts them; a TOML collection's references
+/// may not); a built one's conditional resources mount only when its `.lam`
+/// selects them again.
 pub fn read_collection(
     root: &Path,
     package_dir: &Path,
@@ -208,6 +210,18 @@ pub fn read_collection(
     };
     let document = toml_edit::Document::parse(text).map_err(|e| fail(format!("parse: {e}")))?;
     let dir = path.parent().unwrap();
+    // A TOML collection's references (and a built one's, but for what came from a `.lam`) name no optional import.
+    let plain = |reference: &str| match reference.split_once('.') {
+        Some((import, _)) if optional.iter().any(|o| o.name == import) => Err(format!(
+            "`{reference}` names the optional import `{import}`: only a Lamlet collection names its keys"
+        )),
+        _ => resolve(reference),
+    };
+    let own: &dyn Fn(&str) -> Result<String, String> = if lamlet::is_lamlet(path) {
+        resolve
+    } else {
+        &plain
+    };
     for (key, _) in document.as_table() {
         let lamlet = key == "lamlet" && form == Form::Built;
         if key != "resource" && key != "shader" && !lamlet {
@@ -232,7 +246,7 @@ pub fn read_collection(
             .ok_or_else(|| fail("`shader` is a list of `[[shader]]` tables".into()))?;
         for table in tables {
             out.shaders
-                .push(read_shader(table, (package, &name), resolve, &fail)?);
+                .push(read_shader(table, (package, &name), own, &fail)?);
         }
     }
     let Some(resources) = document.get("resource").filter(|r| !is_empty_list(r)) else {
@@ -242,8 +256,10 @@ pub fn read_collection(
         .as_array_of_tables()
         .ok_or_else(|| fail("`resource` is a list of `[[resource]]` tables".into()))?;
     for table in tables {
-        // A built conditional resource mounts only when its `.lam` selects it.
-        if form == Form::Built && table.get("conditional").and_then(|c| c.as_bool()) == Some(true) {
+        // A built conditional resource came from a `.lam`, and mounts only when it selects it.
+        let conditional =
+            form == Form::Built && table.get("conditional").and_then(|c| c.as_bool()) == Some(true);
+        if conditional {
             let id = table.get("id").and_then(|i| i.as_str()).unwrap_or_default();
             let full = format!("{package}.{id}");
             if !selected
@@ -260,7 +276,11 @@ pub fn read_collection(
             package,
             name: &name,
             form,
-            resolve,
+            resolve: if conditional {
+                resolve
+            } else {
+                own
+            },
         };
         out.resources.push(read_resource(table, &reading, &fail)?);
     }
@@ -598,6 +618,17 @@ fn source_path(
 }
 
 impl Declaration {
+    /// Whether it declares the same resource as `other`: its id, kind, source, parameters, license, and flags.
+    pub fn same_as(&self, other: &Declaration) -> bool {
+        self.id == other.id
+            && self.kind.name == other.kind.name
+            && self.local == other.local
+            && self.params.0 == other.params.0
+            && self.license == other.license
+            && (self.overridable, &self.overrides, self.built)
+                == (other.overridable, &other.overrides, other.built)
+    }
+
     /// Its key in its package (its full key without the package).
     pub fn key(&self) -> &str {
         self.id.split_once('.').map(|(_, k)| k).unwrap_or(&self.id)

@@ -25,8 +25,11 @@ pub enum Why {
     Refused,
     /// It closes an import cycle: the cycle's path, from the waiting package round to it again.
     Cycle(Vec<String>),
-    /// A dependency (`[[dependency]]`) the package's library cannot do without (src/plugin.rs).
+    /// A dependency or optional import, unavailable, that the package's library cannot do without (src/plugin.rs).
     Required,
+    /// It could not be used when the package was cooked: the built package holds its manifest alone until it is
+    /// cooked again (src/cook.rs `waits-on`).
+    Unbuilt,
 }
 
 /// A package another needs and cannot have, and why.
@@ -45,11 +48,12 @@ impl Missing {
             Why::Waiting => format!("`{name}` waits"),
             Why::Refused => format!("`{name}` was refused"),
             Why::Cycle(path) => format!("`{name}` closes an import cycle: {}", path.join(" -> ")),
-            Why::Required => format!("`{name}` is not installed, and its library needs it"),
+            Why::Required => format!("`{name}` is not available, and its library needs it"),
+            Why::Unbuilt => format!("`{name}` could not be used when it was built: build it again"),
         }
     }
 
-    /// The reason's word in JSON: `not-installed`, `waiting`, `refused`, or `cycle`.
+    /// The reason's word in JSON: `not-installed`, `waiting`, `refused`, `cycle`, `required`, or `unbuilt`.
     pub fn word(&self) -> &'static str {
         match self.why {
             Why::NotInstalled => "not-installed",
@@ -57,6 +61,7 @@ impl Missing {
             Why::Refused => "refused",
             Why::Cycle(_) => "cycle",
             Why::Required => "required",
+            Why::Unbuilt => "unbuilt",
         }
     }
 }
@@ -143,16 +148,32 @@ fn resolve_all(mut pending: Vec<Gathered>, refused: Refusals) -> Scan {
             continue;
         };
         let (mut package, references) = pending.remove(i);
-        for optional in &mut package.optional_imports {
-            optional.available = decided.get(&optional.name) == Some(&State::Active);
-        }
+        set_optional_availability(&mut package, &decided);
         let mut missing = unavailable(&package, &decided, &pending);
+        // A manifest-only build waits on what it missed when it was cooked, until it is cooked again.
+        for name in &package.waits_on {
+            if !missing.iter().any(|m| &m.name == name) {
+                missing.push(Missing {
+                    name: name.clone(),
+                    why: Why::Unbuilt,
+                });
+            }
+        }
         missing.extend(unavailable_dependencies(&package, &decided));
         let name = package.name.clone();
         let state = take(package, &references, missing, &mut scan);
         decided.insert(name, state);
     }
     scan
+}
+
+/// Marks each optional import of `package` available when it was decided active (and the package, if built, was
+/// cooked with it).
+fn set_optional_availability(package: &mut Package, decided: &BTreeMap<String, State>) {
+    for optional in &mut package.optional_imports {
+        optional.available = decided.get(&optional.name) == Some(&State::Active)
+            && !package.cooked_without.contains(&optional.name);
+    }
 }
 
 /// The imports of `package` it cannot have, among those decided or not installed (a pending one is neither).
@@ -251,43 +272,114 @@ fn resolve_references(
     fields::resolve_fields(package, active)
 }
 
-/// Takes the packages of one cycle among `pending` (none of which has all its imports decided): each waits on the
-/// next, with the cycle's path from it, and on any other import already unavailable.
+/// Takes the packages of one cyclic component among `pending` (none of which has all its imports decided): every
+/// package on a cycle through the first cycle found, each waiting on the next of its shortest path round to itself,
+/// with that path, and on any other import already unavailable.
 fn wait_on_cycle(
     pending: &mut Vec<Gathered>,
     decided: &mut BTreeMap<String, State>,
     scan: &mut Scan,
 ) {
-    let path: Vec<String> = cycle(pending.iter().map(|(p, _)| p))
-        .into_iter()
-        .map(String::from)
-        .collect();
-    let members = &path[..path.len() - 1];
+    let packages: Vec<&Package> = pending.iter().map(|(p, _)| p).collect();
+    let start = cycle(packages.iter().copied())[0].to_string();
+    let members = component(&packages, &start);
     // What each misses, while every member is still pending (so another member is not counted twice).
     let mut taken = Vec::new();
-    for (j, name) in members.iter().enumerate() {
-        let Some((package, _)) = pending.iter().find(|(p, _)| &p.name == name) else {
-            continue;
-        };
-        // Its path starts at it and comes round to it again.
-        let mut round: Vec<String> = members[j..].iter().chain(&members[..j]).cloned().collect();
-        round.push(name.clone());
+    for package in packages.iter().filter(|p| members.contains(&p.name)) {
+        let round = round_trip(&packages, &members, &package.name);
         let next = Missing {
             name: round[1].clone(),
             why: Why::Cycle(round),
         };
         let mut missing = vec![next];
         missing.extend(unavailable(package, decided, pending));
-        taken.push((name, missing));
+        taken.push((package.name.clone(), missing));
     }
     for (name, missing) in taken {
-        let Some(i) = pending.iter().position(|(p, _)| &p.name == name) else {
+        let Some(i) = pending.iter().position(|(p, _)| p.name == name) else {
             continue;
         };
-        let (package, _) = pending.remove(i);
-        decided.insert(name.clone(), State::Waiting);
+        let (mut package, _) = pending.remove(i);
+        set_optional_availability(&mut package, decided);
+        decided.insert(name, State::Waiting);
         scan.waiting.push((package, missing));
     }
+}
+
+/// The pending packages `name` orders after (its imports and installed optional imports among `packages`).
+fn successors<'a>(packages: &[&'a Package], name: &str) -> Vec<&'a str> {
+    let Some(package) = packages.iter().find(|p| p.name == name) else {
+        return Vec::new();
+    };
+    package
+        .orders()
+        .filter_map(|o| packages.iter().find(|p| &p.name == o))
+        .map(|p| p.name.as_str())
+        .collect()
+}
+
+/// The names reachable from `start` through `edges` (`start` itself only when a path comes back to it).
+fn reachable<'a>(start: &str, edges: &dyn Fn(&str) -> Vec<&'a str>) -> Vec<String> {
+    let mut seen: Vec<String> = Vec::new();
+    let mut queue: Vec<String> = edges(start).into_iter().map(String::from).collect();
+    while let Some(name) = queue.pop() {
+        if seen.contains(&name) {
+            continue;
+        }
+        queue.extend(edges(&name).into_iter().map(String::from));
+        seen.push(name);
+    }
+    seen
+}
+
+/// The strongly connected component of `start` among `packages`: the names it reaches that reach it back.
+fn component(packages: &[&Package], start: &str) -> Vec<String> {
+    let forward = reachable(start, &|n| successors(packages, n));
+    forward
+        .into_iter()
+        .filter(|n| {
+            n == start
+                || reachable(n, &|m| successors(packages, m))
+                    .iter()
+                    .any(|r| r == start)
+        })
+        .collect()
+}
+
+/// The shortest path from `name` round to itself through `members`: its names, `name` first and last.
+fn round_trip(packages: &[&Package], members: &[String], name: &str) -> Vec<String> {
+    // A breadth-first search from `name`, each member reached with the member it came from.
+    let mut came_from: Vec<(String, String)> = Vec::new();
+    let mut frontier = vec![name.to_string()];
+    while !frontier.is_empty() {
+        let mut next = Vec::new();
+        for from in &frontier {
+            for to in successors(packages, from) {
+                let known = came_from.iter().any(|(n, _)| n == to);
+                if !members.iter().any(|m| m == to) || known {
+                    continue;
+                }
+                came_from.push((to.to_string(), from.clone()));
+                next.push(to.to_string());
+            }
+        }
+        if came_from.iter().any(|(n, _)| n == name) {
+            break;
+        }
+        frontier = next;
+    }
+    let mut path = vec![name.to_string()];
+    let mut at = name.to_string();
+    // Back from `name`'s arrival to its start.
+    while let Some((_, from)) = came_from.iter().find(|(n, _)| *n == at) {
+        path.push(from.clone());
+        if from == name {
+            break;
+        }
+        at = from.clone();
+    }
+    path.reverse();
+    path
 }
 
 /// A cycle among `pending` packages (through imports and installed optional imports), none of which has all its
@@ -312,6 +404,7 @@ fn cycle<'a>(pending: impl Iterator<Item = &'a Package> + Clone) -> Vec<&'a str>
 
 #[cfg(test)]
 mod tests {
+    use super::super::resolve_optional;
     use super::super::tests::{directory, manifest};
     use super::*;
 
@@ -481,8 +574,10 @@ mod tests {
             .map(|o| (o.name.as_str(), o.available))
             .collect();
         assert_eq!(available, [("b", true), ("x", false), ("w", false)]);
-        assert_eq!(resolve(a, &scan.active, "b.k").unwrap(), "b.k");
-        let absent = resolve(a, &scan.active, "x.k").unwrap_err();
+        assert_eq!(resolve_optional(a, &scan.active, "b.k").unwrap(), "b.k");
+        let plain = resolve(a, &scan.active, "b.k").unwrap_err();
+        assert!(plain.contains("only a Lamlet collection"), "{plain}");
+        let absent = resolve_optional(a, &scan.active, "x.k").unwrap_err();
         assert!(
             absent.contains("optional import `x`, which is not available"),
             "{absent}"
@@ -496,6 +591,70 @@ mod tests {
             "{}",
             scan.refused[0].1
         );
+    }
+
+    #[test]
+    fn every_package_of_overlapping_optional_cycles_waits() {
+        let optional = |names: &str| format!("optional-import = [{names}]\n");
+        for order in ["\"b\", \"c\"", "\"c\", \"b\""] {
+            let dir = directory(
+                "overlapping",
+                &[
+                    ("a", &(manifest("a", "", "") + &optional(order))),
+                    ("b", &(manifest("b", "", "") + &optional("\"a\""))),
+                    ("c", &(manifest("c", "", "") + &optional("\"a\""))),
+                    // Outside the cycles, a package with a waiting optional import still loads.
+                    ("d", &(manifest("d", "", "") + &optional("\"a\""))),
+                ],
+            );
+            let scan = scan(&dir, &dir).unwrap();
+            assert_eq!(names(&scan.active), ["d"], "{order}");
+            let mut waiting: Vec<&str> =
+                scan.waiting.iter().map(|(p, _)| p.name.as_str()).collect();
+            waiting.sort();
+            assert_eq!(waiting, ["a", "b", "c"], "{order}");
+            let c = &scan.waiting.iter().find(|(p, _)| p.name == "c").unwrap().1;
+            assert_eq!(
+                c[0].why,
+                Why::Cycle(vec!["c".into(), "a".into(), "c".into()])
+            );
+        }
+    }
+
+    #[test]
+    fn a_manifest_only_build_waits_until_it_is_cooked_again() {
+        // `a` was cooked while `b` was missing; `b` is installed beside it now.
+        let dir = directory(
+            "waits-on",
+            &[
+                (
+                    "a",
+                    &(manifest("a", "\"b\"", "\"k\"") + "waits-on = [\"b\"]\n"),
+                ),
+                ("b", &manifest("b", "", "")),
+            ],
+        );
+        let scan = scan(&dir, &dir).unwrap();
+        assert_eq!(names(&scan.active), ["b"]);
+        assert_eq!(waiting(&scan), [("a", vec![missing("b", Why::Unbuilt)])]);
+    }
+
+    #[test]
+    fn a_cycle_member_records_its_active_optional_import() {
+        let dir = directory(
+            "cycle-optional",
+            &[
+                (
+                    "a",
+                    &(manifest("a", "\"c\"", "") + "optional-import = [\"b\"]\n"),
+                ),
+                ("b", &manifest("b", "", "")),
+                ("c", &manifest("c", "\"a\"", "")),
+            ],
+        );
+        let scan = scan(&dir, &dir).unwrap();
+        let a = &scan.waiting.iter().find(|(p, _)| p.name == "a").unwrap().0;
+        assert!(a.optional_imports[0].available);
     }
 
     #[test]

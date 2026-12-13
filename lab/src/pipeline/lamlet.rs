@@ -5,10 +5,11 @@
 //! is available and `none` otherwise, and `{key p "wgsl/x"}`, the full key of `p`'s key. So a collection names an
 //! optional import's keys only where it has it.
 //!
-//! The cook evaluates it with the checkout's packages and builds what it lists, marked `conditional` in the built
-//! collection, which also lists the `.lam` (linked into the built package) in `lamlet`. The loader evaluates the
-//! built `.lam` again with the packages it found (`select`): a conditional resource mounts only when that evaluation
-//! lists it, and the `.lam`'s shaders are that evaluation's.
+//! The cook evaluates it for every choice of the optional imports the checkout has (src/cook.rs `read_lamlet`; an id
+//! names one resource in all of them) and builds what any lists, marked `conditional` in the built collection,
+//! which also lists the `.lam` (linked into the built package) in `lamlet`; the built manifest's `cooked-without`
+//! keeps the others unavailable. The loader evaluates the built `.lam` again with the packages it found (`select`):
+//! a conditional resource mounts only when that evaluation lists it, and the `.lam`'s shaders are that evaluation's.
 
 use super::{ShaderDeclaration, read_shader, valid_id};
 use crate::packages::Dependency;
@@ -31,7 +32,7 @@ pub fn is_lamlet(path: &Path) -> bool {
 }
 
 /// A package's name in camel case: `godot_voxelgi` is `godotVoxelgi`.
-fn camel(name: &str) -> String {
+pub fn camel(name: &str) -> String {
     let mut out = String::new();
     for (i, word) in name.split('_').enumerate() {
         let mut chars = word.chars();

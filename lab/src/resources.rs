@@ -304,7 +304,8 @@ fn read_collections(
     let mut shaders: Vec<ShaderDeclaration> = Vec::new();
     let mut overrides: Vec<Declaration> = Vec::new();
     for (i, package) in packages.iter().enumerate() {
-        let resolve = |reference: &str| packages::resolve(package, &packages[..i], reference);
+        let resolve =
+            |reference: &str| packages::resolve_optional(package, &packages[..i], reference);
         for collection in &package.collections {
             let read = pipeline::read_collection(
                 root,

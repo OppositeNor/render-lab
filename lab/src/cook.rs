@@ -266,23 +266,26 @@ struct Sources {
 /// Reads `package`'s collections, after the packages it imports, `imported`; a Lamlet one evaluated with the
 /// checkout's packages.
 fn read_sources(root: &Path, package: &Package, imported: &[Package]) -> Result<Sources, String> {
-    let resolve = |reference: &str| packages::resolve(package, imported, reference);
+    let resolve = |reference: &str| packages::resolve_optional(package, imported, reference);
     let mut sources = Sources {
         resources: Vec::new(),
         shaders: Vec::new(),
         lamlets: Lamlets::default(),
     };
     for collection in &package.collections {
-        let read = pipeline::read_collection(
-            root,
-            &package.dir,
-            collection,
-            (&package.name, &package.optional_imports),
-            Form::Source,
-            &resolve,
-        )
-        .map_err(|e| e.to_string())?;
         let lamlet = pipeline::lamlet::is_lamlet(collection);
+        let read = if lamlet {
+            read_lamlet(root, package, collection, &resolve)?
+        } else {
+            pipeline::read_collection(
+                root,
+                &package.dir,
+                collection,
+                (&package.name, &package.optional_imports),
+                Form::Source,
+                &resolve,
+            )?
+        };
         if lamlet {
             let local = format!(
                 "collections/{}",
@@ -307,6 +310,57 @@ fn read_sources(root: &Path, package: &Package, imported: &[Package]) -> Result<
         }
     }
     Ok(sources)
+}
+
+/// The most optional imports a Lamlet collection is evaluated over (it is evaluated for each choice of them).
+const MOST_OPTIONAL: usize = 8;
+
+/// A Lamlet collection's resources over every choice of the optional imports available here (each `some` or
+/// `none`), so the built package holds whatever the loader selects with fewer; an id names one resource in all.
+fn read_lamlet(
+    root: &Path,
+    package: &Package,
+    collection: &Path,
+    resolve: &dyn Fn(&str) -> Result<String, String>,
+) -> Result<pipeline::Collection, String> {
+    let available: Vec<usize> = (0..package.optional_imports.len())
+        .filter(|&i| package.optional_imports[i].available)
+        .collect();
+    if available.len() > MOST_OPTIONAL {
+        return Err(format!(
+            "packages: {}: a Lamlet collection is evaluated for at most {MOST_OPTIONAL} available optional imports",
+            package.manifest
+        ));
+    }
+    let mut out = pipeline::Collection::default();
+    // Every choice, all of them first: bit `b` of `choice` keeps the `b`th available one.
+    for choice in (0..1usize << available.len()).rev() {
+        let mut optional = package.optional_imports.clone();
+        for (b, &i) in available.iter().enumerate() {
+            optional[i].available = choice & (1 << b) != 0;
+        }
+        let read = pipeline::read_collection(
+            root,
+            &package.dir,
+            collection,
+            (&package.name, &optional),
+            Form::Source,
+            resolve,
+        )?;
+        for decl in read.resources {
+            match out.resources.iter().find(|r| r.id == decl.id) {
+                Some(other) if !other.same_as(&decl) => {
+                    return Err(format!(
+                        "resources: {}: `{}` names another resource when the optional imports differ (an id names one resource)",
+                        decl.manifest, decl.id
+                    ));
+                }
+                Some(_) => {}
+                None => out.resources.push(decl),
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// Each resource produced into `out` (kept when its stamp and output are the last build's), and the built
@@ -441,6 +495,20 @@ fn manifest_head(manifest: &mut String, package: &Package) {
             .map(|o| o.name.clone())
             .collect();
         writeln!(manifest, "optional-import = {}", list(&names)).unwrap();
+        // Those it was cooked without: its Lamlet collections' resources for them were not built.
+        let lamlet = package
+            .collections
+            .iter()
+            .any(|c| pipeline::lamlet::is_lamlet(c));
+        let without: Vec<String> = package
+            .optional_imports
+            .iter()
+            .filter(|o| lamlet && !o.available)
+            .map(|o| o.name.clone())
+            .collect();
+        if !without.is_empty() {
+            writeln!(manifest, "cooked-without = {}", list(&without)).unwrap();
+        }
     }
     if let Some((library, negotiate)) = &package.library {
         writeln!(
@@ -468,12 +536,15 @@ fn manifest_head(manifest: &mut String, package: &Package) {
 
 /// The built manifest of a source package that waits: its top-level keys and where it was cooked from, with nothing
 /// it provides, so the loader lists it as waiting and mounts none of its content.
-fn waiting_manifest(package: &Package, source: &str) -> String {
+fn waiting_manifest(package: &Package, missing: &[packages::Missing], source: &str) -> String {
     let mut manifest = format!(
         "# Built from {source}, which waits on its imports; rebuilt when it changes. Do not edit.\n"
     );
     manifest_head(&mut manifest, package);
     writeln!(manifest, "cooked-from = {}", quote(source)).unwrap();
+    // What it missed, so the loader keeps it waiting even where those packages are installed beside it.
+    let names: Vec<String> = missing.iter().map(|m| m.name.clone()).collect();
+    writeln!(manifest, "waits-on = {}", list(&names)).unwrap();
     write_dependencies(&mut manifest, package);
     manifest
 }
@@ -571,7 +642,7 @@ pub fn cook(root: &Path, source_dir: &Path, out_dir: &Path) -> Result<Report, St
         )?;
     }
     for (package, missing) in &sources.waiting {
-        build_waiting(package, &out_dir.join(&package.name))?;
+        build_waiting(package, missing, &out_dir.join(&package.name))?;
         report.waiting.push((package.name.clone(), missing.clone()));
     }
     report.refused.clone_from(&sources.refused);
@@ -596,7 +667,11 @@ pub fn cook(root: &Path, source_dir: &Path, out_dir: &Path) -> Result<Report, St
 
 /// Builds a source package that waits into `out` as its manifest alone, replacing what an earlier build put there
 /// (none of its content may mount); a build that already is that manifest alone is kept.
-fn build_waiting(package: &Package, out: &Path) -> Result<(), String> {
+fn build_waiting(
+    package: &Package,
+    missing: &[packages::Missing],
+    out: &Path,
+) -> Result<(), String> {
     let source = fs::canonicalize(&package.dir)
         .map_err(|e| format!("packages: {}: {e}", package.dir.display()))?
         .to_string_lossy()
@@ -607,7 +682,7 @@ fn build_waiting(package: &Package, out: &Path) -> Result<(), String> {
             out.display()
         ));
     }
-    let manifest = waiting_manifest(package, &source);
+    let manifest = waiting_manifest(package, missing, &source);
     let mut present = Vec::new();
     files(out, out, &mut present);
     let current = fs::read_to_string(out.join("manifest.toml")).ok();
@@ -664,14 +739,17 @@ mod tests {
         }
     }
 
-    /// `p`'s built collection read with `q` available or not: its resources' keys and its shaders' parts.
+    /// `p`'s built collection read with `q` available or not (as the scan found it, for None): its resources' keys
+    /// and its shaders' parts.
     fn read_built(
         dir: &Path,
-        q_available: bool,
+        q_available: Option<bool>,
     ) -> Result<(Vec<String>, Vec<Vec<String>>), String> {
         let scan = packages::scan(dir, &dir.join("out")).unwrap();
         let mut p = scan.active.into_iter().find(|p| p.name == "p").unwrap();
-        p.optional_imports[0].available = q_available;
+        if let Some(available) = q_available {
+            p.optional_imports[0].available = available;
+        }
         let resolve = |r: &str| {
             Ok(match r.split_once('.') {
                 Some(_) => r.to_string(),
@@ -708,18 +786,56 @@ mod tests {
         );
         assert!(dir.join("out/p/collections/resources.lam").is_file());
         // With `q`, its comparison and shader; without it, only its own resource.
-        let (ids, parts) = read_built(&dir, true).unwrap();
+        let (ids, parts) = read_built(&dir, Some(true)).unwrap();
         assert_eq!(ids, ["p.wgsl/own", "p.wgsl/compare"]);
         assert_eq!(parts, [vec!["q.wgsl/x", "p.wgsl/compare"]]);
-        assert_eq!(
-            read_built(&dir, false).unwrap(),
-            (vec!["p.wgsl/own".to_string()], vec![])
-        );
-        // Cooked without `q`, a load that has it asks for a cook.
+        let own = (vec!["p.wgsl/own".to_string()], vec![]);
+        assert_eq!(read_built(&dir, Some(false)).unwrap(), own);
+        // Cooked without `q`, it stays without `q` when `q` is installed beside it, so it selects nothing unbuilt.
+        let saved = dir.join("q-built");
+        copy_dir(&dir.join("out/q"), &saved);
         sources(&dir, false);
+        fs::create_dir_all(dir.join("out")).unwrap();
         cook(&dir, &dir.join("src"), &dir.join("out")).unwrap();
-        let error = read_built(&dir, true).unwrap_err();
+        copy_dir(&saved, &dir.join("out/q"));
+        assert_eq!(read_built(&dir, None).unwrap(), own);
+        // A load that is told otherwise asks for a cook.
+        let error = read_built(&dir, Some(true)).unwrap_err();
         assert!(error.contains("`p.wgsl/compare` was not built"), "{error}");
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_id_names_one_resource_whatever_the_optional_imports() {
+        let dir =
+            std::env::temp_dir().join(format!("render-lab-cook-same-id-{}", std::process::id()));
+        sources(&dir, true);
+        // The same id from another source when `q` is missing.
+        fs::write(
+            dir.join("src/p/resources.lam"),
+            "P's resources.\n\n$[Import* std]\n$[Import* render_lab_imports]\n\n\
+             $[# _with [% {' {. id \"wgsl/impl\" kind \"file\" source \"compare.wgsl\" license \"MIT\"}}]]\n\
+             $[# _without [% {' {. id \"wgsl/impl\" kind \"file\" source \"own.wgsl\" license \"MIT\"}}]]\n\
+             $[# collection [% {. resource {caseOption q {^ {} _without} {^ {v} _with}} shader {'}}]]\n",
+        )
+        .unwrap();
+        let error = cook(&dir, &dir.join("src"), &dir.join("out"))
+            .err()
+            .unwrap();
+        assert!(
+            error.contains("`p.wgsl/impl` names another resource"),
+            "{error}"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Copies the files of `from` (links followed) into `to`.
+    fn copy_dir(from: &Path, to: &Path) {
+        let mut files = Vec::new();
+        super::files(from, from, &mut files);
+        for file in files {
+            fs::create_dir_all(to.join(&file).parent().unwrap()).unwrap();
+            fs::copy(from.join(&file), to.join(&file)).unwrap();
+        }
     }
 }

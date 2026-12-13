@@ -66,6 +66,7 @@ fn reason(missing: &Missing) -> String {
             args!(name = name, path = path.join(" → ")),
         ),
         Why::Required => tr_with("packages-missing_required", args!(name = name)),
+        Why::Unbuilt => tr_with("packages-missing_unbuilt", args!(name = name)),
     }
 }
 

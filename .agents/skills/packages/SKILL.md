@@ -120,7 +120,9 @@ package's shaders still validate in its build (the lab validates with the ray-qu
   **refused** (named by its directory); a package whose import is not installed, waits, or was refused, that imports
   itself, or that is part of an import cycle **waits**, with the reason; a package whose demo or field reference does
   not resolve is refused. The rest are **active**, and the rest still load either way. Only active packages are
-  mounted; cook builds a waiting source package as its manifest alone. `render-lab packages` and the homepage's
+  mounted; cook builds a waiting source package as its manifest alone, with `waits-on` naming what it missed, so it
+  keeps waiting where those packages are installed beside it until it is cooked again. A cyclic component (through
+  imports and installed optional imports) waits whole. `render-lab packages` and the homepage's
   Packages page list every package with its status.
 - A **`[[dependency]]`** names a package it can use when it is installed (its `name`, and its `url` if published:
   `https`, `{version}` the lab's version). Unlike an import, it orders nothing and gives no access to keys, so a
@@ -132,7 +134,7 @@ package's shaders still validate in its build (the lab validates with the ray-qu
   exported keys, from a Lamlet collection's `some` branch (section 3), and its library is handed the optional
   import's library (`optional imports [..]`, section 5). Unavailable (not installed, waiting, refused, or its library
   not active), it is a missing name in the negotiation, and the package still loads. It may not also be an import or
-  a dependency, or the package itself.
+  a dependency, or the package itself, and no two may make the same Lamlet binding (`a1`, `a_1`; or `key`).
 - `description-text` is a key of the package's own text tables (both languages), shown on the Packages page. Without
   one, a series package shows its first series' summary and a narration package a line of the lab's.
 - Every `export` must name a resource, shader, or field the package declares.
@@ -211,10 +213,13 @@ parts = ["render_lab.shader/scene", "wgsl/my-shading"]
   $[# collection [% {. resource _own shader {caseOption otherFeature {^ {} {'}} _compare}}]]
   ```
 
-  The cook evaluates it with the checkout's packages and builds what it lists (marked `conditional` in the built
-  collection, the `.lam` kept in the built package's `collections/`); the loader evaluates it again with the packages
-  it found, and mounts only what it lists then (a resource it lists that was not built asks for a cook). The build's
-  shader check skips it; the run time validates its shaders as it composes them.
+  The cook evaluates it for every choice of the optional imports the checkout has (each `some` or `none`, at most 8
+  of them) and builds what any choice lists (marked `conditional` in the built collection, the `.lam` kept in the
+  built package's `collections/`); an id must name the same resource in every choice. The built manifest's
+  `cooked-without` lists the optional imports the checkout lacked, which stay unavailable to the package until it is
+  cooked again, so the loader, evaluating it again with the packages it found, only selects what was built. Only a
+  Lamlet collection names an optional import's keys; a TOML collection's references may not. The build's shader check
+  skips it, and any shader with a part only it could declare; the run time validates them as it composes them.
 - **Overrides.** A resource marked `overridable = true` (and exported) may be replaced, for everyone, by a resource of
   a package that imports it: `override = "<package>.<key>"`. Two packages may not override the same key.
 - **Tool outputs.** `built = true` marks a file (or directory) a tool writes into the source package
@@ -392,6 +397,9 @@ instead of `packages/` beside the binary.
 | `` `p.k`: the package `p` does not export `k` `` | add `k` to `p`'s `export`, or name another key |
 | `` names the package `p`, which `import` does not list `` | add `p` to `import` (or `optional-import`) |
 | `` names the optional import `p`, which is not available `` | a key of an optional import outside a Lamlet collection's `some` branch |
+| `` names the optional import `p`: only a Lamlet collection names its keys `` | a TOML collection, demo, or field names an optional import's key: move it into a `.lam` collection |
+| `` `…` names another resource when the optional imports differ `` | a Lamlet collection gives one id two resources: give each its own id |
+| `` waits: `x` could not be used when it was built `` | a manifest-only build (its source waited at cook time): cook it again with `x` usable |
 | `` `…` was not built (the package was cooked without an optional import it needs …) `` | cook the package again with that package installed |
 | `exports `k`, which it does not declare` | a typo in `export`, or a missing resource |
 | `` overrides `…`, which is not `overridable` `` / `is overridden by … and …` | the override rules (section 3) |

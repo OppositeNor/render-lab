@@ -59,6 +59,8 @@ struct Manifests {
     /// package's `build/`), which may not exist yet.
     built: BTreeMap<String, PathBuf>,
     shaders: BTreeMap<String, Vec<String>>,
+    /// The packages with a Lamlet collection, whose resources only the run time knows.
+    lamlet: std::collections::BTreeSet<String>,
 }
 
 /// A package: its name, directory, and collections.
@@ -138,6 +140,7 @@ fn read_collection(
 ) {
     println!("cargo:rerun-if-changed={}", path.display());
     if path.extension().is_some_and(|e| e == "lam") {
+        out.lamlet.insert(package.to_string());
         return;
     }
     let text = fs::read_to_string(path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
@@ -191,7 +194,8 @@ fn read_collection(
 }
 
 /// A shader's files, in order; false when a part is a built resource not
-/// written yet (the lab writes the generated ones when it first runs).
+/// written yet (the lab writes the generated ones when it first runs), or an
+/// unknown key of a package with a Lamlet collection (the run time checks it).
 fn shader_files(manifests: &Manifests, id: &str, out: &mut Vec<PathBuf>) -> bool {
     for part in &manifests.shaders[id] {
         // A part is another shader (its files, in place), a built resource (once written), or a source file.
@@ -204,14 +208,15 @@ fn shader_files(manifests: &Manifests, id: &str, out: &mut Vec<PathBuf>) -> bool
                 return false;
             }
             out.push(built.clone());
+        } else if let Some(source) = manifests.sources.get(part) {
+            out.push(source.clone());
+        } else if part
+            .split_once('.')
+            .is_some_and(|(p, _)| manifests.lamlet.contains(p))
+        {
+            return false;
         } else {
-            out.push(
-                manifests
-                    .sources
-                    .get(part)
-                    .unwrap_or_else(|| panic!("shader `{id}`: no resource or shader `{part}`"))
-                    .clone(),
-            );
+            panic!("shader `{id}`: no resource or shader `{part}`");
         }
     }
     true
