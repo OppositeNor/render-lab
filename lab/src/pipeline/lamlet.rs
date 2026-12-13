@@ -32,8 +32,8 @@ pub fn is_lamlet(path: &Path) -> bool {
 }
 
 /// The names a binding of `render_lab_imports` may not take: those a collection's `Import* std` brings in (Lamlet's
-/// standard library's own top-level definitions), `std` and `K` (the packages), the collection's own binding, and the
-/// imports package's `Imported` and `key`.
+/// standard library's own top-level definitions), `std` and `K` (the packages), the collection's own binding, the
+/// imports package's `Imported` and `key`, and Lamlet's literals `true` and `false`.
 pub fn taken(name: &str) -> bool {
     static NAMES: std::sync::OnceLock<BTreeSet<String>> = std::sync::OnceLock::new();
     let names = NAMES.get_or_init(|| {
@@ -45,7 +45,7 @@ pub fn taken(name: &str) -> bool {
             .flatten()
             .filter(|n| !n.starts_with('_'))
             .collect();
-        names.extend(["std", "K", BINDING, "Imported", "key"].map(String::from));
+        names.extend(["std", "K", BINDING, "Imported", "key", "true", "false"].map(String::from));
         names
     });
     names.contains(name)

@@ -137,7 +137,7 @@ package's shaders still validate in its build (the lab validates with the ray-qu
   import's library (`optional imports [..]`, section 5). Unavailable (not installed, waiting, refused, or its library
   not active), it is a missing name in the negotiation, and the package still loads. It may not also be an import or
   a dependency, or the package itself; its Lamlet binding starts with a letter (not `9q`), is no name `Import* std`
-  brings in (`std`, `map`) or the imports package's (`key`), and no two may make the same one (`a1`, `a_1`).
+  brings in (`std`, `map`), Lamlet's literals (`true`, `false`), or the imports package's (`key`), and no two may make the same one (`a1`, `a_1`).
 - `description-text` is a key of the package's own text tables (both languages), shown on the Packages page. Without
   one, a series package shows its first series' summary and a narration package a line of the lab's.
 - Every `export` must name a resource, shader, or field the package declares.

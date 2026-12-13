@@ -767,7 +767,7 @@ fn read_optional_imports(
         if !binding.starts_with(|c: char| c.is_ascii_lowercase()) || lamlet_taken(&binding) || clash
         {
             return Err(fail(format!(
-                "optional import `{optional}`: its Lamlet binding `{binding}` starts with a digit or is taken (by Lamlet's std, `key`, or another optional import)"
+                "optional import `{optional}`: its Lamlet binding `{binding}` starts with a digit or is taken (by Lamlet's std or its `true` and `false`, `key`, or another optional import)"
             )));
         }
     }

@@ -768,6 +768,11 @@ mod tests {
                     "d",
                     &(manifest("d", "", "") + "optional-import = [\"map\"]\n"),
                 ),
+                // Lamlet reads `true` and `false` as its literals.
+                (
+                    "e",
+                    &(manifest("e", "", "") + "optional-import = [\"true\"]\n"),
+                ),
             ],
         );
         let scan = scan(&dir, &dir).unwrap();
@@ -782,7 +787,7 @@ mod tests {
             "{}",
             why[1]
         );
-        for (i, name) in [(2, "std"), (3, "map")] {
+        for (i, name) in [(2, "std"), (3, "map"), (4, "true")] {
             assert!(why[i].contains(&format!("binding `{name}`")), "{}", why[i]);
         }
     }

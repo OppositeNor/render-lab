@@ -594,7 +594,8 @@ pub fn try_package_text(package: &str, key: &str) -> Option<&'static str> {
 }
 
 /// `key` of a package whose content is not mounted (one that waits), from its built text tables in the current
-/// locale's chain (the `file` of its built collections' `text/<locale>` resource); None when none has it. Each is
+/// locale's chain (the `file` of its built collections' `text/<locale>` resource, beside its collection), the first
+/// table that reads and has it; None when none does. Each is
 /// read once (its package, key, and locale), the text owned.
 pub fn unmounted_text(package: &crate::packages::Package, key: &str) -> Option<String> {
     type Read = HashMap<(std::path::PathBuf, String, Locale), Option<String>>;
@@ -603,22 +604,31 @@ pub fn unmounted_text(package: &crate::packages::Package, key: &str) -> Option<S
     let entry = (package.dir.clone(), key.to_string(), current());
     let read = read.get_or_insert_with(HashMap::new);
     read.entry(entry)
-        .or_insert_with(|| read_unmounted(package, key))
+        .or_insert_with(|| read_unmounted((&package.name, &package.dir, &package.collections), key))
         .clone()
 }
 
-/// `unmounted_text`, read from the built files.
-fn read_unmounted(package: &crate::packages::Package, key: &str) -> Option<String> {
+/// `unmounted_text`, read from the built files of the package `name` in `dir`, with its built `collections`.
+fn read_unmounted(
+    (name, dir, collections): (&str, &std::path::Path, &[std::path::PathBuf]),
+    key: &str,
+) -> Option<String> {
     let all = Locale::all();
     for locale in current().chain().map(|i| all[i]) {
         let id = format!("text/{}", locale.code().to_lowercase());
-        for collection in &package.collections {
+        for collection in collections {
             let Some(file) = built_file(collection, &id) else {
                 continue;
             };
-            let full = format!("{}.{id}", package.name);
-            let source = std::fs::read_to_string(package.dir.join(file)).ok()?;
-            let (bundle, _) = bundle(&full, &source, locale.code()).ok()?;
+            let full = format!("{name}.{id}");
+            // A table that does not read or parse leaves the key to the next locale's.
+            let beside = collection.parent().unwrap_or(dir);
+            let Ok(source) = std::fs::read_to_string(beside.join(file)) else {
+                continue;
+            };
+            let Ok((bundle, _)) = bundle(&full, &source, locale.code()) else {
+                continue;
+            };
             if let Some(pattern) = bundle.get_message(key).and_then(|m| m.value()) {
                 return Some(
                     bundle
@@ -749,6 +759,29 @@ mod tests {
 
     /// The locale is global: tests that set it run one at a time.
     static LOCALE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[test]
+    fn an_unmounted_description_falls_back_past_a_broken_table() {
+        let _locale = LOCALE.lock().unwrap();
+        let dir = std::env::temp_dir().join(format!("render-lab-unmounted-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        // A collection in `sub/` names its tables beside it; the Chinese one does not parse.
+        std::fs::create_dir_all(dir.join("sub/text")).unwrap();
+        let collection = dir.join("sub/resources.toml");
+        let resource = |locale: &str| {
+            format!(
+                "[[resource]]\nid = \"text/{locale}\"\nkind = \"text\"\nfile = \"text/{locale}.ftl\"\n"
+            )
+        };
+        std::fs::write(&collection, resource("en") + &resource("zh-cn")).unwrap();
+        std::fs::write(dir.join("sub/text/en.ftl"), "about = The description.\n").unwrap();
+        std::fs::write(dir.join("sub/text/zh-cn.ftl"), "about = {\n").unwrap();
+        set(Locale::from_code("zh-CN").unwrap());
+        let read = read_unmounted(("p", &dir, &[collection]), "about");
+        set(Locale::EN);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(read.as_deref(), Some("The description."));
+    }
 
     #[test]
     fn object_names() {
