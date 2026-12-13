@@ -66,7 +66,7 @@ keys, tokens, or other private data in logs.
    snapshot of it before and after. A change to `lab/` or `packages/render_lab` changes every investigation's frames,
    so also check that other investigations still render the same (the frame identity check in `AGENTS.md`,
    `tools/frame_identity.py`; the CI runs it too). A commit that means to change what frames show says so with a
-   `Frames: changed` trailer.
+   `Frames: changed` trailer; the CI treats a change to the lab's version (`lab/Cargo.toml`) the same way.
 4. **Commit** with messages that say what the change does, for example
    `SDFGI: a still drawn alone no longer depends on the stills before it`.
 5. **Open the pull request** against `main`. In its description, say what it changes and why, link the issue it

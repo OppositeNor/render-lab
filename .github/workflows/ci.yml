@@ -202,7 +202,7 @@ jobs:
   # The frame identity check (tools/frame_identity.py, AGENTS.md): the change's base, built beside it, and the change
   # draw the same stills on lavapipe (the homepage's and the viewer's pages, every public demonstration), compared by
   # their decoded pixels. The base is, on a pull request, the base branch the merge commit joins (its first parent); on
-  # a push, the commit before the push (`github.event.before`; the first parent for a new branch). A commit in the range with a `Frames: changed` trailer makes the differences a report.
+  # a push, the commit before the push (`github.event.before`; the first parent for a new branch). A commit in the range with a `Frames: changed` trailer makes the differences a report, and so does a change to the lab's version.
   # Not yet proven on lavapipe: it reports, but does not block, until its runs show which stills vary.
   frame-identity:
     name: Frame identity (software Vulkan)
@@ -231,6 +231,13 @@ jobs:
           # The range's commits (a pull request's, or the push's) say whether they mean to change frames.
           if git log --format='%(trailers:key=Frames,valueonly)' "$base..HEAD" | grep -qix 'changed'; then
             echo "FRAMES_CHANGED=--frames-changed" >> "$GITHUB_ENV"
+          fi
+          # The homepage draws the lab's version (its credits, lab/src/home/mod.rs), so a range that changes it changes frames too.
+          old=$(git show "$base:lab/Cargo.toml" | grep -m1 '^version')
+          new=$(grep -m1 '^version' lab/Cargo.toml)
+          if [ "$old" != "$new" ]; then
+            echo "FRAMES_CHANGED=--frames-changed" >> "$GITHUB_ENV"
+            echo "The lab's version changed (\`$old\` to \`$new\`): differences are reported, not failed." >> "$GITHUB_STEP_SUMMARY"
           fi
       # Saved when a still differs too (the Compare step fails), so the next run's builds start warm.
       - uses: Swatinem/rust-cache@v2

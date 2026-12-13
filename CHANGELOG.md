@@ -21,6 +21,12 @@ Notable changes to Render Lab. The format follows [Keep a Changelog](https://kee
   parameters against its `describe` schema. The CI runs it and `tools/rpc_check.py` on one investigation on
   software Vulkan, and their GPU-free tests on Linux and Windows.
 
+### Changed
+
+- CI: the frame identity job treats a range that changes the lab's version like one with a `Frames: changed`
+  trailer, and says so in its summary. The homepage draws the version, and `v0.1.0`'s bump alone moved one pixel of
+  `page/title` (#11).
+
 ### Fixed
 
 - A negative number for an unsigned value (a choice or a count) is refused as outside its range, instead of being

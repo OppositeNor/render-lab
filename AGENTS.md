@@ -204,7 +204,8 @@ and compares the decoded pixels, not the PNG files. Some frames vary from run to
 viewport noise): it draws a mismatch again alone with both binaries and leaves out the box where the baseline disagrees
 with itself; look at `diff/` and `report.md` before calling what remains a regression. The CI runs it on every pull
 request and push to `main` (public packages, pages and demonstrations, report-only for now); a commit that means to
-change frames says so with a `Frames: changed` trailer.
+change frames says so with a `Frames: changed` trailer (a range that changes the lab's version, which the homepage
+draws, counts as one).
 
 ## Skills
 
