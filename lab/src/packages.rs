@@ -590,11 +590,16 @@ fn read_provides(
         if kind == "resource" {
             let file = field("path")?;
             let target = dir.join(&file);
-            // Names only, so the path is the collection's one place in the package (no `/`, `.`, or `..` first).
-            let mut plain = Path::new(&file).components();
-            if !plain.all(|c| matches!(c, std::path::Component::Normal(_))) || !target.is_file() {
+            // Names joined by single `/`s, so the path is the one spelling of its place in the package.
+            let parts: Vec<_> = Path::new(&file).components().collect();
+            let names = parts.iter().map(|c| match c {
+                std::path::Component::Normal(name) => name.to_str(),
+                _ => None,
+            });
+            let plain = names.collect::<Option<Vec<_>>>().map(|n| n.join("/"));
+            if plain.as_deref() != Some(file.as_str()) || !target.is_file() {
                 return Err(fail(format!(
-                    "resource `{file}`: no such file (a path inside the package, without `.` or `..`)"
+                    "resource `{file}`: no such file (a path inside the package, names joined by `/`, without `.` or `..`)"
                 )));
             }
             collections.push(target);

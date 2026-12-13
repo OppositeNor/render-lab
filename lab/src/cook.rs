@@ -308,7 +308,7 @@ struct Lamlets {
 
 /// What a source package's collections declare: its resources, the shaders of its TOML collections (a Lamlet
 /// collection's are evaluated again where it loads), and its Lamlet collections; the ids its TOML collections
-/// declare, and what its Lamlet collections declare with each choice of its optional imports.
+/// declare as resources, and what its Lamlet collections declare with each choice of its optional imports.
 struct Sources {
     resources: Vec<Declaration>,
     shaders: Vec<pipeline::ShaderDeclaration>,
@@ -317,11 +317,11 @@ struct Sources {
     choices: Vec<Choice>,
 }
 
-/// What a package's Lamlet collections declare with one choice of its optional imports: its resources' and shaders'
-/// ids, and its shaders.
+/// What a package's Lamlet collections declare with one choice of its optional imports: its resources' ids, and its
+/// shaders.
 #[derive(Default)]
 struct Choice {
-    ids: BTreeSet<String>,
+    resources: BTreeSet<String>,
     shaders: Vec<pipeline::ShaderDeclaration>,
 }
 
@@ -349,7 +349,7 @@ fn read_sources(root: &Path, package: &Package, imported: &[Package]) -> Result<
             // Each collection is evaluated over the same choices, in the same order.
             sources.choices.resize_with(choices.len(), Choice::default);
             for (all, choice) in sources.choices.iter_mut().zip(choices) {
-                all.ids.extend(choice.ids);
+                all.resources.extend(choice.resources);
                 all.shaders.extend(choice.shaders);
             }
             read
@@ -374,10 +374,9 @@ fn read_sources(root: &Path, package: &Package, imported: &[Package]) -> Result<
                 .conditional
                 .extend(read.resources.iter().map(|r| r.id.clone()));
         } else {
-            let ids = read.resources.iter().map(|r| r.id.clone());
             sources
                 .always
-                .extend(ids.chain(read.shaders.iter().map(|s| s.id.clone())));
+                .extend(read.resources.iter().map(|r| r.id.clone()));
             sources.shaders.extend(read.shaders);
         }
         for decl in read.resources {
@@ -433,11 +432,8 @@ fn read_lamlet(
             Form::Source,
             &resolve,
         )?;
-        let ids = read.resources.iter().map(|r| r.id.clone());
         choices.push(Choice {
-            ids: ids
-                .chain(read.shaders.iter().map(|s| s.id.clone()))
-                .collect(),
+            resources: read.resources.iter().map(|r| r.id.clone()).collect(),
             shaders: read.shaders,
         });
         for decl in read.resources {
@@ -478,7 +474,10 @@ fn check_declared(package: &Package, sources: &Sources) -> Result<(), String> {
         false => &sources.choices,
     };
     for choice in choices {
-        let declared = |key: &str| sources.always.contains(key) || choice.ids.contains(key);
+        // A demo's timeline and audio and a field's icon are resources; an export or a shader's part may be a shader.
+        let resource = |key: &str| sources.always.contains(key) || choice.resources.contains(key);
+        let shaders = || sources.shaders.iter().chain(&choice.shaders);
+        let declared = |key: &str| resource(key) || shaders().any(|s| s.id == key);
         for key in &package.exports {
             let field = package.fields.iter().any(|f| &f.key == key);
             if !field && !declared(&format!("{}.{key}", package.name)) {
@@ -488,19 +487,22 @@ fn check_declared(package: &Package, sources: &Sources) -> Result<(), String> {
         for demo in &package.demos {
             if let Some(key) = [&demo.timeline, &demo.audio]
                 .into_iter()
-                .find(|k| own(k) && !declared(k))
+                .find(|k| own(k) && !resource(k))
             {
-                return fail(format!("demo `{}` names `{key}`", demo.key));
+                return fail(format!("demo `{}` names `{key}` as a resource", demo.key));
             }
         }
         if let Some(field) = package
             .fields
             .iter()
-            .find(|f| own(&f.icon) && !declared(&f.icon))
+            .find(|f| own(&f.icon) && !resource(&f.icon))
         {
-            return fail(format!("field `{}`'s icon is `{}`", field.key, field.icon));
+            return fail(format!(
+                "field `{}`'s icon is `{}`, a resource",
+                field.key, field.icon
+            ));
         }
-        for shader in sources.shaders.iter().chain(&choice.shaders) {
+        for shader in shaders() {
             if let Some(part) = shader.parts.iter().find(|p| own(p) && !declared(p)) {
                 return fail(format!("shader `{}` composes `{part}`", shader.id));
             }
@@ -1038,20 +1040,52 @@ mod tests {
             std::env::temp_dir().join(format!("render-lab-cook-dotted-{}", std::process::id()));
         sources(&dir, false);
         fs::create_dir_all(dir.join("src/p/sub")).unwrap();
-        let manifest = fs::read_to_string(dir.join("src/p/manifest.toml")).unwrap();
-        let manifest = manifest.replace(
-            "path = \"resources.lam\"",
-            "path = \"sub/../resources.lam\"",
-        );
-        fs::write(dir.join("src/p/manifest.toml"), manifest).unwrap();
-        let report = cook(&dir, &dir.join("src"), &dir.join("out")).unwrap();
-        assert_eq!(report.refused[0].0, "p");
-        assert!(
-            report.refused[0].1.contains("without `.` or `..`"),
-            "{}",
-            report.refused[0].1
-        );
+        fs::copy(
+            dir.join("src/p/resources.lam"),
+            dir.join("src/p/sub/resources.lam"),
+        )
+        .unwrap();
+        let original = fs::read_to_string(dir.join("src/p/manifest.toml")).unwrap();
+        // Each spelling but `sub/resources.lam` names the file another way, which the cook would not keep.
+        for path in [
+            "sub/../resources.lam",
+            "sub/./resources.lam",
+            "sub//resources.lam",
+            "./resources.lam",
+        ] {
+            let manifest =
+                original.replace("path = \"resources.lam\"", &format!("path = \"{path}\""));
+            fs::write(dir.join("src/p/manifest.toml"), manifest).unwrap();
+            let report = cook(&dir, &dir.join("src"), &dir.join("out")).unwrap();
+            assert_eq!(report.refused[0].0, "p", "{path}");
+            assert!(
+                report.refused[0].1.contains("names joined by `/`"),
+                "{path}: {}",
+                report.refused[0].1
+            );
+        }
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_demo_names_a_resource_not_a_shader() {
+        let error = cook_error("demo-shader", &|p| {
+            // `shader/own` is declared with every choice, but it is a shader.
+            let lam = fs::read_to_string(p.join("resources.lam")).unwrap();
+            let lam = lam.replace(
+                "shader {caseOption q {^ {} {'}} _shaders}",
+                "shader {append {' {. id \"shader/own\" parts {' \"wgsl/own\"}}} {caseOption q {^ {} {'}} _shaders}}",
+            );
+            fs::write(p.join("resources.lam"), lam).unwrap();
+            let manifest = fs::read_to_string(p.join("manifest.toml")).unwrap();
+            let demo = "\n[[provides]]\ntype = \"demo\"\nkey = \"d\"\ntitle = \"t\"\ntimeline = \"shader/own\"\naudio = \"wgsl/own\"\n";
+            fs::write(p.join("manifest.toml"), manifest + demo).unwrap();
+        });
+        assert!(
+            error
+                .contains("demo `d` names `p.shader/own` as a resource, which it does not declare"),
+            "{error}"
+        );
     }
 
     #[test]

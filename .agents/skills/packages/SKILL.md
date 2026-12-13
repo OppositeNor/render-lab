@@ -77,7 +77,7 @@ name = "my_feature_narration"
 url = "https://…/v{version}/my_feature_narration-v{version}.zip"   # optional: where it is published (https)
 
 [[provides]]
-type = "resource"                    # a collection, relative to the manifest (names inside the package: no `.` or `..`)
+type = "resource"                    # a collection, relative to the manifest (names inside the package joined by single `/`s: no `.`, `..`, or `//`)
 path = "resources.toml"
 
 [[provides]]
@@ -406,7 +406,7 @@ instead of `packages/` beside the binary.
 | `` names the optional import `p`, which is not available `` | a key of an optional import outside a Lamlet collection's `some` branch |
 | `` names the optional import `p`: only a Lamlet collection names its keys `` | a TOML collection, demo, or field names an optional import's key: move it into a `.lam` collection |
 | `` `…` names another resource when the optional imports differ `` | a Lamlet collection gives one id two resources: give each its own id |
-| `` exports `…` `` / `` demo `…` names `…` `` / `` shader `…` composes `…` ``, `which it does not declare with every choice of its optional imports` | declare it in every branch of the Lamlet collection (or a TOML one); for an export, or stop exporting it |
+| `` exports `…` `` / `` demo `…` names `…` as a resource `` / `` field `…`'s icon is `…`, a resource `` / `` shader `…` composes `…` ``, `which it does not declare with every choice of its optional imports` | declare it in every branch of the Lamlet collection (or a TOML one), a demo's timeline and audio and a field's icon as resources (not shaders); for an export, or stop exporting it |
 | `` `…` is built at …, where the built package keeps its Lamlet collection `` / `` the notice license … is where the built package keeps its Lamlet collection `` | a `file` resource's source or a notice's license is under `collections/`: move it |
 | `` waits: `x` could not be used when it was built `` | a manifest-only build (its source waited at cook time): cook it again with `x` usable |
 | `` `…` was not built (the package was cooked without an optional import it needs …) `` | cook the package again with that package installed |
