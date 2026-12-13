@@ -38,7 +38,8 @@ present, read every `AGENTS.md` inside them before working on anything else.** I
   library exports, if its manifest imports it (`lab/src/plugin/abi.rs`; the `packages` skill). A package whose import
   is missing waits and the rest load; one it can do without is an optional `[[dependency]]`, which its negotiation
   names (`optional [..]`) or waits for; one it uses when installed is an `optional-import` (its keys named from a
-  Lamlet collection's `some` branch, its C functions `optional imports [..]`).
+  Lamlet collection's `some` branch, its C functions `optional imports [..]`; unavailable, its negotiation names it
+  `optional` or waits).
 - **Both builds stay clean.** `cargo build --release --locked --offline` (the binary, the lab, and the public packages)
   must produce no warnings, and so must each local package's own workspace, built after it
   (`cargo build --release --locked --offline --manifest-path packages/<name>/Cargo.toml`); the public part alone (the
@@ -183,7 +184,7 @@ cargo run --release -- --package godot_voxelgi experiment godot_voxelgi.experime
 python3 tools/experiments/report.py /path/to/dir                              # its report: tables, plots, image grid
 python3 -m unittest tools/experiments/test_report.py                          # the report's tests
 cargo run --release -- --list                                                 # the packages that hold investigations (the values --package takes), with each one's path and title
-cargo run --release -- packages                                               # the packages: metadata, imports, exports, libraries and their handles, demos, series
+cargo run --release -- packages                                               # the packages: status and what each misses, metadata, imports, exports, libraries and their handles, demos, series
 cargo run --release -- series                                                 # the series (investigations as the parts of one story): parts in order, and each part's audience knowing what the parts before it teach
 cargo run --release -- resources                                             # the built packages' resources: file size, or not built yet
 cargo run --release -- cook                                                  # build the checkout's packages beside the binary, and report it

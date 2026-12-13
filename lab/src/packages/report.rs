@@ -87,26 +87,34 @@ fn missing_json(missing: &[Missing]) -> Vec<Value> {
 /// library waits or was refused has that status, its content mounted.
 pub fn json() -> Vec<Value> {
     let mounted = crate::resources::packages().iter().map(|m| {
-        let state = match status(m) {
-            Status::Active { unavailable, .. } => {
-                json!({"status": "active", "unavailable": unavailable})
-            }
-            Status::Wait(missing) => waiting_json(&missing),
-            Status::Refused(error) => json!({"status": "refused", "error": error}),
+        let (state, unusable) = match status(m) {
+            Status::Active { unavailable, .. } => (
+                json!({"status": "active", "unavailable": unavailable}),
+                unavailable,
+            ),
+            Status::Wait(missing) => (waiting_json(&missing), names(&missing)),
+            Status::Refused(error) => (json!({"status": "refused", "error": error}), Vec::new()),
         };
-        package(m, state)
+        package(m, state, &unusable)
     });
     let waiting = crate::resources::waiting()
         .iter()
-        .map(|(m, missing)| package(m, waiting_json(missing)));
+        .map(|(m, missing)| package(m, waiting_json(missing), &names(missing)));
     let refused = crate::resources::refused()
         .iter()
         .map(|(name, error)| json!({"name": name, "status": "refused", "error": error}));
     mounted.chain(waiting).chain(refused).collect()
 }
 
-/// One read package as JSON, with `status`'s fields added.
-fn package(m: &Package, status: Value) -> Value {
+/// The names of what a waiting package misses.
+fn names(missing: &[Missing]) -> Vec<String> {
+    missing.iter().map(|m| m.name.clone()).collect()
+}
+
+/// One read package as JSON, with `status`'s fields added; a dependency or optional import is available unless its
+/// manifest's scan or the package's library (`unusable`, its status's names) finds it is not.
+fn package(m: &Package, status: Value, unusable: &[String]) -> Value {
+    let available = |d: &crate::packages::Dependency| d.available && !unusable.contains(&d.name);
     let demos: Vec<Value> = m
         .demos
         .iter()
@@ -128,12 +136,12 @@ fn package(m: &Package, status: Value) -> Value {
     let dependencies: Vec<Value> = m
         .dependencies
         .iter()
-        .map(|d| json!({"name": d.name, "url": d.url, "available": d.available}))
+        .map(|d| json!({"name": d.name, "url": d.url, "available": available(d)}))
         .collect();
     let optional: Vec<Value> = m
         .optional_imports
         .iter()
-        .map(|d| json!({"name": d.name, "available": d.available}))
+        .map(|d| json!({"name": d.name, "available": available(d)}))
         .collect();
     let mut out = json!({"dependencies": dependencies, "optional-import": optional, "name": m.name, "author": m.author, "contact": m.contact, "license": m.license, "manifest": m.manifest, "import": m.imports, "export": m.exports, "library": library, "demos": demos, "fields": fields, "field": m.field});
     if let (Some(out), Value::Object(status)) = (out.as_object_mut(), status) {

@@ -87,6 +87,28 @@ pub fn scan(root: &Path, dir: &Path) -> Result<Scan, String> {
     Ok(resolve_all(gathered, refused))
 }
 
+/// `scan` of the source packages in `dir`, beside the packages in `installed` that `foreign` keeps (those not built
+/// from `dir`) and no source package's name takes: they are installed where the lab loads, so they decide what is
+/// available, as the loader decides it.
+pub fn scan_beside(
+    root: &Path,
+    dir: &Path,
+    (installed, foreign): (&Path, &dyn Fn(&Path) -> bool),
+) -> Result<Scan, String> {
+    let (mut gathered, mut refused) = gather(root, dir)?;
+    if installed.is_dir() {
+        let (more, more_refused) = gather(root, installed)?;
+        let mut names: Vec<String> = gathered.iter().map(|(p, _)| p.name.clone()).collect();
+        names.extend(refused.iter().map(|(name, _)| name.clone()));
+        let kept = |name: &String| !names.contains(name) && foreign(&installed.join(name));
+        let more: Vec<Gathered> = more.into_iter().filter(|(p, _)| kept(&p.name)).collect();
+        let more_refused: Refusals = more_refused.into_iter().filter(|(n, _)| kept(n)).collect();
+        gathered.extend(more);
+        refused.extend(more_refused);
+    }
+    Ok(resolve_all(gathered, refused))
+}
+
 /// A package as read, with its demos' timeline and audio references as written.
 type Gathered = (Package, Vec<(String, String)>);
 
@@ -300,7 +322,12 @@ fn wait_on_cycle(
             why: Why::Cycle(round),
         };
         let mut missing = vec![next];
-        missing.extend(unavailable(package, decided, pending));
+        // A self-import names the cycle's next step too: each name once.
+        for m in unavailable(package, decided, pending) {
+            if !missing.iter().any(|other| other.name == m.name) {
+                missing.push(m);
+            }
+        }
         unbuilt_and_required(package, decided, &mut missing);
         taken.push((package.name.clone(), missing));
     }
@@ -746,6 +773,23 @@ mod tests {
             "{}",
             why[1]
         );
+    }
+
+    #[test]
+    fn a_cycle_names_each_package_once() {
+        let dir = directory(
+            "cycle-once",
+            &[
+                ("a", &manifest("a", "\"a\", \"b\"", "")),
+                ("b", &manifest("b", "\"a\"", "")),
+            ],
+        );
+        let scan = scan(&dir, &dir).unwrap();
+        let a = &scan.waiting.iter().find(|(p, _)| p.name == "a").unwrap().1;
+        let mut names: Vec<&str> = a.iter().map(|m| m.name.as_str()).collect();
+        names.sort();
+        names.dedup();
+        assert_eq!(names.len(), a.len(), "{a:?}");
     }
 
     #[test]

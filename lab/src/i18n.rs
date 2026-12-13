@@ -583,6 +583,37 @@ pub fn try_package_text(package: &str, key: &str) -> Option<&'static str> {
     package_table(package).try_get(key)
 }
 
+/// `key` of a package whose content is not mounted (one that waits), from its built text tables in the current
+/// locale's chain (the `file` of its built collections' `text/<locale>` resource); None when none has it.
+pub fn unmounted_text(package: &crate::packages::Package, key: &str) -> Option<String> {
+    let all = Locale::all();
+    for locale in current().chain().map(|i| all[i]) {
+        let id = format!("text/{}", locale.code().to_lowercase());
+        for collection in &package.collections {
+            let Some(file) = built_file(collection, &id) else {
+                continue;
+            };
+            let full = format!("{}.{id}", package.name);
+            let source = std::fs::read_to_string(package.dir.join(file)).ok()?;
+            if let Some(text) = load(&full, &source, locale.code()).ok()?.plain.get(key) {
+                return Some(text.to_string());
+            }
+        }
+    }
+    None
+}
+
+/// The `file` of the resource `id` in the built collection at `collection`.
+fn built_file(collection: &std::path::Path, id: &str) -> Option<String> {
+    let text = std::fs::read_to_string(collection).ok()?;
+    let document = toml_edit::Document::parse(text).ok()?;
+    let resources = document.get("resource")?.as_array_of_tables()?;
+    let resource = resources
+        .iter()
+        .find(|r| r.get("id").and_then(|i| i.as_str()) == Some(id))?;
+    resource.get("file")?.as_str().map(String::from)
+}
+
 /// The package tables made so far (`render_lab`'s own is `TEXT`).
 static PACKAGE_TABLES: std::sync::Mutex<Vec<&'static Table>> = std::sync::Mutex::new(Vec::new());
 

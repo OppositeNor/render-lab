@@ -48,8 +48,8 @@
 //! - `optional-import`, if given: packages it uses when they are installed. An installed one orders the package
 //!   as an import does; it is available when it is active, and then the package's content may name its exported
 //!   keys (from a Lamlet collection, which has it as `some`: src/pipeline/lamlet.rs) and its library resolve its
-//!   C functions (`negotiate!`'s `optional imports`). Unavailable, it is a missing dependency of the negotiation,
-//!   and the package still loads;
+//!   C functions (`negotiate!`'s `optional imports`). Unavailable, it is a missing name of the negotiation: the
+//!   package loads without a library or one that names it `optional`, and waits otherwise;
 //! - `field`, if given: the field its investigations are in, `<package>.<key>` of a field a package declares
 //!   (an import's, which exports the key, or its own); without it they are in the homepage's Other folder.
 //!
@@ -81,7 +81,7 @@ use std::path::{Path, PathBuf};
 mod dependencies;
 mod fields;
 mod report;
-pub use dependencies::{Missing, Scan, Why, scan};
+pub use dependencies::{Missing, Scan, Why, scan, scan_beside};
 pub use fields::Field;
 pub use report::{
     Loaded as LibraryLoaded, json as report_json, library as library_report, status, unavailable,
@@ -588,9 +588,11 @@ fn read_provides(
         if kind == "resource" {
             let file = field("path")?;
             let target = dir.join(&file);
-            if Path::new(&file).is_absolute() || !target.is_file() {
+            // Names only, so the path is the collection's one place in the package (no `/`, `.`, or `..` first).
+            let mut plain = Path::new(&file).components();
+            if !plain.all(|c| matches!(c, std::path::Component::Normal(_))) || !target.is_file() {
                 return Err(fail(format!(
-                    "resource `{file}`: no such file (a path relative to the manifest)"
+                    "resource `{file}`: no such file (a path inside the package, without `.` or `..`)"
                 )));
             }
             collections.push(target);

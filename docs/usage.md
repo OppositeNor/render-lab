@@ -5,7 +5,8 @@
 ## Homepage and settings
 
 Started without a command, `render-lab` shows a loading page while the scene behind its title screen loads, then the
-**title screen**, like a game's, behind frosted glass, with **Play**, **Config**, and **Quit**, a globe with the language
+**title screen**, like a game's, behind frosted glass, with **Play**, **Config**, **Packages** (each installed package, its
+status, and what it misses), and **Quit**, a globe with the language
 in the top-right corner (it opens Config at the Language option), and the copyright, license, and version in the
 bottom-left corner. A photosensitivity warning covers it first, in the configured language, until **Continue**, and
 again, in the new language, whenever a saved setting changes the language.
@@ -71,7 +72,7 @@ Run these commands from the repository root:
 ```bash
 cargo run --release                                   # the homepage
 cargo run --release -- --list                         # the packages that hold investigations (the values --package takes)
-cargo run --release -- home --snapshot home.png       # the title screen rendered offscreen (--page select, config, starting, viewer, viewer-timeline, viewer-experiments, viewer-compare, or viewer-quiz for the others)
+cargo run --release -- home --snapshot home.png       # the title screen rendered offscreen (--page select, config, packages, title-card, starting, viewer, viewer-timeline, viewer-experiments, viewer-compare, or viewer-quiz for the others)
 cargo run --release -- home --autotest home.json      # click through the homepage offscreen (it uses its own settings file)
 ```
 

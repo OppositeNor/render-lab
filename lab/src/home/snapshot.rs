@@ -204,7 +204,7 @@ pub fn snapshot_download(options: &HomeOptions, install: bool, png: &Path) -> Re
         .ok_or_else(|| anyhow::anyhow!("the investigation has no package"))?;
     let url = crate::install::published_narration(package).ok_or_else(|| {
         anyhow::anyhow!(
-            "`{package}`'s narration package is installed, or not published (an optional `[[dependency]]` with a `url`)"
+            "`{package}`'s narration package is built from a source checkout, or not published (an optional `[[dependency]]` with a `url`)"
         )
     })?;
     home.start_install(package, url);

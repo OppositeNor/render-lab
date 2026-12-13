@@ -245,8 +245,8 @@ enum Command {
     /// images), and the points and arrow sets its story's arrows and labels
     /// can name; a story can also show a PNG resource by its key.
     Images,
-    /// List the packages in packages/ (their `manifest.toml`): name, author,
-    /// license, imports, exports, and demos.
+    /// List the installed packages: each one's status and what it misses,
+    /// metadata, imports, optional imports, exports, dependencies, library, and demos.
     Packages {
         #[arg(long)]
         json: bool,

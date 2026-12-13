@@ -4,7 +4,7 @@
 
 ## 主页与设置
 
-不带命令启动时，`render-lab` 先在标题画面背后的场景加载时显示加载页面，然后打开一个类似游戏的**标题画面**，位于磨砂玻璃之后，有**开始**、**设置**和**退出**三个按钮，
+不带命令启动时，`render-lab` 先在标题画面背后的场景加载时显示加载页面，然后打开一个类似游戏的**标题画面**，位于磨砂玻璃之后，有**开始**、**设置**、**包**（每个已安装的包、它的状态以及它缺少什么）和**退出**四个按钮，
 右上角是地球图标和当前语言（点击后打开设置页面的语言选项），左下角显示版权、许可证和版本。启动时先以设置的语言显示光敏性癫痫警告，点击**继续**后关闭；
 保存的设置改变语言时，会再以新语言显示一次。
 
@@ -46,7 +46,7 @@
 ```bash
 cargo run --release                                   # 主页
 cargo run --release -- --list                         # 含有研究的包（--package 可用的取值）
-cargo run --release -- home --snapshot home.png       # 离屏渲染标题画面（--page select、config、starting、viewer、viewer-timeline、viewer-experiments、viewer-compare 或 viewer-quiz 渲染其他页面）
+cargo run --release -- home --snapshot home.png       # 离屏渲染标题画面（--page select、config、packages、title-card、starting、viewer、viewer-timeline、viewer-experiments、viewer-compare 或 viewer-quiz 渲染其他页面）
 cargo run --release -- home --autotest home.json      # 离屏点击测试主页（使用自己的设置文件）
 ```
 

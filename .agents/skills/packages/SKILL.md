@@ -77,7 +77,7 @@ name = "my_feature_narration"
 url = "https://…/v{version}/my_feature_narration-v{version}.zip"   # optional: where it is published (https)
 
 [[provides]]
-type = "resource"                    # a collection, relative to the manifest
+type = "resource"                    # a collection, relative to the manifest (names inside the package: no `.` or `..`)
 path = "resources.toml"
 
 [[provides]]
@@ -121,7 +121,9 @@ package's shaders still validate in its build (the lab validates with the ray-qu
   itself, or that is part of an import cycle **waits**, with the reason; a package whose demo or field reference does
   not resolve is refused. The rest are **active**, and the rest still load either way. Only active packages are
   mounted; cook builds a waiting source package as its manifest alone, with `waits-on` naming what it missed, so it
-  keeps waiting where those packages are installed beside it until it is cooked again. A cyclic component (through
+  keeps waiting where those packages are installed beside it until it is cooked again. The cook's scan also counts the
+  packages installed beside the build that it did not build (a downloaded one): they decide what is available, and
+  it neither builds nor removes them. A cyclic component (through
   imports and installed optional imports) waits whole. `render-lab packages` and the homepage's
   Packages page list every package with its status.
 - A **`[[dependency]]`** names a package it can use when it is installed (its `name`, and its `url` if published:
@@ -218,7 +220,8 @@ parts = ["render_lab.shader/scene", "wgsl/my-shading"]
   of them), each choice's references resolved with that choice's optional imports (a `none` branch may not name the
   import's keys), and builds what any choice lists (marked `conditional` in the built collection, a copy of the `.lam`
   it evaluated kept in the built package's `collections/`, where no resource may be built); an id must name the same
-  resource in every choice, and an exported key must be declared in every choice. The built manifest's
+  resource in every choice; and in every choice (with the package's TOML collections) each export, each own key a
+  demo or a field's icon names, and each own part of a shader must be declared. The built manifest's
   `cooked-without` lists the optional imports the checkout lacked, which stay unavailable to the package until it is
   cooked again, so the loader, evaluating it again with the packages it found, only selects what was built. Only a
   Lamlet collection names an optional import's keys; a TOML collection's references may not. The build's shader check
@@ -394,7 +397,7 @@ instead of `packages/` beside the binary.
 | `` waits: `x` is not installed `` | the package waits for an import (or, without a library, a dependency): install `x`, or fix `import` |
 | `` waits: `x` waits `` / `` `x` was refused `` | the import waits or was refused itself: fix that one first |
 | `` waits: `b` closes an import cycle: a -> b -> a `` | packages import each other, directly or not: the path |
-| `` library waits: `x` is not installed, and its library needs it `` | a missing dependency its `negotiate!` does not name `optional` |
+| `` library waits: `x` is not available, and its library needs it `` | a missing dependency its `negotiate!` does not name `optional` |
 | `it negotiated, and flagged a dependency …` / `it waits, and flagged no dependency …` | the library's answer contradicts its flags: a hand-written negotiation, fix it |
 | `imports `x`, whose library was not loaded: …` | the imported package's library was refused (the reason follows): fix that one |
 | `it could not resolve an import: … exports no …` / `… has another signature` | the exporter lacks the symbol, or its interface changed: rebuild both against the same interface crate |
@@ -403,7 +406,7 @@ instead of `packages/` beside the binary.
 | `` names the optional import `p`, which is not available `` | a key of an optional import outside a Lamlet collection's `some` branch |
 | `` names the optional import `p`: only a Lamlet collection names its keys `` | a TOML collection, demo, or field names an optional import's key: move it into a `.lam` collection |
 | `` `…` names another resource when the optional imports differ `` | a Lamlet collection gives one id two resources: give each its own id |
-| `exports `…`, which its Lamlet collection declares only with some of its optional imports` | declare the exported resource in every branch, or stop exporting it |
+| `` exports `…` `` / `` demo `…` names `…` `` / `` shader `…` composes `…` ``, `which it does not declare with every choice of its optional imports` | declare it in every branch of the Lamlet collection (or a TOML one); for an export, or stop exporting it |
 | `` `…` is built at …, where the built package keeps its Lamlet collection `` | a `file` resource's source is under `collections/`: move it |
 | `` waits: `x` could not be used when it was built `` | a manifest-only build (its source waited at cook time): cook it again with `x` usable |
 | `` `…` was not built (the package was cooked without an optional import it needs …) `` | cook the package again with that package installed |
