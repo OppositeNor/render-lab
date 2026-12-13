@@ -122,6 +122,11 @@ printf '%s\n' \
 - **Checks:** `python3 tools/rpc_check.py --all` (GPU) drives a session and compares its frames with the CLI's own
   stills; `tools/rpc_check.py --phase session|values|inspect|reload|jobs` runs one phase.
   `python3 -m unittest tools/test_rpc_check.py` tests its file names and text encoding without a GPU.
+  `python3 tools/rpc_properties.py --all` (GPU) checks what must hold for any input, over every investigation
+  (`--package` narrows it): every value refuses wrong types and numbers outside its range and draws at each end of
+  it, a refused call changes nothing, a demonstration opens and draws the same twice and comes back the same after
+  the others, every resource the frame graph names reads in the inspector, and every method refuses what its own
+  `describe` schema refuses. The CI runs both on one investigation, on software Vulkan.
 
 ## Narrated videos
 
