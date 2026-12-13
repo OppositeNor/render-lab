@@ -62,6 +62,11 @@ pub fn unavailable(m: &Package) -> Vec<String> {
     }
 }
 
+/// A waiting package's status fields, as JSON: `waiting`, and what it misses.
+fn waiting_json(missing: &[Missing]) -> Value {
+    json!({"status": "waiting", "missing": missing_json(missing)})
+}
+
 /// What a package misses, as JSON: each name, why, and a cycle's path.
 fn missing_json(missing: &[Missing]) -> Vec<Value> {
     missing
@@ -86,19 +91,14 @@ pub fn json() -> Vec<Value> {
             Status::Active { unavailable, .. } => {
                 json!({"status": "active", "unavailable": unavailable})
             }
-            Status::Wait(missing) => {
-                json!({"status": "waiting", "missing": missing_json(&missing)})
-            }
+            Status::Wait(missing) => waiting_json(&missing),
             Status::Refused(error) => json!({"status": "refused", "error": error}),
         };
         package(m, state)
     });
-    let waiting = crate::resources::waiting().iter().map(|(m, missing)| {
-        package(
-            m,
-            json!({"status": "waiting", "missing": missing_json(missing)}),
-        )
-    });
+    let waiting = crate::resources::waiting()
+        .iter()
+        .map(|(m, missing)| package(m, waiting_json(missing)));
     let refused = crate::resources::refused()
         .iter()
         .map(|(name, error)| json!({"name": name, "status": "refused", "error": error}));

@@ -210,8 +210,8 @@ fn add_source_refusals(
 /// Tells the log which packages are not mounted, and why.
 fn report_unmounted(waiting: &[(Package, Vec<packages::Missing>)], refused: &[(String, String)]) {
     for (package, missing) in waiting {
-        let why: Vec<String> = missing.iter().map(packages::Missing::describe).collect();
-        eprintln!("packages: {} waits: {}", package.manifest, why.join("; "));
+        let why = packages::Missing::describe_all(missing);
+        eprintln!("packages: {} waits: {why}", package.manifest);
     }
     for (name, error) in refused {
         eprintln!("packages: `{name}` was refused: {error}");

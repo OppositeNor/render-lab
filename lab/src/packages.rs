@@ -319,6 +319,18 @@ fn string(
     }
 }
 
+/// `strings` of an optional field: empty when it is left out.
+fn strings_or_empty(
+    table: &toml_edit::Table,
+    field: &str,
+    fail: &dyn Fn(String) -> String,
+) -> Result<Vec<String>, String> {
+    match table.contains_key(field) {
+        true => strings(table, field, fail),
+        false => Ok(Vec::new()),
+    }
+}
+
 fn strings(
     table: &toml_edit::Table,
     field: &str,
@@ -393,11 +405,7 @@ fn read(root: &Path, dir: &Path) -> Result<(Package, Vec<(String, String)>), Str
     let description = string(table, "description-text", &fail)?;
     let field = string(table, "field", &fail)?;
     // What it requires: optional, each one the lab knows.
-    let requires = if table.contains_key("requires") {
-        strings(table, "requires", &fail)?
-    } else {
-        Vec::new()
-    };
+    let requires = strings_or_empty(table, "requires", &fail)?;
     if let Some(r) = requires
         .iter()
         .find(|r| !REQUIREMENTS.contains(&r.as_str()))
@@ -409,13 +417,8 @@ fn read(root: &Path, dir: &Path) -> Result<(Package, Vec<(String, String)>), Str
     }
     let dependencies = read_dependencies(table, (&name, &imports), &fail)?;
     let optional_imports = read_optional_imports(table, (&name, &imports, &dependencies), &fail)?;
-    let listed = |field: &str| -> Result<Vec<String>, String> {
-        match table.contains_key(field) {
-            true => strings(table, field, &fail),
-            false => Ok(Vec::new()),
-        }
-    };
-    let (waits_on, cooked_without) = (listed("waits-on")?, listed("cooked-without")?);
+    let waits_on = strings_or_empty(table, "waits-on", &fail)?;
+    let cooked_without = strings_or_empty(table, "cooked-without", &fail)?;
     let package = Package {
         author: required("author")?,
         contact: string(table, "contact", &fail)?,
@@ -660,6 +663,22 @@ fn read_series(
     })
 }
 
+/// Checks a package a manifest lists as a `kind` (dependency, optional import): a package's name, not the
+/// manifest's own `name`, and not `repeated`.
+fn check_listed(
+    kind: &str,
+    listed: &str,
+    (name, repeated): (&str, bool),
+    fail: &dyn Fn(String) -> String,
+) -> Result<(), String> {
+    if !valid_name(listed) || listed == name || repeated {
+        return Err(fail(format!(
+            "{kind} `{listed}`: a package's name, once, not its own"
+        )));
+    }
+    Ok(())
+}
+
 /// A manifest's `[[dependency]]`s: each a package's name, once, neither the package itself nor one it imports,
 /// and, if given, an `https` address.
 fn read_dependencies(
@@ -685,11 +704,7 @@ fn read_dependencies(
         let dependency = string(entry, "name", fail)?
             .ok_or_else(|| fail("a `[[dependency]]` needs `name`, a package's name".into()))?;
         let repeated = dependencies.iter().any(|d| d.name == dependency);
-        if !valid_name(&dependency) || dependency == name || repeated {
-            return Err(fail(format!(
-                "dependency `{dependency}`: a package's name, once, not its own"
-            )));
-        }
+        check_listed("dependency", &dependency, (name, repeated), fail)?;
         if imports.contains(&dependency) {
             return Err(fail(format!(
                 "dependency `{dependency}` is also an import (an import is required)"
@@ -717,16 +732,10 @@ fn read_optional_imports(
     (name, imports, dependencies): (&str, &[String], &[Dependency]),
     fail: &dyn Fn(String) -> String,
 ) -> Result<Vec<Dependency>, String> {
-    if !table.contains_key("optional-import") {
-        return Ok(Vec::new());
-    }
-    let listed = strings(table, "optional-import", fail)?;
+    let listed = strings_or_empty(table, "optional-import", fail)?;
     for (i, optional) in listed.iter().enumerate() {
-        if !valid_name(optional) || optional == name || listed[..i].contains(optional) {
-            return Err(fail(format!(
-                "optional import `{optional}`: a package's name, once, not its own"
-            )));
-        }
+        let repeated = listed[..i].contains(optional);
+        check_listed("optional import", optional, (name, repeated), fail)?;
         let depends = dependencies.iter().any(|d| &d.name == optional);
         if imports.contains(optional) || depends {
             return Err(fail(format!(
@@ -849,14 +858,7 @@ impl<T> Status<T> {
     pub fn problem(&self) -> Option<String> {
         match self {
             Status::Active { .. } => None,
-            Status::Wait(missing) => Some(format!(
-                "waits: {}",
-                missing
-                    .iter()
-                    .map(Missing::describe)
-                    .collect::<Vec<_>>()
-                    .join("; ")
-            )),
+            Status::Wait(missing) => Some(format!("waits: {}", Missing::describe_all(missing))),
             Status::Refused(error) => Some(error.clone()),
         }
     }

@@ -53,6 +53,12 @@ impl Missing {
         }
     }
 
+    /// Each of `missing`'s reasons in English, joined by `; `.
+    pub fn describe_all(missing: &[Missing]) -> String {
+        let reasons: Vec<String> = missing.iter().map(Missing::describe).collect();
+        reasons.join("; ")
+    }
+
     /// The reason's word in JSON: `not-installed`, `waiting`, `refused`, `cycle`, `required`, or `unbuilt`.
     pub fn word(&self) -> &'static str {
         match self.why {

@@ -163,11 +163,7 @@ fn package_graphs_check() {
             !p.dir.join("knowledge.toml").is_file(),
             "{} waits: {}",
             p.name,
-            missing
-                .iter()
-                .map(|m| m.describe())
-                .collect::<Vec<_>>()
-                .join("; ")
+            packages::Missing::describe_all(missing)
         );
     }
     let has_graph = |name: &str| {

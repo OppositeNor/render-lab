@@ -329,23 +329,11 @@ fn packages(json: bool) -> Result<()> {
         }
         let unavailable = crate::packages::unavailable(m);
         for d in &m.optional_imports {
-            let state = if unavailable.contains(&d.name) {
-                "unavailable, it loads without it"
-            } else if d.available {
-                "available"
-            } else {
-                "unavailable"
-            };
+            let state = availability(d, &unavailable);
             println!("    optional import {}: {state}", d.name);
         }
         for d in &m.dependencies {
-            let state = if unavailable.contains(&d.name) {
-                "unavailable, its library does without it"
-            } else if d.available {
-                "available"
-            } else {
-                "unavailable"
-            };
+            let state = availability(d, &unavailable);
             let url = d.url.as_ref().map(|u| format!(", {u}")).unwrap_or_default();
             println!("    dependency {}: {state}{url}", d.name);
         }
@@ -455,11 +443,8 @@ fn cook() -> Result<()> {
         println!("removed {}", path.display());
     }
     for (package, missing) in &report.waiting {
-        let why: Vec<String> = missing
-            .iter()
-            .map(crate::packages::Missing::describe)
-            .collect();
-        println!("waiting {package}: {}", why.join("; "));
+        let why = crate::packages::Missing::describe_all(missing);
+        println!("waiting {package}: {why}");
     }
     for (package, error) in &report.refused {
         println!("refused {package}: {error}");
@@ -549,4 +534,16 @@ fn story_check(file: &Path, timeline: bool) -> Result<()> {
         std::process::exit(1);
     }
     Ok(())
+}
+
+/// A dependency's or optional import's state, as `render-lab packages` prints it: `unavailable` the names the
+/// package's library does without (src/packages/report.rs `unavailable`).
+fn availability(d: &crate::packages::Dependency, unavailable: &[String]) -> &'static str {
+    if unavailable.contains(&d.name) {
+        "unavailable, it does without it"
+    } else if d.available {
+        "available"
+    } else {
+        "unavailable"
+    }
 }

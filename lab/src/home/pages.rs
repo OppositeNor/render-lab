@@ -150,27 +150,27 @@ impl Home {
     /// The title card's buttons, `button` each, one under another: Play, Config, Packages, and Quit.
     fn title_buttons(&mut self, ui: &mut egui::Ui, button: Vec2) -> Option<Choice> {
         ui.spacing_mut().item_spacing = vec2(0.0, 16.0);
-        let play = glass_button(ui, button, tr("home-play"), 40.0, true);
-        self.widgets.push(("play".into(), play.rect));
-        if play.clicked() {
+        if self.title_button(ui, button, tr("home-play"), "play") {
             self.page = Page::Fields;
         }
-        let config = glass_button(ui, button, tr("home-config"), 40.0, true);
-        self.widgets.push(("config".into(), config.rect));
-        if config.clicked() {
+        if self.title_button(ui, button, tr("home-config"), "config") {
             self.open_config(Category::Interface);
         }
-        let packages = glass_button(ui, button, tr("home-packages"), 40.0, true);
-        self.widgets.push(("packages".into(), packages.rect));
-        if packages.clicked() {
+        if self.title_button(ui, button, tr("home-packages"), "packages") {
             self.page = Page::Packages;
         }
-        let quit = glass_button(ui, button, tr("home-quit"), 40.0, true);
-        self.widgets.push(("quit".into(), quit.rect));
-        if quit.clicked() {
+        if self.title_button(ui, button, tr("home-quit"), "quit") {
             return Some(Choice::Quit);
         }
         None
+    }
+
+    /// One of the title card's buttons, `size`, labelled `label`, recorded for the autotest as `widget`: whether it
+    /// was clicked.
+    fn title_button(&mut self, ui: &mut egui::Ui, size: Vec2, label: &str, widget: &str) -> bool {
+        let button = glass_button(ui, size, label, 40.0, true);
+        self.widgets.push((widget.into(), button.rect));
+        button.clicked()
     }
 
     /// The photosensitivity warning: full screen and opaque, so nothing moves

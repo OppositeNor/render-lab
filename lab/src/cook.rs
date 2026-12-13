@@ -174,14 +174,8 @@ fn files(dir: &Path, base: &Path, out: &mut Vec<String>) {
     }
 }
 
-/// Builds `package` (the source in `package.dir`, after the packages it imports, `imported`) into `out`.
-fn build(
-    root: &Path,
-    package: &Package,
-    imported: &[Package],
-    out: &Path,
-    report: &mut Report,
-) -> Result<(), String> {
+/// The canonical path of `package`'s source, once `out` is free for its build: empty, or built from it before.
+fn claim_output(package: &Package, out: &Path) -> Result<String, String> {
     let source = fs::canonicalize(&package.dir)
         .map_err(|e| format!("packages: {}: {e}", package.dir.display()))?
         .to_string_lossy()
@@ -192,6 +186,26 @@ fn build(
             out.display()
         ));
     }
+    Ok(source)
+}
+
+/// Writes `key = [..]` with `names` into a manifest or collection, unless there are none.
+fn write_names<'a>(out: &mut String, key: &str, names: impl IntoIterator<Item = &'a str>) {
+    let names: Vec<String> = names.into_iter().map(String::from).collect();
+    if !names.is_empty() {
+        writeln!(out, "{key} = {}", list(&names)).unwrap();
+    }
+}
+
+/// Builds `package` (the source in `package.dir`, after the packages it imports, `imported`) into `out`.
+fn build(
+    root: &Path,
+    package: &Package,
+    imported: &[Package],
+    out: &Path,
+    report: &mut Report,
+) -> Result<(), String> {
+    let source = claim_output(package, out)?;
     let sources = read_sources(root, package, imported)?;
     let previous = previous(out);
     let mut kept_files: BTreeSet<String> = ["manifest.toml", "resources.toml"]
@@ -373,15 +387,12 @@ fn built_collection(
     let mut collection = String::from(
         "# Built from the package's source collections; rebuilt when they change. Do not edit.\n",
     );
-    if !sources.lamlets.files.is_empty() {
-        let files: Vec<String> = sources
-            .lamlets
-            .files
-            .iter()
-            .map(|(_, l)| l.clone())
-            .collect();
-        writeln!(collection, "lamlet = {}", list(&files)).unwrap();
-    }
+    let files = sources
+        .lamlets
+        .files
+        .iter()
+        .map(|(_, local)| local.as_str());
+    write_names(&mut collection, "lamlet", files);
     for decl in &sources.resources {
         // A resource is produced again only when its stamp or output changed (or the file is gone); each is listed.
         let output = decl.output();
@@ -488,28 +499,19 @@ fn manifest_head(manifest: &mut String, package: &Package) {
         list(&package.exports)
     )
     .unwrap();
-    if !package.optional_imports.is_empty() {
-        let names: Vec<String> = package
-            .optional_imports
-            .iter()
-            .map(|o| o.name.clone())
-            .collect();
-        writeln!(manifest, "optional-import = {}", list(&names)).unwrap();
-        // Those it was cooked without: its Lamlet collections' resources for them were not built.
-        let lamlet = package
-            .collections
-            .iter()
-            .any(|c| pipeline::lamlet::is_lamlet(c));
-        let without: Vec<String> = package
-            .optional_imports
-            .iter()
-            .filter(|o| lamlet && !o.available)
-            .map(|o| o.name.clone())
-            .collect();
-        if !without.is_empty() {
-            writeln!(manifest, "cooked-without = {}", list(&without)).unwrap();
-        }
-    }
+    let optional = &package.optional_imports;
+    write_names(
+        manifest,
+        "optional-import",
+        optional.iter().map(|o| o.name.as_str()),
+    );
+    // Those it was cooked without: its Lamlet collections' resources for them were not built.
+    let lamlet = package
+        .collections
+        .iter()
+        .any(|c| pipeline::lamlet::is_lamlet(c));
+    let without = optional.iter().filter(|o| lamlet && !o.available);
+    write_names(manifest, "cooked-without", without.map(|o| o.name.as_str()));
     if let Some((library, negotiate)) = &package.library {
         writeln!(
             manifest,
@@ -526,9 +528,11 @@ fn manifest_head(manifest: &mut String, package: &Package) {
     if let Some(description) = &package.description {
         writeln!(manifest, "description-text = {}", quote(description)).unwrap();
     }
-    if !package.requires.is_empty() {
-        writeln!(manifest, "requires = {}", list(&package.requires)).unwrap();
-    }
+    write_names(
+        manifest,
+        "requires",
+        package.requires.iter().map(String::as_str),
+    );
     if let Some(field) = &package.field {
         writeln!(manifest, "field = {}", quote(field)).unwrap();
     }
@@ -543,8 +547,11 @@ fn waiting_manifest(package: &Package, missing: &[packages::Missing], source: &s
     manifest_head(&mut manifest, package);
     writeln!(manifest, "cooked-from = {}", quote(source)).unwrap();
     // What it missed, so the loader keeps it waiting even where those packages are installed beside it.
-    let names: Vec<String> = missing.iter().map(|m| m.name.clone()).collect();
-    writeln!(manifest, "waits-on = {}", list(&names)).unwrap();
+    write_names(
+        &mut manifest,
+        "waits-on",
+        missing.iter().map(|m| m.name.as_str()),
+    );
     write_dependencies(&mut manifest, package);
     manifest
 }
@@ -672,16 +679,7 @@ fn build_waiting(
     missing: &[packages::Missing],
     out: &Path,
 ) -> Result<(), String> {
-    let source = fs::canonicalize(&package.dir)
-        .map_err(|e| format!("packages: {}: {e}", package.dir.display()))?
-        .to_string_lossy()
-        .into_owned();
-    if out.join("manifest.toml").is_file() && cooked_from(out).as_deref() != Some(source.as_str()) {
-        return Err(format!(
-            "packages: {} was not built from {source} (it came from elsewhere): remove it or rename the source package",
-            out.display()
-        ));
-    }
+    let source = claim_output(package, out)?;
     let manifest = waiting_manifest(package, missing, &source);
     let mut present = Vec::new();
     files(out, out, &mut present);
