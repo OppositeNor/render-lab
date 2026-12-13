@@ -192,11 +192,15 @@ pub struct Package {
 pub const REQUIREMENTS: &[&str] = &["ray-tracing"];
 
 impl Package {
-    /// The packages it comes after when they are installed: its imports, then its optional imports.
+    /// The packages it comes after when they are installed: its imports, then the optional imports its build can
+    /// use (not those it was cooked without).
     pub fn orders(&self) -> impl Iterator<Item = &String> + Clone {
-        self.imports
+        let usable = self
+            .optional_imports
             .iter()
-            .chain(self.optional_imports.iter().map(|o| &o.name))
+            .map(|o| &o.name)
+            .filter(|name| !self.cooked_without.contains(name));
+        self.imports.iter().chain(usable)
     }
 
     /// Its unavailable dependencies and optional imports, by name: what its negotiation is told is missing.
@@ -742,14 +746,15 @@ fn read_optional_imports(
                 "optional import `{optional}` is also an import or a dependency"
             )));
         }
-        // Each is a binding of a Lamlet collection's `render_lab_imports`, beside its function `key`.
+        // Each is a binding of a Lamlet collection's `render_lab_imports` (an identifier that starts with a lowercase
+        // letter), beside its function `key`.
         let binding = crate::pipeline::lamlet::camel(optional);
         let clash = listed[..i]
             .iter()
-            .find(|other| crate::pipeline::lamlet::camel(other) == binding);
-        if binding == "key" || clash.is_some() {
+            .any(|other| crate::pipeline::lamlet::camel(other) == binding);
+        if !binding.starts_with(|c: char| c.is_ascii_lowercase()) || binding == "key" || clash {
             return Err(fail(format!(
-                "optional import `{optional}`: its Lamlet binding `{binding}` is taken (by `key` or another optional import)"
+                "optional import `{optional}`: its Lamlet binding `{binding}` starts with a digit or is taken (by `key` or another optional import)"
             )));
         }
     }
@@ -1045,7 +1050,7 @@ pub fn load(package: &Package, imports: &[(&str, &Handles)], dropped: &[&str]) -
 /// key an imported package (one of `imported`) exports. An optional import's
 /// keys are named only from a Lamlet collection (`resolve_optional`).
 pub fn resolve(package: &Package, imported: &[Package], reference: &str) -> Result<String, String> {
-    resolve_in(package, imported, reference, false)
+    resolve_in(package, imported, reference, None)
 }
 
 /// `resolve`, also naming a key of an available optional import: a Lamlet collection's references (the collection
@@ -1055,14 +1060,31 @@ pub fn resolve_optional(
     imported: &[Package],
     reference: &str,
 ) -> Result<String, String> {
-    resolve_in(package, imported, reference, true)
+    resolve_in(
+        package,
+        imported,
+        reference,
+        Some(&package.optional_imports),
+    )
 }
 
+/// `resolve_optional` with the optional imports' availability `optional` (one choice a Lamlet collection is
+/// evaluated with) in place of the package's.
+pub fn resolve_with(
+    package: &Package,
+    optional: &[Dependency],
+    imported: &[Package],
+    reference: &str,
+) -> Result<String, String> {
+    resolve_in(package, imported, reference, Some(optional))
+}
+
+/// `resolve`; with `optional`, also naming the keys of those of its optional imports that are available.
 fn resolve_in(
     package: &Package,
     imported: &[Package],
     reference: &str,
-    optional_allowed: bool,
+    optional: Option<&[Dependency]>,
 ) -> Result<String, String> {
     let Some((name, key)) = reference.split_once('.') else {
         return Ok(format!("{}.{reference}", package.name));
@@ -1070,26 +1092,27 @@ fn resolve_in(
     if name == package.name {
         return Ok(reference.to_string());
     }
-    let optional = package.optional_imports.iter().find(|o| o.name == name);
+    let listed = package.optional_imports.iter().any(|o| o.name == name);
     if !package.imports.iter().any(|i| i == name) {
         // An optional import's keys are named only while it is available.
-        match optional {
-            None => {
+        let availability = optional.and_then(|o| o.iter().find(|o| o.name == name));
+        match (listed, optional.is_some()) {
+            (false, _) => {
                 return Err(format!(
                     "`{reference}` names the package `{name}`, which `import` does not list"
                 ));
             }
-            Some(_) if !optional_allowed => {
+            (true, false) => {
                 return Err(format!(
                     "`{reference}` names the optional import `{name}`: only a Lamlet collection names its keys"
                 ));
             }
-            Some(o) if !o.available => {
+            (true, true) if !availability.is_some_and(|o| o.available) => {
                 return Err(format!(
                     "`{reference}` names the optional import `{name}`, which is not available (name it only where a Lamlet collection has it as `some`)"
                 ));
             }
-            Some(_) => {}
+            (true, true) => {}
         }
     }
     let other = imported

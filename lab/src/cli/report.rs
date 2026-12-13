@@ -54,9 +54,6 @@ pub(super) fn report(command: Command, chosen: &'static dyn Investigation) -> Re
         Command::Actions => actions(),
         Command::Clips => clips(),
         Command::Images => images(),
-        Command::Packages { json } => packages(json),
-        Command::Resources { json } => resources(json),
-        Command::Cook => cook(),
         Command::Layout { json } => layout(json),
         _ => unreachable!("`run` runs the other commands"),
     }
@@ -282,7 +279,7 @@ fn images() -> Result<()> {
 }
 
 /// `packages`: each package's metadata, imports, exports, library, demos, series, and fields.
-fn packages(json: bool) -> Result<()> {
+pub(super) fn packages(json: bool) -> Result<()> {
     if json {
         println!(
             "{}",
@@ -327,13 +324,13 @@ fn packages(json: bool) -> Result<()> {
             Some((file, Err(_))) => println!("    library: {file}, not loaded (above)"),
             None => {}
         }
-        let unavailable = crate::packages::unavailable(m);
+        let status = crate::packages::status(m);
         for d in &m.optional_imports {
-            let state = availability(d, &unavailable);
+            let state = availability(d, &status);
             println!("    optional import {}: {state}", d.name);
         }
         for d in &m.dependencies {
-            let state = availability(d, &unavailable);
+            let state = availability(d, &status);
             let url = d.url.as_ref().map(|u| format!(", {u}")).unwrap_or_default();
             println!("    dependency {}: {state}{url}", d.name);
         }
@@ -399,7 +396,7 @@ fn field_lines(m: &crate::packages::Package) {
 }
 
 /// `resources`: the built packages' resources and their sizes.
-fn resources(json: bool) -> Result<()> {
+pub(super) fn resources(json: bool) -> Result<()> {
     let all = crate::resources::all();
     let size = |r: &crate::resources::Resource| std::fs::metadata(r.path()).ok().map(|m| m.len());
     if json {
@@ -426,7 +423,7 @@ fn resources(json: bool) -> Result<()> {
 }
 
 /// `cook`: builds the checkout's packages beside the binary.
-fn cook() -> Result<()> {
+pub(super) fn cook() -> Result<()> {
     let Some(report) = crate::resources::build_packages()? else {
         bail!(
             "{} has no source packages (RENDER_LAB_ROOT or --root names a checkout)",
@@ -536,14 +533,21 @@ fn story_check(file: &Path, timeline: bool) -> Result<()> {
     Ok(())
 }
 
-/// A dependency's or optional import's state, as `render-lab packages` prints it: `unavailable` the names the
-/// package's library does without (src/packages/report.rs `unavailable`).
-fn availability(d: &crate::packages::Dependency, unavailable: &[String]) -> &'static str {
-    if unavailable.contains(&d.name) {
-        "unavailable, it does without it"
-    } else if d.available {
-        "available"
-    } else {
-        "unavailable"
+/// A dependency's or optional import's state, as `render-lab packages` prints it, from the package's `status`: one
+/// its library does without or waits on (a package whose library is refused can be installed), else its own.
+fn availability(
+    d: &crate::packages::Dependency,
+    status: &crate::packages::Status<()>,
+) -> &'static str {
+    use crate::packages::Status;
+    match status {
+        Status::Active { unavailable, .. } if unavailable.contains(&d.name) => {
+            "unavailable, it does without it"
+        }
+        Status::Wait(missing) if missing.iter().any(|m| m.name == d.name) => {
+            "unavailable to its library, which waits on it"
+        }
+        _ if d.available => "available",
+        _ => "unavailable",
     }
 }

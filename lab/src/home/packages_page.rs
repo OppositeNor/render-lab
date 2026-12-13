@@ -70,13 +70,15 @@ fn reason(missing: &Missing) -> String {
     }
 }
 
-/// A line on what `package` holds: its `description-text` (when its text tables are mounted: a waiting package's are
-/// not); else its first series' summary; else, for a narration package, the lab's line naming the package it
+/// A line on what `package` holds: its `description-text` (when its text tables are mounted, a waiting package's are
+/// not, and hold it); else its first series' summary; else, for a narration package, the lab's line naming the package it
 /// narrates.
 fn description(package: &Package, language: &str) -> Option<String> {
     let mounted = resources::find(&format!("{}.text/en", package.name)).is_some();
-    if let Some(key) = package.description.as_ref().filter(|_| mounted) {
-        return Some(crate::i18n::package_text(&package.name, key).to_string());
+    // A description message its text table lacks falls through to the other lines.
+    let key = package.description.as_ref().filter(|_| mounted);
+    if let Some(text) = key.and_then(|key| crate::i18n::try_package_text(&package.name, key)) {
+        return Some(text.to_string());
     }
     if let Some(series) = package.series.first() {
         return Some(series.summary_in(language).to_string());

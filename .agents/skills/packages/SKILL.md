@@ -134,7 +134,8 @@ package's shaders still validate in its build (the lab validates with the ray-qu
   exported keys, from a Lamlet collection's `some` branch (section 3), and its library is handed the optional
   import's library (`optional imports [..]`, section 5). Unavailable (not installed, waiting, refused, or its library
   not active), it is a missing name in the negotiation, and the package still loads. It may not also be an import or
-  a dependency, or the package itself, and no two may make the same Lamlet binding (`a1`, `a_1`; or `key`).
+  a dependency, or the package itself; its Lamlet binding starts with a letter (not `9q`), and no two may make the
+  same one (`a1`, `a_1`; or `key`).
 - `description-text` is a key of the package's own text tables (both languages), shown on the Packages page. Without
   one, a series package shows its first series' summary and a narration package a line of the lab's.
 - Every `export` must name a resource, shader, or field the package declares.
@@ -214,12 +215,15 @@ parts = ["render_lab.shader/scene", "wgsl/my-shading"]
   ```
 
   The cook evaluates it for every choice of the optional imports the checkout has (each `some` or `none`, at most 8
-  of them) and builds what any choice lists (marked `conditional` in the built collection, the `.lam` kept in the
-  built package's `collections/`); an id must name the same resource in every choice. The built manifest's
+  of them), each choice's references resolved with that choice's optional imports (a `none` branch may not name the
+  import's keys), and builds what any choice lists (marked `conditional` in the built collection, a copy of the `.lam`
+  it evaluated kept in the built package's `collections/`, where no resource may be built); an id must name the same
+  resource in every choice, and an exported key must be declared in every choice. The built manifest's
   `cooked-without` lists the optional imports the checkout lacked, which stay unavailable to the package until it is
   cooked again, so the loader, evaluating it again with the packages it found, only selects what was built. Only a
   Lamlet collection names an optional import's keys; a TOML collection's references may not. The build's shader check
-  skips it, and any shader with a part only it could declare; the run time validates them as it composes them.
+  skips it, any shader with a part only it could declare, and every shader of its package that composes another
+  package's resource (it may override it); the run time validates them as it composes them.
 - **Overrides.** A resource marked `overridable = true` (and exported) may be replaced, for everyone, by a resource of
   a package that imports it: `override = "<package>.<key>"`. Two packages may not override the same key.
 - **Tool outputs.** `built = true` marks a file (or directory) a tool writes into the source package
@@ -399,6 +403,8 @@ instead of `packages/` beside the binary.
 | `` names the optional import `p`, which is not available `` | a key of an optional import outside a Lamlet collection's `some` branch |
 | `` names the optional import `p`: only a Lamlet collection names its keys `` | a TOML collection, demo, or field names an optional import's key: move it into a `.lam` collection |
 | `` `…` names another resource when the optional imports differ `` | a Lamlet collection gives one id two resources: give each its own id |
+| `exports `…`, which its Lamlet collection declares only with some of its optional imports` | declare the exported resource in every branch, or stop exporting it |
+| `` `…` is built at …, where the built package keeps its Lamlet collection `` | a `file` resource's source is under `collections/`: move it |
 | `` waits: `x` could not be used when it was built `` | a manifest-only build (its source waited at cook time): cook it again with `x` usable |
 | `` `…` was not built (the package was cooked without an optional import it needs …) `` | cook the package again with that package installed |
 | `exports `k`, which it does not declare` | a typo in `export`, or a missing resource |

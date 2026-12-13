@@ -162,6 +162,36 @@ fn link(from: &Path, to: &Path) -> Result<(), String> {
     fs::rename(&partial, to).map_err(|e| format!("packages: write {}: {e}", to.display()))
 }
 
+/// Writes `bytes` to `to` (through a partial file), unless it holds them already.
+fn write_if_changed(to: &Path, bytes: &[u8]) -> Result<(), String> {
+    if fs::read(to).is_ok_and(|held| held == bytes) {
+        return Ok(());
+    }
+    if let Some(dir) = to.parent() {
+        fs::create_dir_all(dir).map_err(|e| format!("packages: create {}: {e}", dir.display()))?;
+    }
+    let partial = to.with_extension(format!("partial.{}", std::process::id()));
+    fs::write(&partial, bytes)
+        .map_err(|e| format!("packages: write {}: {e}", partial.display()))?;
+    fs::rename(&partial, to).map_err(|e| format!("packages: write {}: {e}", to.display()))
+}
+
+/// Refuses a resource whose output is where the built package keeps one of its Lamlet collections (or holds it).
+fn check_lamlet_paths(sources: &Sources) -> Result<(), String> {
+    for (_, local) in &sources.lamlets.files {
+        for decl in &sources.resources {
+            let output = decl.output();
+            if output == *local || local.starts_with(&format!("{output}/")) {
+                return Err(format!(
+                    "resources: {}: `{}` is built at {output}, where the built package keeps its Lamlet collection {local}",
+                    decl.manifest, decl.id
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Every file under `dir`, relative to it.
 fn files(dir: &Path, base: &Path, out: &mut Vec<String>) {
     for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
@@ -212,15 +242,13 @@ fn build(
         .into_iter()
         .map(String::from)
         .collect();
-    // Its Lamlet collections travel with it, evaluated again where it loads.
-    for (from, local) in &sources.lamlets.files {
-        let to = out.join(local);
-        if !same_file(from, &to) {
-            link(from, &to)?;
-        }
+    check_lamlet_paths(&sources)?;
+    let collection = built_collection(&sources, (out, &previous), (&mut kept_files, report))?;
+    // Its Lamlet collections travel with it, evaluated again where it loads: copies of what the cook evaluated.
+    for (bytes, local) in &sources.lamlets.files {
+        write_if_changed(&out.join(local), bytes)?;
         kept_files.insert(local.clone());
     }
-    let collection = built_collection(&sources, (out, &previous), (&mut kept_files, report))?;
     // Its library, from the Cargo build.
     if let Some((name, _)) = &package.library {
         let file = libloading::library_filename(name)
@@ -261,11 +289,11 @@ fn build(
     Ok(())
 }
 
-/// A source package's Lamlet collections: each file and where its built package keeps it, and the full keys of
-/// the resources they list (conditional in the built collection).
+/// A source package's Lamlet collections: each file's bytes as the cook evaluated them and where its built package
+/// keeps them, and the full keys of the resources they list (conditional in the built collection).
 #[derive(Default)]
 struct Lamlets {
-    files: Vec<(PathBuf, String)>,
+    files: Vec<(Vec<u8>, String)>,
     conditional: BTreeSet<String>,
 }
 
@@ -288,8 +316,16 @@ fn read_sources(root: &Path, package: &Package, imported: &[Package]) -> Result<
     };
     for collection in &package.collections {
         let lamlet = pipeline::lamlet::is_lamlet(collection);
+        // A Lamlet collection's bytes, read before it is evaluated: the built package keeps what was checked.
+        let snapshot = match lamlet {
+            true => fs::read(collection)
+                .map_err(|e| format!("packages: read {}: {e}", collection.display()))?,
+            false => Vec::new(),
+        };
         let read = if lamlet {
-            read_lamlet(root, package, collection, &resolve)?
+            let (read, partial) = read_lamlet(root, (package, imported), collection)?;
+            check_exports(package, &partial)?;
+            read
         } else {
             pipeline::read_collection(
                 root,
@@ -305,7 +341,7 @@ fn read_sources(root: &Path, package: &Package, imported: &[Package]) -> Result<
                 "collections/{}",
                 pipeline::relative(&package.dir, collection)
             );
-            sources.lamlets.files.push((collection.clone(), local));
+            sources.lamlets.files.push((snapshot, local));
             sources
                 .lamlets
                 .conditional
@@ -331,12 +367,12 @@ const MOST_OPTIONAL: usize = 8;
 
 /// A Lamlet collection's resources over every choice of the optional imports available here (each `some` or
 /// `none`), so the built package holds whatever the loader selects with fewer; an id names one resource in all.
+/// Also the ids only some choices declare.
 fn read_lamlet(
     root: &Path,
-    package: &Package,
+    (package, imported): (&Package, &[Package]),
     collection: &Path,
-    resolve: &dyn Fn(&str) -> Result<String, String>,
-) -> Result<pipeline::Collection, String> {
+) -> Result<(pipeline::Collection, BTreeSet<String>), String> {
     let available: Vec<usize> = (0..package.optional_imports.len())
         .filter(|&i| package.optional_imports[i].available)
         .collect();
@@ -347,21 +383,35 @@ fn read_lamlet(
         ));
     }
     let mut out = pipeline::Collection::default();
+    let mut partial = BTreeSet::new();
     // Every choice, all of them first: bit `b` of `choice` keeps the `b`th available one.
-    for choice in (0..1usize << available.len()).rev() {
+    for (n, choice) in (0..1usize << available.len()).rev().enumerate() {
         let mut optional = package.optional_imports.clone();
         for (b, &i) in available.iter().enumerate() {
             optional[i].available = choice & (1 << b) != 0;
         }
+        // Its references resolve with this choice's availability, as the loader's do where it has those.
+        let resolve =
+            |reference: &str| packages::resolve_with(package, &optional, imported, reference);
         let read = pipeline::read_collection(
             root,
             &package.dir,
             collection,
             (&package.name, &optional),
             Form::Source,
-            resolve,
+            &resolve,
         )?;
+        // An id this choice leaves out, or one the choices before it left out, is declared by only some.
+        let ids: BTreeSet<&str> = read.resources.iter().map(|r| r.id.as_str()).collect();
+        for r in &out.resources {
+            if !ids.contains(r.id.as_str()) {
+                partial.insert(r.id.clone());
+            }
+        }
         for decl in read.resources {
+            if n > 0 && !out.resources.iter().any(|r| r.id == decl.id) {
+                partial.insert(decl.id.clone());
+            }
             match out.resources.iter().find(|r| r.id == decl.id) {
                 Some(other) if !other.same_as(&decl) => {
                     return Err(format!(
@@ -374,7 +424,21 @@ fn read_lamlet(
             }
         }
     }
-    Ok(out)
+    Ok((out, partial))
+}
+
+/// Refuses an export of `package` that its Lamlet collection declares with only some of its optional imports: the
+/// loader without them would find it exported but not declared.
+fn check_exports(package: &Package, partial: &BTreeSet<String>) -> Result<(), String> {
+    for key in &package.exports {
+        if partial.contains(&format!("{}.{key}", package.name)) {
+            return Err(format!(
+                "packages: {}: exports `{key}`, which its Lamlet collection declares only with some of its optional imports",
+                package.manifest
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Each resource produced into `out` (kept when its stamp and output are the last build's), and the built
@@ -824,6 +888,84 @@ mod tests {
             error.contains("`p.wgsl/impl` names another resource"),
             "{error}"
         );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// The error cooking `p` gives, with `q` present, once `edit` changes its sources.
+    fn cook_error(test: &str, edit: &dyn Fn(&Path)) -> String {
+        let dir =
+            std::env::temp_dir().join(format!("render-lab-cook-{test}-{}", std::process::id()));
+        sources(&dir, true);
+        edit(&dir.join("src/p"));
+        let error = cook(&dir, &dir.join("src"), &dir.join("out"))
+            .err()
+            .unwrap();
+        let _ = fs::remove_dir_all(&dir);
+        error
+    }
+
+    #[test]
+    fn each_choice_names_only_the_optional_imports_it_has() {
+        let error = cook_error("choice-resolve", &|p| {
+            // The `none` choice names `q`'s key outright, which the loader without `q` refuses.
+            let lam = fs::read_to_string(p.join("resources.lam")).unwrap();
+            let lam = lam.replace(
+                "shader {caseOption q {^ {} {'}} _shaders}",
+                "shader {caseOption q {^ {} {' {. id \"shader/x\" parts {' \"q.wgsl/x\"}}}} _shaders}",
+            );
+            fs::write(p.join("resources.lam"), lam).unwrap();
+        });
+        assert!(
+            error.contains("names the optional import `q`, which is not available"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn an_export_is_declared_whatever_the_optional_imports() {
+        let error = cook_error("partial-export", &|p| {
+            let manifest = fs::read_to_string(p.join("manifest.toml")).unwrap();
+            let manifest = manifest.replace("export = []", "export = [\"wgsl/compare\"]");
+            fs::write(p.join("manifest.toml"), manifest).unwrap();
+        });
+        assert!(
+            error.contains("exports `wgsl/compare`, which its Lamlet collection declares only"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_resource_is_not_built_where_a_lamlet_collection_is_kept() {
+        let error = cook_error("lamlet-path", &|p| {
+            fs::create_dir_all(p.join("collections")).unwrap();
+            fs::write(p.join("collections/resources.lam"), "x").unwrap();
+            let lam = fs::read_to_string(p.join("resources.lam")).unwrap();
+            let lam = lam.replace(
+                "source \"own.wgsl\"",
+                "source \"collections/resources.lam\"",
+            );
+            fs::write(p.join("resources.lam"), lam).unwrap();
+        });
+        assert!(
+            error.contains("where the built package keeps its Lamlet collection"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_built_lamlet_collection_is_what_the_cook_evaluated() {
+        let dir =
+            std::env::temp_dir().join(format!("render-lab-cook-snapshot-{}", std::process::id()));
+        sources(&dir, true);
+        cook(&dir, &dir.join("src"), &dir.join("out")).unwrap();
+        let built = dir.join("out/p/collections/resources.lam");
+        let cooked = fs::read(&built).unwrap();
+        // An edit in place to the source leaves the built copy as it was cooked.
+        let source = fs::OpenOptions::new()
+            .append(true)
+            .open(dir.join("src/p/resources.lam"));
+        std::io::Write::write_all(&mut source.unwrap(), b"$[# broken").unwrap();
+        assert_eq!(fs::read(&built).unwrap(), cooked);
         let _ = fs::remove_dir_all(&dir);
     }
 

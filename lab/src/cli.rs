@@ -623,6 +623,10 @@ pub fn main(app: App) -> Result<()> {
                 default_package: cli.package,
             });
         }
+        // The package reports and the cook need no investigation: they list what waits or is refused when none can run.
+        Command::Packages { json } => return packages(json),
+        Command::Resources { json } => return resources(json),
+        Command::Cook => return cook(),
         command => command,
     };
     let chosen = choose(cli.package.as_deref(), command.draws())?;

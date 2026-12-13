@@ -12,7 +12,7 @@
 use super::{Package, fields, read, resolve};
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// Why a package that another needs is unavailable.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -96,22 +96,33 @@ type Refusals = Vec<(String, String)>;
 /// Reads every manifest of `dir`, by directory name: the packages that read, and the directories that did not,
 /// each with the error.
 fn gather(root: &Path, dir: &Path) -> Result<(Vec<Gathered>, Refusals), String> {
-    let mut entries: Vec<PathBuf> = fs::read_dir(dir)
-        .map_err(|e| format!("packages: read {}: {e}", dir.display()))?
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.join("manifest.toml").is_file())
-        .collect();
+    let mut entries = Vec::new();
+    for entry in fs::read_dir(dir).map_err(|e| format!("packages: read {}: {e}", dir.display()))? {
+        let entry = entry.map_err(|e| format!("packages: read {}: {e}", dir.display()))?;
+        entries.push(entry.path());
+    }
     entries.sort();
     let mut gathered = Vec::new();
     let mut refused = Vec::new();
     for entry in entries {
+        let name = entry
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        // A directory without a manifest is not a package; one whose manifest cannot be looked at is refused.
+        let manifest = entry.join("manifest.toml");
+        match fs::metadata(&manifest) {
+            Ok(m) if m.is_file() => {}
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound && entry.is_dir() => {
+                refused.push((name, format!("packages: {}: {e}", manifest.display())));
+                continue;
+            }
+            _ => continue,
+        }
         match read(root, &entry) {
             Ok(package) => gathered.push(package),
-            Err(e) => {
-                let name = entry.file_name().unwrap_or_default().to_string_lossy();
-                refused.push((name.into_owned(), e));
-            }
+            Err(e) => refused.push((name, e)),
         }
     }
     Ok((gathered, refused))
@@ -156,16 +167,7 @@ fn resolve_all(mut pending: Vec<Gathered>, refused: Refusals) -> Scan {
         let (mut package, references) = pending.remove(i);
         set_optional_availability(&mut package, &decided);
         let mut missing = unavailable(&package, &decided, &pending);
-        // A manifest-only build waits on what it missed when it was cooked, until it is cooked again.
-        for name in &package.waits_on {
-            if !missing.iter().any(|m| &m.name == name) {
-                missing.push(Missing {
-                    name: name.clone(),
-                    why: Why::Unbuilt,
-                });
-            }
-        }
-        missing.extend(unavailable_dependencies(&package, &decided));
+        unbuilt_and_required(&package, &decided, &mut missing);
         let name = package.name.clone();
         let state = take(package, &references, missing, &mut scan);
         decided.insert(name, state);
@@ -299,6 +301,7 @@ fn wait_on_cycle(
         };
         let mut missing = vec![next];
         missing.extend(unavailable(package, decided, pending));
+        unbuilt_and_required(package, decided, &mut missing);
         taken.push((package.name.clone(), missing));
     }
     for (name, missing) in taken {
@@ -310,6 +313,24 @@ fn wait_on_cycle(
         decided.insert(name, State::Waiting);
         scan.waiting.push((package, missing));
     }
+}
+
+/// Adds to `missing` what else `package` waits on: what its manifest-only build missed when it was cooked (until it
+/// is cooked again), and the dependencies its library cannot do without.
+fn unbuilt_and_required(
+    package: &Package,
+    decided: &BTreeMap<String, State>,
+    missing: &mut Vec<Missing>,
+) {
+    for name in &package.waits_on {
+        if !missing.iter().any(|m| &m.name == name) {
+            missing.push(Missing {
+                name: name.clone(),
+                why: Why::Unbuilt,
+            });
+        }
+    }
+    missing.extend(unavailable_dependencies(package, decided));
 }
 
 /// The pending packages `name` orders after (its imports and installed optional imports among `packages`).
@@ -661,6 +682,70 @@ mod tests {
         let scan = scan(&dir, &dir).unwrap();
         let a = &scan.waiting.iter().find(|(p, _)| p.name == "a").unwrap().0;
         assert!(a.optional_imports[0].available);
+    }
+
+    #[test]
+    fn packages_cooked_without_each_other_load_together() {
+        let without = |other: &str| {
+            format!("optional-import = [\"{other}\"]\ncooked-without = [\"{other}\"]\n")
+        };
+        let dir = directory(
+            "cooked-without-pair",
+            &[
+                ("a", &(manifest("a", "", "") + &without("b"))),
+                ("b", &(manifest("b", "", "") + &without("a"))),
+            ],
+        );
+        let scan = scan(&dir, &dir).unwrap();
+        assert_eq!(names(&scan.active), ["a", "b"]);
+        assert!(scan.active.iter().all(|p| !p.optional_imports[0].available));
+    }
+
+    #[test]
+    fn a_cycle_member_also_waits_on_its_dependencies() {
+        let dir = directory(
+            "cycle-dependency",
+            &[
+                (
+                    "a",
+                    &(manifest("a", "\"b\"", "") + "\n[[dependency]]\nname = \"x\"\n"),
+                ),
+                ("b", &manifest("b", "\"a\"", "")),
+            ],
+        );
+        let scan = scan(&dir, &dir).unwrap();
+        let a = &scan.waiting.iter().find(|(p, _)| p.name == "a").unwrap().1;
+        assert!(matches!(a[0].why, Why::Cycle(_)));
+        assert_eq!(a[1], missing("x", Why::NotInstalled));
+    }
+
+    #[test]
+    fn an_optional_import_needs_a_lamlet_binding() {
+        let dir = directory(
+            "bindings",
+            &[
+                (
+                    "a",
+                    &(manifest("a", "", "") + "optional-import = [\"9q\"]\n"),
+                ),
+                (
+                    "b",
+                    &(manifest("b", "", "") + "optional-import = [\"a_1b\", \"a1b\"]\n"),
+                ),
+            ],
+        );
+        let scan = scan(&dir, &dir).unwrap();
+        let why: Vec<&str> = scan.refused.iter().map(|(_, e)| e.as_str()).collect();
+        assert!(
+            why[0].contains("binding `9q` starts with a digit"),
+            "{}",
+            why[0]
+        );
+        assert!(
+            why[1].contains("binding `a1b` starts with a digit or is taken"),
+            "{}",
+            why[1]
+        );
     }
 
     #[test]

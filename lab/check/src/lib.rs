@@ -61,6 +61,9 @@ struct Manifests {
     shaders: BTreeMap<String, Vec<String>>,
     /// The packages with a Lamlet collection, whose resources only the run time knows.
     lamlet: std::collections::BTreeSet<String>,
+    /// The checked package, when it has a Lamlet collection: its overrides of other packages' resources only the
+    /// run time knows.
+    overrides_unknown: Option<String>,
 }
 
 /// A package: its name, directory, and collections.
@@ -194,8 +197,9 @@ fn read_collection(
 }
 
 /// A shader's files, in order; false when a part is a built resource not
-/// written yet (the lab writes the generated ones when it first runs), or an
-/// unknown key of a package with a Lamlet collection (the run time checks it).
+/// written yet (the lab writes the generated ones when it first runs), an
+/// unknown key of a package with a Lamlet collection, or another package's
+/// resource the checked package's Lamlet collection may override (the run time checks those).
 fn shader_files(manifests: &Manifests, id: &str, out: &mut Vec<PathBuf>) -> bool {
     for part in &manifests.shaders[id] {
         // A part is another shader (its files, in place), a built resource (once written), or a source file.
@@ -209,6 +213,12 @@ fn shader_files(manifests: &Manifests, id: &str, out: &mut Vec<PathBuf>) -> bool
             }
             out.push(built.clone());
         } else if let Some(source) = manifests.sources.get(part) {
+            // Another package's resource may be replaced by the checked package's Lamlet overrides.
+            if let Some(own) = &manifests.overrides_unknown
+                && part.split_once('.').is_some_and(|(p, _)| p != own)
+            {
+                return false;
+            }
             out.push(source.clone());
         } else if part
             .split_once('.')
@@ -241,6 +251,9 @@ fn check_shaders(packages: &[Package], package: &str) {
     }
     for (target, source) in overrides {
         manifests.sources.insert(target, source);
+    }
+    if manifests.lamlet.contains(package) {
+        manifests.overrides_unknown = Some(package.to_string());
     }
     for id in manifests
         .shaders
