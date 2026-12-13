@@ -355,6 +355,31 @@ fn load_all(table: &'static Table) -> Result<&'static [Option<Texts>], String> {
 /// A locale's bundle from its Fluent file, with the rich text's functions,
 /// and its messages' texts without values.
 fn load(id: &str, source: &str, locale: &str) -> Result<Texts, String> {
+    let (bundle, keys) = bundle(id, source, locale)?;
+    let mut plain = HashMap::new();
+    for key in keys {
+        let pattern = bundle
+            .get_message(&key)
+            .and_then(|m| m.value())
+            .ok_or_else(|| format!("{id}: {key} has no value"))?;
+        // Without values, a message's variables read as Fluent writes a missing one (`{$seconds}`).
+        let text: &'static str = Box::leak(
+            bundle
+                .format_pattern(pattern, None, &mut Vec::new())
+                .into_owned()
+                .into_boxed_str(),
+        );
+        plain.insert(key, text);
+    }
+    Ok(Texts { bundle, plain })
+}
+
+/// A locale's bundle from its Fluent file, with the rich text's functions, and its messages' keys.
+fn bundle(
+    id: &str,
+    source: &str,
+    locale: &str,
+) -> Result<(FluentBundle<FluentResource>, Vec<String>), String> {
     let resource = FluentResource::try_new(source.to_string())
         .map_err(|(_, e)| format!("{id}: not a Fluent file: {e:?}"))?;
     let keys: Vec<String> = resource
@@ -378,22 +403,7 @@ fn load(id: &str, source: &str, locale: &str) -> Result<Texts, String> {
     bundle
         .add_resource(resource)
         .map_err(|e| format!("{id}: {e:?}"))?;
-    let mut plain = HashMap::new();
-    for key in keys {
-        let pattern = bundle
-            .get_message(&key)
-            .and_then(|m| m.value())
-            .ok_or_else(|| format!("{id}: {key} has no value"))?;
-        // Without values, a message's variables read as Fluent writes a missing one (`{$seconds}`).
-        let text: &'static str = Box::leak(
-            bundle
-                .format_pattern(pattern, None, &mut Vec::new())
-                .into_owned()
-                .into_boxed_str(),
-        );
-        plain.insert(key, text);
-    }
-    Ok(Texts { bundle, plain })
+    Ok((bundle, keys))
 }
 
 /// The values of a text's placeholders: `args!(seconds = 10, mip = m)`.
@@ -584,8 +594,21 @@ pub fn try_package_text(package: &str, key: &str) -> Option<&'static str> {
 }
 
 /// `key` of a package whose content is not mounted (one that waits), from its built text tables in the current
-/// locale's chain (the `file` of its built collections' `text/<locale>` resource); None when none has it.
+/// locale's chain (the `file` of its built collections' `text/<locale>` resource); None when none has it. Each is
+/// read once (its package, key, and locale), the text owned.
 pub fn unmounted_text(package: &crate::packages::Package, key: &str) -> Option<String> {
+    type Read = HashMap<(std::path::PathBuf, String, Locale), Option<String>>;
+    static READ: std::sync::Mutex<Option<Read>> = std::sync::Mutex::new(None);
+    let mut read = READ.lock().unwrap_or_else(|e| e.into_inner());
+    let entry = (package.dir.clone(), key.to_string(), current());
+    let read = read.get_or_insert_with(HashMap::new);
+    read.entry(entry)
+        .or_insert_with(|| read_unmounted(package, key))
+        .clone()
+}
+
+/// `unmounted_text`, read from the built files.
+fn read_unmounted(package: &crate::packages::Package, key: &str) -> Option<String> {
     let all = Locale::all();
     for locale in current().chain().map(|i| all[i]) {
         let id = format!("text/{}", locale.code().to_lowercase());
@@ -595,8 +618,13 @@ pub fn unmounted_text(package: &crate::packages::Package, key: &str) -> Option<S
             };
             let full = format!("{}.{id}", package.name);
             let source = std::fs::read_to_string(package.dir.join(file)).ok()?;
-            if let Some(text) = load(&full, &source, locale.code()).ok()?.plain.get(key) {
-                return Some(text.to_string());
+            let (bundle, _) = bundle(&full, &source, locale.code()).ok()?;
+            if let Some(pattern) = bundle.get_message(key).and_then(|m| m.value()) {
+                return Some(
+                    bundle
+                        .format_pattern(pattern, None, &mut Vec::new())
+                        .into_owned(),
+                );
             }
         }
     }

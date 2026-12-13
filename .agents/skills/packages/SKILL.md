@@ -136,8 +136,8 @@ package's shaders still validate in its build (the lab validates with the ray-qu
   exported keys, from a Lamlet collection's `some` branch (section 3), and its library is handed the optional
   import's library (`optional imports [..]`, section 5). Unavailable (not installed, waiting, refused, or its library
   not active), it is a missing name in the negotiation, and the package still loads. It may not also be an import or
-  a dependency, or the package itself; its Lamlet binding starts with a letter (not `9q`), and no two may make the
-  same one (`a1`, `a_1`; or `key`).
+  a dependency, or the package itself; its Lamlet binding starts with a letter (not `9q`), is no name `Import* std`
+  brings in (`std`, `map`) or the imports package's (`key`), and no two may make the same one (`a1`, `a_1`).
 - `description-text` is a key of the package's own text tables (both languages), shown on the Packages page. Without
   one, a series package shows its first series' summary and a narration package a line of the lab's.
 - Every `export` must name a resource, shader, or field the package declares.
@@ -407,7 +407,7 @@ instead of `packages/` beside the binary.
 | `` names the optional import `p`: only a Lamlet collection names its keys `` | a TOML collection, demo, or field names an optional import's key: move it into a `.lam` collection |
 | `` `…` names another resource when the optional imports differ `` | a Lamlet collection gives one id two resources: give each its own id |
 | `` exports `…` `` / `` demo `…` names `…` `` / `` shader `…` composes `…` ``, `which it does not declare with every choice of its optional imports` | declare it in every branch of the Lamlet collection (or a TOML one); for an export, or stop exporting it |
-| `` `…` is built at …, where the built package keeps its Lamlet collection `` | a `file` resource's source is under `collections/`: move it |
+| `` `…` is built at …, where the built package keeps its Lamlet collection `` / `` the notice license … is where the built package keeps its Lamlet collection `` | a `file` resource's source or a notice's license is under `collections/`: move it |
 | `` waits: `x` could not be used when it was built `` | a manifest-only build (its source waited at cook time): cook it again with `x` usable |
 | `` `…` was not built (the package was cooked without an optional import it needs …) `` | cook the package again with that package installed |
 | `exports `k`, which it does not declare` | a typo in `export`, or a missing resource |

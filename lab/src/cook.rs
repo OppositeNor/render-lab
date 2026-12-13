@@ -176,9 +176,18 @@ fn write_if_changed(to: &Path, bytes: &[u8]) -> Result<(), String> {
     fs::rename(&partial, to).map_err(|e| format!("packages: write {}: {e}", to.display()))
 }
 
-/// Refuses a resource whose output is where the built package keeps one of its Lamlet collections (or holds it).
-fn check_lamlet_paths(sources: &Sources) -> Result<(), String> {
+/// Refuses a resource whose output is where the built package keeps one of its Lamlet collections (or holds it), and
+/// a notice license copied there.
+fn check_lamlet_paths(package: &Package, sources: &Sources) -> Result<(), String> {
     for (_, local) in &sources.lamlets.files {
+        // A notice's license is copied to its own path in the package.
+        let mut notices = package.notices.iter().filter_map(|n| n.license.as_ref());
+        if let Some(file) = notices.find(|f| Path::new(f) == Path::new(local)) {
+            return Err(format!(
+                "packages: {}: the notice license {file} is where the built package keeps its Lamlet collection",
+                package.manifest
+            ));
+        }
         for decl in &sources.resources {
             let output = decl.output();
             if output == *local || local.starts_with(&format!("{output}/")) {
@@ -242,7 +251,7 @@ fn build(
         .into_iter()
         .map(String::from)
         .collect();
-    check_lamlet_paths(&sources)?;
+    check_lamlet_paths(package, &sources)?;
     let collection = built_collection(&sources, (out, &previous), (&mut kept_files, report))?;
     // Its Lamlet collections travel with it, evaluated again where it loads: copies of what the cook evaluated.
     for (bytes, local) in &sources.lamlets.files {
@@ -1095,6 +1104,22 @@ mod tests {
         });
         assert!(
             error.contains("where the built package keeps its Lamlet collection"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_notice_license_is_not_copied_where_a_lamlet_collection_is_kept() {
+        let error = cook_error("notice-path", &|p| {
+            fs::create_dir_all(p.join("collections")).unwrap();
+            fs::write(p.join("collections/resources.lam"), "terms").unwrap();
+            let manifest = fs::read_to_string(p.join("manifest.toml")).unwrap();
+            let notice =
+                "\n[[notice]]\nnotice-text = \"n\"\nlicense = \"collections/resources.lam\"\n";
+            fs::write(p.join("manifest.toml"), manifest + notice).unwrap();
+        });
+        assert!(
+            error.contains("the notice license collections/resources.lam is where"),
             "{error}"
         );
     }

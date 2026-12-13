@@ -759,6 +759,15 @@ mod tests {
                     "b",
                     &(manifest("b", "", "") + "optional-import = [\"a_1b\", \"a1b\"]\n"),
                 ),
+                // `Import* std` brings in `std` and its definitions, such as `map`.
+                (
+                    "c",
+                    &(manifest("c", "", "") + "optional-import = [\"std\"]\n"),
+                ),
+                (
+                    "d",
+                    &(manifest("d", "", "") + "optional-import = [\"map\"]\n"),
+                ),
             ],
         );
         let scan = scan(&dir, &dir).unwrap();
@@ -773,6 +782,9 @@ mod tests {
             "{}",
             why[1]
         );
+        for (i, name) in [(2, "std"), (3, "map")] {
+            assert!(why[i].contains(&format!("binding `{name}`")), "{}", why[i]);
+        }
     }
 
     #[test]

@@ -31,6 +31,26 @@ pub fn is_lamlet(path: &Path) -> bool {
     path.extension().is_some_and(|e| e == "lam")
 }
 
+/// The names a binding of `render_lab_imports` may not take: those a collection's `Import* std` brings in (Lamlet's
+/// standard library's own top-level definitions), `std` and `K` (the packages), the collection's own binding, and the
+/// imports package's `Imported` and `key`.
+pub fn taken(name: &str) -> bool {
+    static NAMES: std::sync::OnceLock<BTreeSet<String>> = std::sync::OnceLock::new();
+    let names = NAMES.get_or_init(|| {
+        let file = lamlet::embed::SourceFile::new("<std>/std.lam", lamlet::package::STD_SOURCE);
+        let document = lamlet::embed::Engine::new().check(file);
+        let std = document.map(|d| d.bindings().into_iter().map(|b| b.name));
+        let mut names: BTreeSet<String> = std
+            .into_iter()
+            .flatten()
+            .filter(|n| !n.starts_with('_'))
+            .collect();
+        names.extend(["std", "K", BINDING, "Imported", "key"].map(String::from));
+        names
+    });
+    names.contains(name)
+}
+
 /// A package's name in camel case: `godot_voxelgi` is `godotVoxelgi`.
 pub fn camel(name: &str) -> String {
     let mut out = String::new();
