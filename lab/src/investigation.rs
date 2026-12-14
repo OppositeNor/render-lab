@@ -922,6 +922,7 @@ pub trait Investigation: Sync {
     fn dock(&self, dock: &mut Dock, ui: &mut egui::Ui);
     /// A click in the viewport at `pixel` on the frame of `shown` (the state on
     /// screen); changes `state` and returns true if it selected something.
+    /// Selects nothing by default.
     fn click(
         &self,
         shown: &ShotState,
@@ -930,7 +931,10 @@ pub trait Investigation: Sync {
         statics: &Statics,
         projector: &Projector,
         pixel: Vec2,
-    ) -> bool;
+    ) -> bool {
+        let _ = (shown, state, content, statics, projector, pixel);
+        false
+    }
 
     /// The views stacked over the main one this frame (src/view.rs), back to
     /// front: each is built with `build_frame` (`lab::view::name()` names it)

@@ -40,12 +40,13 @@ the package's `shading.toml` (the `render-graph` skill), and the functions that 
 
 ## The trait
 
-The trait's required methods are `engine`, `id`, `title`, `summary`, `wording`, `sources`, `listings`, `build_frame`,
-`dock`, `click`, and `selftest` (`lab/src/investigation.rs`); `package` names its package, and `timelines` comes from
+The trait's required methods are `engine`, `id`, `title`, `summary`, `wording`, `footer`, `sources`, `listings`,
+`build_frame`, `dock`, and `selftest` (`lab/src/investigation.rs`); `package` names its package, and `timelines` comes from
 the demos of its narration package. Return the demonstrations' files from `demo_specs` (and the investigation's text from `text`), and
 `demos`, `demo_title`, `demo_tab`, `demo_hint`, `demo_scene` (which of the lab's scenes, `packages/render_lab/scenes/`
 read by `lab/src/scene.rs`, a demonstration shows), `resets_camera`, `param_default`, and `shot_state` come from them.
-Optional ones include `backdrop` (its homepage scene), `animation` (Play), `shading_hooks`, `script_natives`,
+Optional ones include `backdrop` (its homepage scene), `animation` (Play), `click` (a pick in Rust, when the
+package's `scene` click script does not take the click), `shading_hooks`, `script_natives`,
 `images`, `annotations`, `actions`, `panes`, `views`, `scene`, `scene_data`, `shader_data`, `choices`, and
 `pass_about`. Follow `packages/o3de_lighting/src/o3de/lighting/mod.rs`.
 
