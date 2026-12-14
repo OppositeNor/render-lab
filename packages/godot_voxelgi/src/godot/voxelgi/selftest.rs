@@ -11,7 +11,7 @@ use super::shot::{self, Demo};
 use super::storage;
 use super::world::{self, LightSettings, NODE};
 use anyhow::Result;
-use glam::{IVec3, Vec2, Vec3, Vec4};
+use glam::{IVec3, Vec3, Vec4};
 use lab::utility::selftest::{Report, Rng, request, still_timeline};
 use serde_json::json;
 mod gpu;

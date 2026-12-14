@@ -171,7 +171,6 @@ pub(super) fn check_floor_click(report: &mut Report) -> Result<()> {
         hit == Some(true) && got == cell,
         json!({"cell": cell.to_array(), "picked": got.to_array()}),
     );
-    let _ = Vec2::ZERO;
     Ok(())
 }
 
