@@ -12,7 +12,11 @@ import math
 import sys
 from pathlib import Path
 
-from mask import write
+# A sibling import when run as a script; relative when run as a module (python3 -m tools.icons.globe).
+if __package__:
+    from .mask import write
+else:
+    from mask import write
 
 SIZE = 64
 RADIUS = 28.0
