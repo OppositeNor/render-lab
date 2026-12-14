@@ -471,14 +471,6 @@ pub fn math_probe(
     result.unwrap_or_else(|| Err("the investigation has no scripts".into()))
 }
 
-/// The scripts' math scenes, by name.
-pub fn math_scenes() -> Vec<String> {
-    with_runtime(|rt| rt.maths.keys().cloned().collect())
-        .ok()
-        .flatten()
-        .unwrap_or_default()
-}
-
 /// What the math scene `name` draws for `state` at `time` seconds, its natives reading `frame` (what the
 /// investigation's `build_frame` left, `frame_data`): its mobs, or the error drawn in their place when the call fails in the
 /// viewer (a recording or a selftest fails instead, `set_strict`); None when the scripts have no such scene.
