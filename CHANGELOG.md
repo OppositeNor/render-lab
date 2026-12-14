@@ -44,6 +44,9 @@ Notable changes to Render Lab. The format follows [Keep a Changelog](https://kee
 
 ### Fixed
 
+- Homepage: the credits line waits until the photosensitivity warning is closed. Drawn under the opaque warning,
+  its text (the version) moved a glyph-edge pixel of the warning, so a version bump alone changed the frame identity
+  check's `page/title` (#11).
 - A negative number for an unsigned value (a choice or a count) is refused as outside its range, instead of being
   read as 0 (`values::resolve`); a tiny one that would round or narrow to -0.0 is no exception.
 
