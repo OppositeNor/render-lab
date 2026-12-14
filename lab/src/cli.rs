@@ -94,7 +94,8 @@ enum Command {
         #[arg(long)]
         autotest: Option<PathBuf>,
     },
-    /// The viewer's scripted control test (opens a window; for the video build's checks).
+    /// The investigation's scripted test of the viewer's controls, in a window. Only an investigation
+    /// that offers one (`Investigation::viewer_test`) has it; for any other it fails before a window opens.
     ViewerAutotest {
         /// The JSON report to write.
         #[arg(long)]
