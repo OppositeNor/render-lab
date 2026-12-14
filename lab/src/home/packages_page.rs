@@ -71,7 +71,7 @@ fn reason(missing: &Missing) -> String {
 }
 
 /// A line on what `package` holds: its `description-text` (from its mounted text tables, or its built ones when it
-/// waits; when they hold it); else its first series' summary; else, for a narration package, the lab's line naming
+/// waits, or its source's when the cook wrote it a manifest alone; when they hold it); else its first series' summary; else, for a narration package, the lab's line naming
 /// the package it narrates.
 fn description(package: &Package, language: &str) -> Option<String> {
     let mounted = resources::find(&format!("{}.text/en", package.name)).is_some();
