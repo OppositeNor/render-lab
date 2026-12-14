@@ -362,9 +362,14 @@ mod tests {
     /// whose rows need no padding, array layers, and a 3D texture's smaller mip, whose depth shrinks with it.
     #[test]
     fn read_texture_unpads_rows_layers_and_mips() {
-        let Ok(gpu) = Gpu::new(crate::gpu::instance(None), None) else {
-            eprintln!("no GPU adapter: read_texture not checked");
-            return;
+        // Only a machine without an adapter skips: a device the adapter refuses fails the test.
+        let gpu = match Gpu::new(crate::gpu::instance(None), None) {
+            Ok(gpu) => gpu,
+            Err(e) if e.downcast_ref::<wgpu::RequestAdapterError>().is_some() => {
+                eprintln!("no GPU adapter: read_texture not checked ({e:#})");
+                return;
+            }
+            Err(e) => panic!("{e:#}"),
         };
         let cases = [
             (
