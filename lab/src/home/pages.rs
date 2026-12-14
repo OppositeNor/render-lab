@@ -90,14 +90,18 @@ impl Home {
             .constrain(false)
             .show(ctx, |ui| self.title_buttons(ui, button))
             .inner;
-        ink.text(
-            pos2(40.0, canvas.y - 52.0),
-            Align2::LEFT_TOP,
-            credits(),
-            24.0,
-            FontFamily::Proportional,
-            palette::text_faint(),
-        );
+        if !self.pse {
+            // The credits wait until the opaque warning is closed: under it, their text (the version) changes how the
+            // warning's glyphs are drawn.
+            ink.text(
+                pos2(40.0, canvas.y - 52.0),
+                Align2::LEFT_TOP,
+                credits(),
+                24.0,
+                FontFamily::Proportional,
+                palette::text_faint(),
+            );
+        }
 
         // The language, at the top right: the globe and the language's name. It opens the
         // Config page with the Language option outlined.
