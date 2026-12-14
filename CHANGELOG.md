@@ -41,6 +41,16 @@ Notable changes to Render Lab. The format follows [Keep a Changelog](https://kee
 
 - An investigation's narration is an optional dependency of its package (`[[dependency]] name = "<p>_narration"`),
   replacing the manifest's `narration-url`.
+- `Investigation::click` selects nothing by default, so an investigation whose clicks are its scripts' needs no
+  override (#58).
+- `viewer-autotest` fails before it opens a window when the investigation has no viewer test, and its help says
+  which investigations have one (#58).
+- A timeline's scene-beat check is shared, `lab::utility::selftest::check_beats` and `frame_fits`, and SDFGI, VoxelGI,
+  O3DE, and DDGI use it; their reports are unchanged (#58).
+
+### Removed
+
+- `lab::script::runtime::math_scenes`, which nothing used (#58).
 
 ### Fixed
 
