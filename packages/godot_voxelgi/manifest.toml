@@ -5,6 +5,8 @@
 name = "godot_voxelgi"
 author = "OppositeNor"
 license = "MIT"
+# A line on what it holds, on the homepage's Packages page (lab/src/packages.rs).
+description-text = "package-description"
 import = ["render_lab"]
 # Its code (src/, Cargo.toml): the library the lab opens, and its negotiation
 # function, which hands the lab the package's investigations (lab/src/plugin.rs).
@@ -16,8 +18,11 @@ export = []
 credit-text = "notice-credit"
 # The homepage folder its investigation is in (lab/src/packages/fields.rs).
 field = "render_lab.computer-graphics"
-# Where its narration package (godot_voxelgi_narration) is published: the homepage offers to download it when it is missing.
-narration-url = "https://github.com/OppositeNor/render-lab/releases/download/v{version}/godot_voxelgi_narration-v{version}.zip"
+# Its narration package, which it can do without (its library names it `optional`, src/lib.rs): published with
+# each release, and the homepage offers to download it when it is missing.
+[[dependency]]
+name = "godot_voxelgi_narration"
+url = "https://github.com/OppositeNor/render-lab/releases/download/v{version}/godot_voxelgi_narration-v{version}.zip"
 
 [[provides]]
 type = "resource"

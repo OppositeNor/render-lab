@@ -259,6 +259,7 @@ fn home_snapshot(options: &home::HomeOptions, page: &str, png: &Path) -> Result<
             let (feature, name, args) = crate::feature::page(page).expect("a feature's page");
             home::snapshot_feature(options, feature, name, args, png)
         }
+        "title-card" => home::snapshot_title_card(options, png),
         "select-knowledge" => home::snapshot_knowledge(options, png),
         "select-download" => home::snapshot_download(options, false, png),
         "select-download-install" => home::snapshot_download(options, true, png),

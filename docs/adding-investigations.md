@@ -12,7 +12,9 @@ and out of any public copy of the repository unless the engine's license allows 
 Code of one package that another uses crosses between their libraries as C functions: the exporter writes them with
 `lab::export!` and declares them in an `interface/` crate, and the importer imports its package and names them in its
 negotiation, which resolves them when it loads ([`lab/src/plugin/abi.rs`](../lab/src/plugin/abi.rs); the pilot is
-[`packages/godot_voxelgi/interface`](../packages/godot_voxelgi/interface/src/lib.rs)). Engine-neutral helpers that
+[`packages/godot_voxelgi/interface`](../packages/godot_voxelgi/interface/src/lib.rs)). A package whose import is missing waits instead of
+loading. A package it can do without is an optional `[[dependency]]` in its manifest, named in `lab::negotiate!`'s
+`optional [..]`, as each investigation does its narration. A package it uses when it is installed is an `optional-import`: its C functions are `optional imports [..]` in the negotiation, read with `Import::try_get`, and its keys are named from a collection written in Lamlet, which has it as an `Option` (the `packages` skill). Engine-neutral helpers that
 several packages share are the lab's own, in `lab::utility`.
 
 An investigation that shades the scene its own way declares it in its package's `shading.toml` (a `shading` resource,

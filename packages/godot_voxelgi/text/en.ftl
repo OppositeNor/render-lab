@@ -377,3 +377,4 @@ listing-voxel_gi_compute-title = A pixel's cones
 
 # The Scene window's entities (Investigation::entities).
 entity-light = Light
+package-description = VoxelGI in the Godot Engine, ported to the lab: the investigation's code, demonstrations, and source references.

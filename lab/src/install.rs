@@ -1,5 +1,6 @@
 //! Installing a package's narration package from the internet: the homepage offers it when an investigation has no
-//! narrated video and its package names where one is published (`narration-url`, src/packages.rs). The archive is
+//! narrated video to play and its package names where one is published (its `[[dependency]]` on
+//! `<package>_narration`, with a `url`, which its library does without: `published_narration`). The archive is
 //! downloaded through src/download.rs (so the user confirms its address first), unpacked into a folder of its own
 //! (src/archive.rs), checked to be that package's narration package and nothing more
 //! (`packages::check_narration`: no code, no shaders, no overrides), and only then moved into the packages folder.
@@ -47,8 +48,29 @@ pub fn narration_name(package: &str) -> String {
     format!("{package}_narration")
 }
 
+/// Where `package`'s narration package is published, for a narration that is missing or does not play: the active
+/// package's `[[dependency]]` on it has a `url` (`{version}` the lab's version), and no narration package built from
+/// a source checkout is installed, which a download would not replace (`install`). A narration package installed
+/// by a download is downloaded again, as a repair.
+pub fn published_narration(package: &str) -> Option<&'static str> {
+    let name = narration_name(package);
+    let manifest = crate::resources::packages()
+        .iter()
+        .find(|p| p.name == package)?;
+    if built_from_checkout(&crate::resources::packages_dir().join(&name)) {
+        return None;
+    }
+    let dependency = manifest.dependencies.iter().find(|d| d.name == name)?;
+    dependency.url.as_deref()
+}
+
+/// Whether the built package in `dir` was built from a source checkout (its manifest records `cooked-from`).
+fn built_from_checkout(dir: &Path) -> bool {
+    fs::read_to_string(dir.join("manifest.toml")).is_ok_and(|m| m.contains("\ncooked-from"))
+}
+
 impl Install {
-    /// The installation of `package`'s narration package from `url` (its manifest's `narration-url`), into
+    /// The installation of `package`'s narration package from `url` (`published_narration`), into
     /// `packages_dir`; it waits for the user to confirm the download.
     pub fn new(package: &str, url: &str, packages_dir: &Path) -> Result<Install> {
         let name = narration_name(package);
@@ -127,9 +149,7 @@ pub fn install(zip: &Path, packages_dir: &Path, package: &str) -> Result<()> {
         packages::check_narration(&top[0], package).map_err(|e| anyhow!(e))?;
         let target = packages_dir.join(&name);
         if target.exists() {
-            if fs::read_to_string(target.join("manifest.toml"))
-                .is_ok_and(|m| m.contains("\ncooked-from"))
-            {
+            if built_from_checkout(&target) {
                 bail!(
                     "{} is built from a source checkout; it is not replaced",
                     target.display()

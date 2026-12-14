@@ -195,3 +195,4 @@ diagram-map-atlas-dist = 距离与距离²，16 × 16
 diagram-map-query = 查询
 diagram-map-query-what = 8 个探针，加权
 diagram-map-next = 下一帧
+package-description = DDGI，一种已发表的、用探针计算漫反射全局光照的方法，在实验室中演示：这项研究的代码、演示和参考文献。

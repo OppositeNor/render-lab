@@ -59,6 +59,11 @@ struct Manifests {
     /// package's `build/`), which may not exist yet.
     built: BTreeMap<String, PathBuf>,
     shaders: BTreeMap<String, Vec<String>>,
+    /// The packages with a Lamlet collection, whose resources only the run time knows.
+    lamlet: std::collections::BTreeSet<String>,
+    /// The checked package, when it has a Lamlet collection: its overrides of other packages' resources only the
+    /// run time knows.
+    overrides_unknown: Option<String>,
 }
 
 /// A package: its name, directory, and collections.
@@ -128,7 +133,8 @@ fn full_key(package: &str, reference: &str) -> String {
     }
 }
 
-/// One collection's resources and shaders; overrides go to `overrides`.
+/// One collection's resources and shaders; overrides go to `overrides`. A Lamlet collection (`.lam`) is left to
+/// the run time, which evaluates it with the packages it finds and validates its shaders as it composes them.
 fn read_collection(
     package: &str,
     path: &Path,
@@ -136,6 +142,10 @@ fn read_collection(
     overrides: &mut Vec<(String, PathBuf)>,
 ) {
     println!("cargo:rerun-if-changed={}", path.display());
+    if path.extension().is_some_and(|e| e == "lam") {
+        out.lamlet.insert(package.to_string());
+        return;
+    }
     let text = fs::read_to_string(path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
     let document =
         toml_edit::Document::parse(text).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
@@ -187,7 +197,9 @@ fn read_collection(
 }
 
 /// A shader's files, in order; false when a part is a built resource not
-/// written yet (the lab writes the generated ones when it first runs).
+/// written yet (the lab writes the generated ones when it first runs), an
+/// unknown key of a package with a Lamlet collection, or another package's
+/// resource the checked package's Lamlet collection may override (the run time checks those).
 fn shader_files(manifests: &Manifests, id: &str, out: &mut Vec<PathBuf>) -> bool {
     for part in &manifests.shaders[id] {
         // A part is another shader (its files, in place), a built resource (once written), or a source file.
@@ -200,14 +212,21 @@ fn shader_files(manifests: &Manifests, id: &str, out: &mut Vec<PathBuf>) -> bool
                 return false;
             }
             out.push(built.clone());
+        } else if let Some(source) = manifests.sources.get(part) {
+            // Another package's resource may be replaced by the checked package's Lamlet overrides.
+            if let Some(own) = &manifests.overrides_unknown
+                && part.split_once('.').is_some_and(|(p, _)| p != own)
+            {
+                return false;
+            }
+            out.push(source.clone());
+        } else if part
+            .split_once('.')
+            .is_some_and(|(p, _)| manifests.lamlet.contains(p))
+        {
+            return false;
         } else {
-            out.push(
-                manifests
-                    .sources
-                    .get(part)
-                    .unwrap_or_else(|| panic!("shader `{id}`: no resource or shader `{part}`"))
-                    .clone(),
-            );
+            panic!("shader `{id}`: no resource or shader `{part}`");
         }
     }
     true
@@ -232,6 +251,9 @@ fn check_shaders(packages: &[Package], package: &str) {
     }
     for (target, source) in overrides {
         manifests.sources.insert(target, source);
+    }
+    if manifests.lamlet.contains(package) {
+        manifests.overrides_unknown = Some(package.to_string());
     }
     for id in manifests
         .shaders

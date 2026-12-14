@@ -513,10 +513,44 @@ impl Autotest<'_> {
                 self.home.field().id()
             ),
         );
+        self.packages();
         let play = self.click("play");
         self.check(
             "the title's Play opens the fields page",
             play.is_some_and(|c| c.is_none()) && self.home.page == Page::Fields,
+            format!("{:?}", self.home.page),
+        );
+    }
+
+    /// The title's Packages: the page lists every package, mounted, waiting, or refused; Back and Esc return to the
+    /// title.
+    fn packages(&mut self) {
+        let opened = self.click("packages").is_some() && self.home.page == Page::Packages;
+        let names: Vec<&str> = resources::packages()
+            .iter()
+            .chain(resources::waiting().iter().map(|(p, _)| p))
+            .map(|p| p.name.as_str())
+            .chain(resources::refused().iter().map(|(n, _)| n.as_str()))
+            .collect();
+        let missing: Vec<&str> = names
+            .iter()
+            .copied()
+            .filter(|n| !self.has(&format!("package:{n}")))
+            .collect();
+        self.check(
+            "the title's Packages lists every package",
+            opened && missing.is_empty(),
+            format!(
+                "{:?}, {} packages, not listed: {missing:?}",
+                self.home.page,
+                names.len()
+            ),
+        );
+        let back = self.click("back").is_some() && self.home.page == Page::Title;
+        let esc = self.click("packages").is_some() && self.esc() && self.home.page == Page::Title;
+        self.check(
+            "the Packages page's Back and Esc return to the title",
+            back && esc,
             format!("{:?}", self.home.page),
         );
     }

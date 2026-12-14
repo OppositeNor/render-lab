@@ -156,7 +156,26 @@ fn package_graphs_check() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .unwrap();
-    let all = packages::scan(root, &root.join("packages")).unwrap();
+    let scan = packages::scan(root, &root.join("packages")).unwrap();
+    // Every source package with a graph is active, so none is left unchecked.
+    for (p, missing) in &scan.waiting {
+        assert!(
+            !p.dir.join("knowledge.toml").is_file(),
+            "{} waits: {}",
+            p.name,
+            packages::Missing::describe_all(missing)
+        );
+    }
+    let has_graph = |name: &str| {
+        root.join("packages")
+            .join(name)
+            .join("knowledge.toml")
+            .is_file()
+    };
+    if let Some((name, error)) = scan.refused.iter().find(|(name, _)| has_graph(name)) {
+        panic!("{name} was refused: {error}");
+    }
+    let all = scan.active;
     let graphs = all
         .iter()
         .filter(|p| p.name != "render_lab" && p.dir.join("knowledge.toml").is_file())

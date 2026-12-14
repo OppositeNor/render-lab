@@ -273,3 +273,4 @@ biasmath-runs = 次 RIS 运行，两条线都由它们测得
 biasmath-neighbour = 就像邻居的 reservoir
 biasmath-balance = 平衡启发式，
 biasmath-balance-mis = 来自多重重要性采样
+package-description = ReSTIR，一种已发表的、用蓄水池对大量光源采样的方法，在实验室中演示：这项研究的代码、演示和参考文献。

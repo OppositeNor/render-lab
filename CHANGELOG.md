@@ -20,6 +20,27 @@ Notable changes to Render Lab. The format follows [Keep a Changelog](https://kee
   is reopened, drawn twice, or left and returned to; every inspector read of the frame graph; and each method's
   parameters against its `describe` schema. The CI runs it and `tools/rpc_check.py` on one investigation on
   software Vulkan, and their GPU-free tests on Linux and Windows.
+- Package dependencies (#52). Each package has a status, active, waiting, or refused: one whose import is missing,
+  waits, or is refused (or that closes an import cycle) waits, and the rest load, instead of the whole scan failing;
+  `render-lab packages` (and `--json`) reports each one's status and what it misses, and `render-lab cook` the
+  ones that wait or are refused.
+- Optional dependencies: a manifest's `[[dependency]]` (a name and an https url) names a package it can do without.
+  The negotiation (interface version 3) tells the library which, and which optional imports, are unavailable; `lab::negotiate!`'s
+  `optional [..]` names those it does without, and it answers `WAIT` for any other, so its package waits.
+- Optional imports: a manifest's `optional-import` lists packages it uses when they are installed. An installed one
+  orders the package as an import does; while it is active, the package's content may name its exported keys and
+  its library resolve its C functions (`negotiate!`'s `optional imports [..]`, read with `Import::try_get`).
+  Unavailable, it is a missing name in the negotiation, and the package still loads.
+- Collections in Lamlet: a `.lam` collection's `collection` binding is the TOML collection's record, with each
+  optional import an `Option` (`render_lab_imports`); the cook builds what it lists with the checkout's packages, and
+  the loader evaluates it again with the packages it finds, mounting only what it lists then.
+- The homepage's Packages page (a button on the title card): every package with its status, author, description
+  (`description-text`, a text key), what it misses, and a Download button for a published optional dependency.
+
+### Changed
+
+- An investigation's narration is an optional dependency of its package (`[[dependency]] name = "<p>_narration"`),
+  replacing the manifest's `narration-url`.
 
 ### Fixed
 

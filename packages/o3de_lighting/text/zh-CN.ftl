@@ -663,3 +663,4 @@ help-atlasPick = 在示意图集上点击选中的贴图；若是立方体的一
 values-probeCage = 探针笼
 help-probeCage = 被检查点所在网格单元的八个探针，连成一个笼子。
 demos-list_entry = 列表项
+package-description = Open 3D Engine 的光照模型，移植到实验室：这项研究的代码、演示和源码出处。

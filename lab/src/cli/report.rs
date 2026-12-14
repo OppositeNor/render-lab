@@ -54,9 +54,6 @@ pub(super) fn report(command: Command, chosen: &'static dyn Investigation) -> Re
         Command::Actions => actions(),
         Command::Clips => clips(),
         Command::Images => images(),
-        Command::Packages { json } => packages(json),
-        Command::Resources { json } => resources(json),
-        Command::Cook => cook(),
         Command::Layout { json } => layout(json),
         _ => unreachable!("`run` runs the other commands"),
     }
@@ -282,7 +279,7 @@ fn images() -> Result<()> {
 }
 
 /// `packages`: each package's metadata, imports, exports, library, demos, series, and fields.
-fn packages(json: bool) -> Result<()> {
+pub(super) fn packages(json: bool) -> Result<()> {
     if json {
         println!(
             "{}",
@@ -323,8 +320,19 @@ fn packages(json: bool) -> Result<()> {
                     println!("    resolved: {}", imports.join(", "));
                 }
             }
+            Some((file, Err(e))) if e.starts_with("waits") => println!("    library: {file}, {e}"),
             Some((file, Err(_))) => println!("    library: {file}, not loaded (above)"),
             None => {}
+        }
+        let status = crate::packages::status(m);
+        for d in &m.optional_imports {
+            let state = availability(d, &status);
+            println!("    optional import {}: {state}", d.name);
+        }
+        for d in &m.dependencies {
+            let state = availability(d, &status);
+            let url = d.url.as_ref().map(|u| format!(", {u}")).unwrap_or_default();
+            println!("    dependency {}: {state}{url}", d.name);
         }
         for d in &m.demos {
             let narrates = d.narrates.as_ref().map(|p| format!(" (for {p})"));
@@ -347,7 +355,25 @@ fn packages(json: bool) -> Result<()> {
         }
         field_lines(m);
     }
+    unmounted_lines();
     Ok(())
+}
+
+/// The packages that wait, with what each misses, and those refused, with why: none of their content is mounted.
+fn unmounted_lines() {
+    for (m, missing) in crate::resources::waiting() {
+        println!(
+            "{}  by {}, {}  ({})  waiting",
+            m.name, m.author, m.license, m.manifest
+        );
+        for missing in missing {
+            println!("    waits: {}", missing.describe());
+        }
+    }
+    for (name, error) in crate::resources::refused() {
+        println!("{name}  refused");
+        println!("    error: {error}");
+    }
 }
 
 /// The fields of study a package declares, and the one it joins; a package with code that joins none is told
@@ -370,7 +396,7 @@ fn field_lines(m: &crate::packages::Package) {
 }
 
 /// `resources`: the built packages' resources and their sizes.
-fn resources(json: bool) -> Result<()> {
+pub(super) fn resources(json: bool) -> Result<()> {
     let all = crate::resources::all();
     let size = |r: &crate::resources::Resource| std::fs::metadata(r.path()).ok().map(|m| m.len());
     if json {
@@ -397,7 +423,7 @@ fn resources(json: bool) -> Result<()> {
 }
 
 /// `cook`: builds the checkout's packages beside the binary.
-fn cook() -> Result<()> {
+pub(super) fn cook() -> Result<()> {
     let Some(report) = crate::resources::build_packages()? else {
         bail!(
             "{} has no source packages (RENDER_LAB_ROOT or --root names a checkout)",
@@ -412,6 +438,13 @@ fn cook() -> Result<()> {
     }
     for path in &report.removed {
         println!("removed {}", path.display());
+    }
+    for (package, missing) in &report.waiting {
+        let why = crate::packages::Missing::describe_all(missing);
+        println!("waiting {package}: {why}");
+    }
+    for (package, error) in &report.refused {
+        println!("refused {package}: {error}");
     }
     println!(
         "{} built, {} up to date, in {}",
@@ -498,4 +531,23 @@ fn story_check(file: &Path, timeline: bool) -> Result<()> {
         std::process::exit(1);
     }
     Ok(())
+}
+
+/// A dependency's or optional import's state, as `render-lab packages` prints it, from the package's `status`: one
+/// its library does without or waits on (a package whose library is refused can be installed), else its own.
+fn availability(
+    d: &crate::packages::Dependency,
+    status: &crate::packages::Status<()>,
+) -> &'static str {
+    use crate::packages::Status;
+    match status {
+        Status::Active { unavailable, .. } if unavailable.contains(&d.name) => {
+            "unavailable, it does without it"
+        }
+        Status::Wait(missing) if missing.iter().any(|m| m.name == d.name) => {
+            "unavailable to its library, which waits on it"
+        }
+        _ if d.available => "available",
+        _ => "unavailable",
+    }
 }

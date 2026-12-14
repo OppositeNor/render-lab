@@ -25,6 +25,7 @@ impl Home {
                 self.draw_config(ctx, &ink, canvas, time);
                 None
             }
+            Page::Packages => self.draw_packages(ctx, &ink, canvas),
         };
         if self.knowledge
             && self.page == Page::Select
@@ -50,7 +51,7 @@ impl Home {
         choice
     }
 
-    /// The title page: the name, Play and Quit on a glass card, the language, and the credits.
+    /// The title page: the name, Play, Config, Packages, and Quit on a glass card, the language, and the credits.
     pub(super) fn draw_title(
         &mut self,
         ctx: &egui::Context,
@@ -59,7 +60,7 @@ impl Home {
         time: f32,
     ) -> Option<Choice> {
         let center = canvas.x / 2.0;
-        let card = Rect::from_center_size(pos2(center, canvas.y * 0.5), vec2(900.0, 710.0));
+        let card = Rect::from_center_size(pos2(center, canvas.y * 0.5), vec2(900.0, 766.0));
         glass_panel(ink.painter, card, 28, false);
         ink.text(
             pos2(center, card.min.y + 64.0),
@@ -82,30 +83,13 @@ impl Home {
             FontFamily::Proportional,
             palette::text_dim(),
         );
-        let button = vec2(460.0, 84.0);
-        let mut choice = None;
-        egui::Area::new(egui::Id::unique("home-title"))
+        let button = vec2(460.0, 76.0);
+        let choice = egui::Area::new(egui::Id::unique("home-title"))
             .fixed_pos(pos2(center - button.x / 2.0, rule + 96.0))
             .fade_in(false)
             .constrain(false)
-            .show(ctx, |ui| {
-                ui.spacing_mut().item_spacing = vec2(0.0, 22.0);
-                let play = glass_button(ui, button, tr("home-play"), 40.0, true);
-                self.widgets.push(("play".into(), play.rect));
-                if play.clicked() {
-                    self.page = Page::Fields;
-                }
-                let config = glass_button(ui, button, tr("home-config"), 40.0, true);
-                self.widgets.push(("config".into(), config.rect));
-                if config.clicked() {
-                    self.open_config(Category::Interface);
-                }
-                let quit = glass_button(ui, button, tr("home-quit"), 40.0, true);
-                self.widgets.push(("quit".into(), quit.rect));
-                if quit.clicked() {
-                    choice = Some(Choice::Quit);
-                }
-            });
+            .show(ctx, |ui| self.title_buttons(ui, button))
+            .inner;
         ink.text(
             pos2(40.0, canvas.y - 52.0),
             Align2::LEFT_TOP,
@@ -161,6 +145,32 @@ impl Home {
                 }
             });
         choice
+    }
+
+    /// The title card's buttons, `button` each, one under another: Play, Config, Packages, and Quit.
+    fn title_buttons(&mut self, ui: &mut egui::Ui, button: Vec2) -> Option<Choice> {
+        ui.spacing_mut().item_spacing = vec2(0.0, 16.0);
+        if self.title_button(ui, button, tr("home-play"), "play") {
+            self.page = Page::Fields;
+        }
+        if self.title_button(ui, button, tr("home-config"), "config") {
+            self.open_config(Category::Interface);
+        }
+        if self.title_button(ui, button, tr("home-packages"), "packages") {
+            self.page = Page::Packages;
+        }
+        if self.title_button(ui, button, tr("home-quit"), "quit") {
+            return Some(Choice::Quit);
+        }
+        None
+    }
+
+    /// One of the title card's buttons, `size`, labelled `label`, recorded for the autotest as `widget`: whether it
+    /// was clicked.
+    fn title_button(&mut self, ui: &mut egui::Ui, size: Vec2, label: &str, widget: &str) -> bool {
+        let button = glass_button(ui, size, label, 40.0, true);
+        self.widgets.push((widget.into(), button.rect));
+        button.clicked()
     }
 
     /// The photosensitivity warning: full screen and opaque, so nothing moves

@@ -73,7 +73,8 @@ enum Command {
         /// Render the homepage offscreen to this PNG instead of opening a window.
         #[arg(long)]
         snapshot: Option<PathBuf>,
-        /// The page the snapshot shows: title, fields (a folder per field of study), select, config, trial (the Config page's countdown),
+        /// The page the snapshot shows: title, title-card (the title without the photosensitivity warning over it), fields (a folder per field of study), select, config, trial (the Config page's countdown),
+        /// packages (every package with its status: active, waiting, or refused),
         /// starting (the homepage's loading page, while the title's scene loads), loading (the
         /// viewer's loading page, while the current investigation's first scene loads), viewer (the
         /// viewer on its first demonstration, with the dock), viewer:<demo> (the viewer on that demonstration), or viewer-timeline (the viewer playing
@@ -244,8 +245,8 @@ enum Command {
     /// images), and the points and arrow sets its story's arrows and labels
     /// can name; a story can also show a PNG resource by its key.
     Images,
-    /// List the packages in packages/ (their `manifest.toml`): name, author,
-    /// license, imports, exports, and demos.
+    /// List the installed packages: each one's status and what it misses,
+    /// metadata, imports, optional imports, exports, dependencies, library, and demos.
     Packages {
         #[arg(long)]
         json: bool,
@@ -622,6 +623,10 @@ pub fn main(app: App) -> Result<()> {
                 default_package: cli.package,
             });
         }
+        // The package reports and the cook need no investigation: they list what waits or is refused when none can run.
+        Command::Packages { json } => return packages(json),
+        Command::Resources { json } => return resources(json),
+        Command::Cook => return cook(),
         command => command,
     };
     let chosen = choose(cli.package.as_deref(), command.draws())?;

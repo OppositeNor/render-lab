@@ -355,6 +355,31 @@ fn load_all(table: &'static Table) -> Result<&'static [Option<Texts>], String> {
 /// A locale's bundle from its Fluent file, with the rich text's functions,
 /// and its messages' texts without values.
 fn load(id: &str, source: &str, locale: &str) -> Result<Texts, String> {
+    let (bundle, keys) = bundle(id, source, locale)?;
+    let mut plain = HashMap::new();
+    for key in keys {
+        let pattern = bundle
+            .get_message(&key)
+            .and_then(|m| m.value())
+            .ok_or_else(|| format!("{id}: {key} has no value"))?;
+        // Without values, a message's variables read as Fluent writes a missing one (`{$seconds}`).
+        let text: &'static str = Box::leak(
+            bundle
+                .format_pattern(pattern, None, &mut Vec::new())
+                .into_owned()
+                .into_boxed_str(),
+        );
+        plain.insert(key, text);
+    }
+    Ok(Texts { bundle, plain })
+}
+
+/// A locale's bundle from its Fluent file, with the rich text's functions, and its messages' keys.
+fn bundle(
+    id: &str,
+    source: &str,
+    locale: &str,
+) -> Result<(FluentBundle<FluentResource>, Vec<String>), String> {
     let resource = FluentResource::try_new(source.to_string())
         .map_err(|(_, e)| format!("{id}: not a Fluent file: {e:?}"))?;
     let keys: Vec<String> = resource
@@ -378,22 +403,7 @@ fn load(id: &str, source: &str, locale: &str) -> Result<Texts, String> {
     bundle
         .add_resource(resource)
         .map_err(|e| format!("{id}: {e:?}"))?;
-    let mut plain = HashMap::new();
-    for key in keys {
-        let pattern = bundle
-            .get_message(&key)
-            .and_then(|m| m.value())
-            .ok_or_else(|| format!("{id}: {key} has no value"))?;
-        // Without values, a message's variables read as Fluent writes a missing one (`{$seconds}`).
-        let text: &'static str = Box::leak(
-            bundle
-                .format_pattern(pattern, None, &mut Vec::new())
-                .into_owned()
-                .into_boxed_str(),
-        );
-        plain.insert(key, text);
-    }
-    Ok(Texts { bundle, plain })
+    Ok((bundle, keys))
 }
 
 /// The values of a text's placeholders: `args!(seconds = 10, mip = m)`.
@@ -583,6 +593,94 @@ pub fn try_package_text(package: &str, key: &str) -> Option<&'static str> {
     package_table(package).try_get(key)
 }
 
+/// `key` of a package whose content is not mounted (one that waits), from its built text tables in the current
+/// locale's chain (the `file` of its built collections' `text/<locale>` resource, beside its collection), the first
+/// table that reads and has it; None when none does. A manifest the cook wrote alone (it waited at the cook) has no
+/// collections: its source package's TOML collections are read (the `source` of that resource). Each is read once
+/// (its package, key, and locale), the text owned.
+pub fn unmounted_text(package: &crate::packages::Package, key: &str) -> Option<String> {
+    type Read = HashMap<(std::path::PathBuf, String, Locale), Option<String>>;
+    static READ: std::sync::Mutex<Option<Read>> = std::sync::Mutex::new(None);
+    let mut read = READ.lock().unwrap_or_else(|e| e.into_inner());
+    let entry = (package.dir.clone(), key.to_string(), current());
+    let read = read.get_or_insert_with(HashMap::new);
+    read.entry(entry)
+        .or_insert_with(
+            || match (&package.cooked_from, package.collections.is_empty()) {
+                (Some(source), true) => {
+                    let source = std::path::Path::new(source);
+                    read_unmounted((&package.name, source, &source_collections(source)), key)
+                }
+                _ => read_unmounted((&package.name, &package.dir, &package.collections), key),
+            },
+        )
+        .clone()
+}
+
+/// The resource collections the source package in `dir` provides, from its manifest.
+fn source_collections(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let text = std::fs::read_to_string(dir.join("manifest.toml")).unwrap_or_default();
+    let Ok(document) = toml_edit::Document::parse(text) else {
+        return Vec::new();
+    };
+    let provides = document
+        .get("provides")
+        .and_then(|p| p.as_array_of_tables());
+    let resource =
+        |entry: &&toml_edit::Table| entry.get("type").and_then(|t| t.as_str()) == Some("resource");
+    provides
+        .into_iter()
+        .flat_map(|all| all.iter())
+        .filter(resource)
+        .filter_map(|entry| entry.get("path")?.as_str().map(|path| dir.join(path)))
+        .collect()
+}
+
+/// `unmounted_text`, read from the built files of the package `name` in `dir`, with its built `collections`.
+fn read_unmounted(
+    (name, dir, collections): (&str, &std::path::Path, &[std::path::PathBuf]),
+    key: &str,
+) -> Option<String> {
+    let all = Locale::all();
+    for locale in current().chain().map(|i| all[i]) {
+        let id = format!("text/{}", locale.code().to_lowercase());
+        for collection in collections {
+            let Some(file) = built_file(collection, &id) else {
+                continue;
+            };
+            let full = format!("{name}.{id}");
+            // A table that does not read or parse leaves the key to the next locale's.
+            let beside = collection.parent().unwrap_or(dir);
+            let Ok(source) = std::fs::read_to_string(beside.join(file)) else {
+                continue;
+            };
+            let Ok((bundle, _)) = bundle(&full, &source, locale.code()) else {
+                continue;
+            };
+            if let Some(pattern) = bundle.get_message(key).and_then(|m| m.value()) {
+                return Some(
+                    bundle
+                        .format_pattern(pattern, None, &mut Vec::new())
+                        .into_owned(),
+                );
+            }
+        }
+    }
+    None
+}
+
+/// The `file` of the resource `id` in the built collection at `collection` (in a source collection, its `source`).
+fn built_file(collection: &std::path::Path, id: &str) -> Option<String> {
+    let text = std::fs::read_to_string(collection).ok()?;
+    let document = toml_edit::Document::parse(text).ok()?;
+    let resources = document.get("resource")?.as_array_of_tables()?;
+    let resource = resources
+        .iter()
+        .find(|r| r.get("id").and_then(|i| i.as_str()) == Some(id))?;
+    let file = resource.get("file").or_else(|| resource.get("source"));
+    file?.as_str().map(String::from)
+}
+
 /// The package tables made so far (`render_lab`'s own is `TEXT`).
 static PACKAGE_TABLES: std::sync::Mutex<Vec<&'static Table>> = std::sync::Mutex::new(Vec::new());
 
@@ -690,6 +788,49 @@ mod tests {
 
     /// The locale is global: tests that set it run one at a time.
     static LOCALE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[test]
+    fn an_unmounted_description_falls_back_past_a_broken_table() {
+        let _locale = LOCALE.lock().unwrap();
+        let dir = std::env::temp_dir().join(format!("render-lab-unmounted-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        // A collection in `sub/` names its tables beside it; the Chinese one does not parse.
+        std::fs::create_dir_all(dir.join("sub/text")).unwrap();
+        let collection = dir.join("sub/resources.toml");
+        let resource = |locale: &str| {
+            format!(
+                "[[resource]]\nid = \"text/{locale}\"\nkind = \"text\"\nfile = \"text/{locale}.ftl\"\n"
+            )
+        };
+        std::fs::write(&collection, resource("en") + &resource("zh-cn")).unwrap();
+        std::fs::write(dir.join("sub/text/en.ftl"), "about = The description.\n").unwrap();
+        std::fs::write(dir.join("sub/text/zh-cn.ftl"), "about = {\n").unwrap();
+        set(Locale::from_code("zh-CN").unwrap());
+        let read = read_unmounted(("p", &dir, &[collection]), "about");
+        set(Locale::EN);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(read.as_deref(), Some("The description."));
+    }
+
+    #[test]
+    fn a_stub_reads_its_description_from_its_source() {
+        let _locale = LOCALE.lock().unwrap();
+        let dir = std::env::temp_dir().join(format!("render-lab-stub-text-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("text")).unwrap();
+        // The source package's manifest provides a TOML collection that names its table's `source`.
+        let manifest =
+            "name = \"p\"\n\n[[provides]]\ntype = \"resource\"\npath = \"resources.toml\"\n";
+        std::fs::write(dir.join("manifest.toml"), manifest).unwrap();
+        let resource =
+            "[[resource]]\nid = \"text/en\"\nkind = \"file\"\nsource = \"text/en.ftl\"\n";
+        std::fs::write(dir.join("resources.toml"), resource).unwrap();
+        std::fs::write(dir.join("text/en.ftl"), "about = From the source.\n").unwrap();
+        set(Locale::EN);
+        let read = read_unmounted(("p", &dir, &source_collections(&dir)), "about");
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(read.as_deref(), Some("From the source."));
+    }
 
     #[test]
     fn object_names() {

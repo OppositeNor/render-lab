@@ -1,5 +1,6 @@
 //! The homepage's narration download: an investigation with no narrated video whose package says where its narration
-//! package is published (`narration-url`) gets a Download button where Watch was (src/install.rs; the address is
+//! package is published (an optional `[[dependency]]` with a `url`, `install::published_narration`) gets a Download
+//! button where Watch was (src/install.rs; the address is
 //! confirmed first, src/download.rs). Once installed, the button restarts the lab, which reads its packages at start.
 
 use super::*;
@@ -9,7 +10,7 @@ use crate::install::{Install, Status};
 pub(super) enum WatchButton {
     /// Watch its narrated video (enabled when it has one).
     Watch,
-    /// Download its narration package from this address (its manifest's `narration-url`).
+    /// Download its narration package from this address (its narration dependency's `url`).
     Download(&'static str),
     /// A download under way: its label, the button disabled.
     Busy(String),
@@ -27,6 +28,12 @@ impl Home {
         let Some(package) = chosen.package().filter(|_| !playable) else {
             return WatchButton::Watch;
         };
+        self.download_button(package)
+    }
+
+    /// The narration download of `package`, as a button: Download when it is missing and published (on a release
+    /// binary), its progress or Restart while it is installed, else Watch (no download to offer).
+    pub(super) fn download_button(&self, package: &'static str) -> WatchButton {
         if let Some(install) = self.install.as_ref() {
             // One download at a time: another investigation's leaves this one's button disabled.
             if install.package != package {
@@ -43,11 +50,7 @@ impl Home {
             };
         }
         // A checkout builds its own narration packages: nothing is downloaded beside them.
-        let url = resources::packages()
-            .iter()
-            .find(|p| p.name == package)
-            .and_then(|p| p.narration_url.as_deref());
-        match url {
+        match crate::install::published_narration(package) {
             Some(url) if resources::sources_dir().is_none() => WatchButton::Download(url),
             _ => WatchButton::Watch,
         }

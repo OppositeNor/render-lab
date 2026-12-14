@@ -8,12 +8,19 @@ use crate::plugin::abi::{RL_OK, RlBuffer, RlStatus};
 /// A packages directory with the exporter and an importer that negotiates
 /// with `negotiate`, each package's `lib/` linking to the example's library.
 fn directory(test: &str, negotiate: &str) -> PathBuf {
+    packages_with(test, negotiate, "import = [\"abi_exporter\"]", true)
+}
+
+/// A packages directory with an importer that negotiates with `negotiate`, its manifest naming the exporter with
+/// `naming` (an import or an optional import), and the exporter if `exporter`.
+fn packages_with(test: &str, negotiate: &str, naming: &str, exporter: bool) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("render-lab-abi-{test}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
-    for (name, import, symbol) in [
-        ("abi_exporter", "", "abi_exporter_negotiate"),
-        ("abi_importer", "\"abi_exporter\"", negotiate),
-    ] {
+    let both = [
+        ("abi_exporter", "import = []", "abi_exporter_negotiate"),
+        ("abi_importer", naming, negotiate),
+    ];
+    for (name, import, symbol) in both.into_iter().skip(usize::from(!exporter)) {
         let lib = dir.join(name).join("lib");
         fs::create_dir_all(&lib).unwrap();
         let file = libloading::library_filename(name);
@@ -25,7 +32,7 @@ fn directory(test: &str, negotiate: &str) -> PathBuf {
         );
         std::os::unix::fs::symlink(&built, lib.join(&file)).unwrap();
         let manifest = format!(
-            "name = \"{name}\"\nauthor = \"a\"\nlicense = \"MIT\"\nimport = [{import}]\nexport = []\nlibrary = \"{name}\"\nnegotiate = \"{symbol}\"\n"
+            "name = \"{name}\"\nauthor = \"a\"\nlicense = \"MIT\"\n{import}\nexport = []\nlibrary = \"{name}\"\nnegotiate = \"{symbol}\"\n"
         );
         fs::write(dir.join(name).join("manifest.toml"), manifest).unwrap();
     }
@@ -35,11 +42,18 @@ fn directory(test: &str, negotiate: &str) -> PathBuf {
 /// The importer's result of loading both packages.
 fn load_importer(test: &str, negotiate: &str) -> Result<Handles, String> {
     let dir = directory(test, negotiate);
-    let packages = scan(&dir, &dir).unwrap();
+    let packages = scan(&dir, &dir).unwrap().active;
     let mut loaded = load_all(&packages, load);
     assert_eq!(loaded[0].0.name, "abi_exporter");
-    assert!(loaded[0].1.is_ok(), "{:?}", loaded[0].1.as_ref().err());
-    loaded.pop().unwrap().1
+    assert!(
+        loaded[0].1.active().is_some(),
+        "{:?}",
+        loaded[0].1.problem()
+    );
+    match loaded.pop().unwrap().1 {
+        Status::Active { opened, .. } => Ok(opened),
+        other => Err(other.problem().unwrap_or_default()),
+    }
 }
 
 #[test]
@@ -96,5 +110,53 @@ fn another_signature_refuses_the_importer() {
     assert!(
         error.contains("`abi_exporter_sum_v1` has another signature"),
         "{error}"
+    );
+}
+
+#[test]
+fn an_optional_import_resolves_only_when_its_library_is_handed() {
+    type OptionalFn = unsafe extern "C" fn(*mut i32, *mut RlBuffer) -> RlStatus;
+    // One test, in order: the importer's statics are shared by every load of its library.
+    let naming = "import = []\noptional-import = [\"abi_exporter\"]";
+    let resolved = |exporter: bool| {
+        let dir = packages_with(
+            "optional",
+            "abi_importer_negotiate_optional",
+            naming,
+            exporter,
+        );
+        let packages = scan(&dir, &dir).unwrap().active;
+        let (_, status) = load_all(&packages, load).pop().unwrap();
+        let Status::Active {
+            opened,
+            unavailable,
+        } = status
+        else {
+            panic!("{:?}", status.problem());
+        };
+        let library = opened.library.unwrap();
+        // SAFETY: the importer's export, of this type (lab/abi-test/importer).
+        let optional = unsafe {
+            *library
+                .get::<OptionalFn>(b"abi_importer_optional_v1")
+                .unwrap()
+        };
+        let mut found = -1;
+        assert_eq!(unsafe { optional(&mut found, std::ptr::null_mut()) }, RL_OK);
+        (found, unavailable)
+    };
+    assert_eq!(resolved(true), (1, Vec::new()));
+    assert_eq!(resolved(false), (0, vec!["abi_exporter".to_string()]));
+    // A library that names it only among its optional imports waits for it.
+    let dir = packages_with(
+        "optional-needed",
+        "abi_importer_negotiate_optional_needed",
+        naming,
+        false,
+    );
+    let packages = scan(&dir, &dir).unwrap().active;
+    let (_, status) = load_all(&packages, load).pop().unwrap();
+    assert!(
+        matches!(&status, Status::Wait(m) if m[0].name == "abi_exporter" && m[0].why == Why::Required)
     );
 }

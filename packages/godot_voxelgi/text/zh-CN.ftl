@@ -373,3 +373,4 @@ listing-voxel_gi_compute-title = 一个像素的锥体
 
 # The Scene window's entities (Investigation::entities).
 entity-light = 光源
+package-description = Godot 引擎的 VoxelGI，移植到实验室：这项研究的代码、演示和源码出处。

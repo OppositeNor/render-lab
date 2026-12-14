@@ -26,8 +26,12 @@ pub struct Resource {
 }
 
 struct Registry {
-    /// Each after the packages it imports.
+    /// The active packages, each after the packages it imports.
     packages: Vec<Package>,
+    /// The packages that wait, each with what it misses, and those refused, by name, with why (src/packages.rs
+    /// `scan`; from a checkout, its source packages' refusals too).
+    waiting: Vec<(Package, Vec<packages::Missing>)>,
+    refused: Vec<(String, String)>,
     resources: Vec<Resource>,
     shaders: Vec<ShaderDeclaration>,
     /// The demos that narrate each package's investigations (its own, and those of packages `for` it), as the
@@ -88,7 +92,8 @@ pub fn build_packages() -> Result<Option<cook::Report>> {
 
 fn mount() -> Result<Registry> {
     let root = root().to_path_buf();
-    if let Some(report) = build_packages()?
+    let cooked = build_packages()?;
+    if let Some(report) = &cooked
         && (!report.produced.is_empty() || !report.libraries.is_empty())
     {
         eprintln!(
@@ -105,7 +110,15 @@ fn mount() -> Result<Registry> {
             dir.display()
         ));
     }
-    let packages = packages::scan(&root, &dir).map_err(|e| anyhow!(e))?;
+    let packages::Scan {
+        active: packages,
+        mut waiting,
+        mut refused,
+    } = packages::scan(&root, &dir).map_err(|e| anyhow!(e))?;
+    if let Some(report) = cooked {
+        add_source_refusals(&mut waiting, &mut refused, report.refused);
+    }
+    report_unmounted(&waiting, &refused);
     let (mut resources, shaders, overrides) = read_collections(&root, &packages)?;
     // A package replaces, for everyone, what an imported package lets it.
     apply_overrides(&mut resources, overrides)?;
@@ -165,10 +178,44 @@ fn mount() -> Result<Registry> {
     remember_sources(&resources);
     Ok(Registry {
         packages,
+        waiting,
+        refused,
         resources,
         shaders,
         timelines,
     })
+}
+
+/// Adds the source packages the build refused (which it leaves no built package of) to `refused`, and names them
+/// as refused, not missing, in what the waiting packages miss.
+fn add_source_refusals(
+    waiting: &mut [(Package, Vec<packages::Missing>)],
+    refused: &mut Vec<(String, String)>,
+    sources: Vec<(String, String)>,
+) {
+    for (_, missing) in waiting.iter_mut() {
+        for m in missing.iter_mut() {
+            if m.why == packages::Why::NotInstalled && sources.iter().any(|(n, _)| n == &m.name) {
+                m.why = packages::Why::Refused;
+            }
+        }
+    }
+    for (name, error) in sources {
+        if !refused.iter().any(|(n, _)| n == &name) {
+            refused.push((name, error));
+        }
+    }
+}
+
+/// Tells the log which packages are not mounted, and why.
+fn report_unmounted(waiting: &[(Package, Vec<packages::Missing>)], refused: &[(String, String)]) {
+    for (package, missing) in waiting {
+        let why = packages::Missing::describe_all(missing);
+        eprintln!("packages: {} waits: {why}", package.manifest);
+    }
+    for (name, error) in refused {
+        eprintln!("packages: `{name}` was refused: {error}");
+    }
 }
 
 /// The source of every editable resource as the run read it: an in-place editor write changes a hard-linked
@@ -257,13 +304,14 @@ fn read_collections(
     let mut shaders: Vec<ShaderDeclaration> = Vec::new();
     let mut overrides: Vec<Declaration> = Vec::new();
     for (i, package) in packages.iter().enumerate() {
-        let resolve = |reference: &str| packages::resolve(package, &packages[..i], reference);
+        let resolve =
+            |reference: &str| packages::resolve_optional(package, &packages[..i], reference);
         for collection in &package.collections {
             let read = pipeline::read_collection(
                 root,
                 &package.dir,
                 collection,
-                &package.name,
+                (&package.name, &package.optional_imports),
                 Form::Built,
                 &resolve,
             )
@@ -357,9 +405,19 @@ fn registry() -> &'static Registry {
     REGISTRY.get_or_init(|| mount().unwrap_or_else(|e| panic!("{e:#}")))
 }
 
-/// Every package, each after the packages it imports.
+/// Every mounted (active) package, each after the packages it imports.
 pub fn packages() -> &'static [Package] {
     &registry().packages
+}
+
+/// The packages that wait, each with what it misses (none of their content is mounted).
+pub fn waiting() -> &'static [(Package, Vec<packages::Missing>)] {
+    &registry().waiting
+}
+
+/// The packages that were refused, by name, with why.
+pub fn refused() -> &'static [(String, String)] {
+    &registry().refused
 }
 
 /// The legal notices of package `name` (`[[notice]]`, src/packages.rs):

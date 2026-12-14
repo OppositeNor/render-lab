@@ -315,7 +315,11 @@ jobs:
           RUSTFLAGS: ${{ runner.os == 'macOS' && '-Dwarnings -Crpath' || '-Dwarnings' }}
         run: |
           cargo build --release --locked
-          target/release/render-lab cook
+          target/release/render-lab cook | tee cook.log
+          # A release ships every package but the narration: none of them may wait (a manifest-only stub) or be refused.
+          if grep -E '^(waiting|refused) ' cook.log | grep -vE '^(waiting|refused) [a-z0-9_]+_narration:'; then
+            echo "a package the release ships waits or was refused"; exit 1
+          fi
       - name: Package
         run: |
           dist="render-lab-${GITHUB_REF_NAME}-${{ matrix.name }}"

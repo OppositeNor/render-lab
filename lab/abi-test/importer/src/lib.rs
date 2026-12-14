@@ -2,8 +2,10 @@
 //! src/packages/library_tests.rs): it imports the functions of
 //! lab/abi-test/exporter. Each negotiation function imports another set:
 //! all that exist with their signatures (`abi_importer_negotiate`), one the
-//! exporter does not have (`…_missing`), and one of another signature
-//! (`…_other`). `cargo build --release` builds it.
+//! exporter does not have (`…_missing`), one of another signature
+//! (`…_other`), and the sum as an optional import, which it can do without
+//! (`…_optional`) or not (`…_optional_needed`). `cargo build --release`
+//! builds it.
 
 use lab::investigation::Investigation;
 use lab::plugin::InvestigationsFn;
@@ -27,6 +29,7 @@ static SUM: Import<SumFn> = Import::new("abi_exporter", "sum_v1");
 static FAIL: Import<FailFn> = Import::new("abi_exporter", "fail_v1");
 static MISSING: Import<FailFn> = Import::new("abi_exporter", "missing_v1");
 static OTHER_SUM: Import<OtherSumFn> = Import::new("abi_exporter", "sum_v1");
+static OPTIONAL_SUM: Import<SumFn> = Import::new("abi_exporter", "sum_v1");
 
 /// The sum `investigations` computed through the import: -1 before it ran.
 static LISTED: AtomicI32 = AtomicI32::new(-1);
@@ -56,6 +59,13 @@ lab::export! {
         Ok(())
     }
 
+    /// Writes 1 when the optional import resolved, else 0.
+    pub fn abi_importer_optional_v1(out: *mut i32) -> Result<(), String> {
+        // SAFETY: the caller's integer.
+        unsafe { *out = i32::from(OPTIONAL_SUM.try_get().is_some()) };
+        Ok(())
+    }
+
     /// Calls the exporter's `fail_v1` with `code`: its message.
     pub fn abi_importer_fail_v1(code: i32) -> Result<(), String> {
         // SAFETY: the exporter's function, resolved by the negotiation.
@@ -66,3 +76,14 @@ lab::export! {
 lab::negotiate!(abi_importer_negotiate, ["investigations" => investigations as InvestigationsFn], imports [SUM, FAIL]);
 lab::negotiate!(abi_importer_negotiate_missing, ["investigations" => investigations as InvestigationsFn], imports [SUM, MISSING]);
 lab::negotiate!(abi_importer_negotiate_other, ["investigations" => investigations as InvestigationsFn], imports [OTHER_SUM]);
+lab::negotiate!(
+    abi_importer_negotiate_optional,
+    ["investigations" => investigations as InvestigationsFn],
+    optional imports [OPTIONAL_SUM],
+    optional ["abi_exporter"]
+);
+lab::negotiate!(
+    abi_importer_negotiate_optional_needed,
+    ["investigations" => investigations as InvestigationsFn],
+    optional imports [OPTIONAL_SUM]
+);

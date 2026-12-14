@@ -26,16 +26,22 @@
 //! before it. Through them it resolves the C functions it imports from them
 //! (`abi::Import`, named in its `negotiate!`), before it answers; the C ABI
 //! between packages is `abi`'s.
+//!
+//! Last, it hands the library the names of its manifest's `[[dependency]]`
+//! packages that are unavailable (src/packages.rs), with a flag for each in
+//! the loader's memory. The library flags each one it cannot do without (all
+//! but those its `negotiate!` names `optional [..]`) and answers `WAIT` when
+//! it flagged any, registering no handle; its package then waits.
 
 pub mod abi;
 
 use crate::investigation::Investigation;
-use abi::{RlBuffer, RlPackage};
+use abi::{RlBuffer, RlPackage, RlStr};
 use std::collections::BTreeMap;
 use std::ffi::{CStr, c_char, c_void};
 
 /// The interface version this loader speaks; a library speaks the same one.
-pub const INTERFACE_VERSION: u32 = 2;
+pub const INTERFACE_VERSION: u32 = 3;
 
 /// The lab's build: its version, the compiler, and a hash of its sources
 /// (build.rs). A library compiled against another build is refused.
@@ -55,6 +61,8 @@ pub const ERROR_ABI: i32 = 3;
 pub const ERROR_HANDLE: i32 = 4;
 /// An import could not be resolved; why is in `message`.
 pub const ERROR_IMPORT: i32 = 5;
+/// It cannot do without a missing dependency: it flagged each in `required`, and registered no handle.
+pub const WAIT: i32 = 6;
 
 /// The loader's side of the negotiation.
 #[repr(C)]
@@ -78,6 +86,12 @@ pub struct Negotiation {
     pub imports_len: usize,
     /// The loader's buffer for why the library refused.
     pub message: RlBuffer,
+    /// The `[[dependency]]` packages and optional imports that are unavailable, by name, in the manifest's order.
+    pub missing: *const RlStr,
+    pub missing_len: usize,
+    /// The loader's flags, `missing_len` of them, all 0: the library sets 1 for each missing dependency it cannot
+    /// do without.
+    pub required: *mut u8,
 }
 
 /// A negotiation function, as the manifest's `negotiate` names it.
@@ -95,20 +109,30 @@ pub type FeaturesFn = fn() -> &'static [&'static dyn crate::feature::Feature];
 /// of that handle's type (`"investigations" => f as InvestigationsFn`). After
 /// them, `imports [A, B]` names the package's `abi::Import` statics: each is
 /// resolved from the loader's handles before any handle is registered, and
-/// the first that fails refuses the negotiation with its reason.
+/// the first that fails refuses the negotiation with its reason. Then
+/// `optional imports [C, D]` names the `Import` statics of its optional
+/// imports (`optional-import`): each is resolved when the loader hands that
+/// package's library, and stays empty otherwise (`Import::try_get`). Then
+/// `optional ["name", …]` names the dependencies and optional imports it can
+/// do without when they are missing; it waits for any other that is missing.
+/// Each of the three is left out when it is empty.
 #[macro_export]
 macro_rules! negotiate {
-    ($symbol:ident, [$($name:literal => $handle:expr),* $(,)?]) => {
-        $crate::negotiate!($symbol, [$($name => $handle),*], imports []);
-    };
-    ($symbol:ident, [$($name:literal => $handle:expr),* $(,)?], imports [$($import:expr),* $(,)?]) => {
+    (
+        $symbol:ident,
+        [$($name:literal => $handle:expr),* $(,)?]
+        $(, imports [$($import:expr),* $(,)?])?
+        $(, optional imports [$($optional_import:expr),* $(,)?])?
+        $(, optional [$($optional:literal),* $(,)?])?
+        $(,)?
+    ) => {
         /// The package's negotiation function (the lab's src/plugin.rs).
         ///
         /// # Safety
         /// `negotiation` is the loader's, valid for the call.
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $symbol(negotiation: *mut $crate::plugin::Negotiation) -> i32 {
-            use $crate::plugin::{ABI, ERROR_ABI, ERROR_IMPORT, ERROR_STRUCT, ERROR_VERSION, INTERFACE_VERSION, NEGOTIATED};
+            use $crate::plugin::{ABI, ERROR_ABI, ERROR_IMPORT, ERROR_STRUCT, ERROR_VERSION, INTERFACE_VERSION, NEGOTIATED, WAIT};
             // Compiled here, against this library's lab: the structure only.
             // SAFETY: the caller's; the size is checked before any other field is read.
             let Some(n) = (unsafe { negotiation.as_mut() }) else { return ERROR_STRUCT };
@@ -126,16 +150,26 @@ macro_rules! negotiate {
                 return ERROR_ABI;
             }
             // The imports, resolved from the handles of the packages imported, before any handle can run.
-            let imports: &[&dyn $crate::plugin::abi::Resolve] = &[$(&$import),*];
-            if !imports.is_empty() {
+            let imports: &[&dyn $crate::plugin::abi::Resolve] = &[$($(&$import),*)?];
+            // And the optional imports, from the handles of those available.
+            let optional_imports: &[&dyn $crate::plugin::abi::Resolve] = &[$($(&$optional_import),*)?];
+            if !imports.is_empty() || !optional_imports.is_empty() {
                 // SAFETY: the loader's list, `imports_len` handles alive for the call.
                 let packages = unsafe { $crate::plugin::imports(n) };
-                for import in imports {
-                    if let Err(e) = import.resolve(packages) {
+                let required = imports.iter().map(|i| i.resolve(packages));
+                let optional = optional_imports.iter().map(|i| i.resolve_optional(packages));
+                for result in required.chain(optional) {
+                    if let Err(e) = result {
                         n.message.write(&e);
                         return ERROR_IMPORT;
                     }
                 }
+            }
+            // The missing dependencies and optional imports it does without; it flags the rest and waits.
+            let optional: &[&str] = &[$($($optional),*)?];
+            // SAFETY: the loader's names and flags, `missing_len` of each, alive for the call.
+            if unsafe { $crate::plugin::flag_required(n, optional) } {
+                return WAIT;
             }
             $(
                 let handle = ($handle) as *const ::core::ffi::c_void;
@@ -148,6 +182,34 @@ macro_rules! negotiate {
             NEGOTIATED
         }
     };
+}
+
+/// Flags each missing dependency of a negotiation that `optional` does not name, in its `required`: whether it
+/// flagged any.
+///
+/// # Safety
+/// `n` is the loader's, its `missing` names and `required` flags `missing_len` long and alive for the call.
+pub unsafe fn flag_required(n: &mut Negotiation, optional: &[&str]) -> bool {
+    if n.missing.is_null() || n.required.is_null() || n.missing_len == 0 {
+        return false;
+    }
+    // SAFETY: the caller's.
+    let (missing, required) = unsafe {
+        (
+            std::slice::from_raw_parts(n.missing, n.missing_len),
+            std::slice::from_raw_parts_mut(n.required, n.missing_len),
+        )
+    };
+    let mut any = false;
+    for (name, flag) in missing.iter().zip(required) {
+        // SAFETY: the loader's UTF-8 names, alive for the call.
+        let name = unsafe { name.as_str() };
+        if !name.is_some_and(|name| optional.contains(&name)) {
+            *flag = 1;
+            any = true;
+        }
+    }
+    any
 }
 
 /// The imports' handles of a negotiation (an empty list for none).
@@ -214,15 +276,29 @@ unsafe extern "C" fn register(map: *mut c_void, name: *const c_char, handle: *co
     NEGOTIATED
 }
 
-/// The loader's side: calls a library's negotiation function and returns the
-/// handles it registered, or why it refused.
+/// What a library answered: its handles and the missing dependencies it does without, or the missing dependencies
+/// it waits for.
+pub enum Negotiated {
+    Active(Handles, Vec<String>),
+    Wait(Vec<String>),
+}
+
+/// The loader's side: calls a library's negotiation function, handing it the
+/// names of its `missing` dependencies, and returns what it answered, or why
+/// it refused.
 ///
 /// # Safety
 /// `negotiate` is a library's function of the type `NegotiateFn`, and
 /// `imports` the handles of its imports' libraries.
-pub unsafe fn negotiate(negotiate: NegotiateFn, imports: &[RlPackage]) -> Result<Handles, String> {
+pub unsafe fn negotiate(
+    negotiate: NegotiateFn,
+    imports: &[RlPackage],
+    missing: &[&str],
+) -> Result<Negotiated, String> {
     let mut handles = Handles::default();
     let mut message = [0u8; 1024];
+    let names: Vec<RlStr> = missing.iter().map(|m| RlStr::borrowed(m)).collect();
+    let mut required = vec![0u8; missing.len()];
     let mut negotiation = Negotiation {
         struct_size: size_of::<Negotiation>(),
         interface_version: INTERFACE_VERSION,
@@ -233,14 +309,35 @@ pub unsafe fn negotiate(negotiate: NegotiateFn, imports: &[RlPackage]) -> Result
         imports: imports.as_ptr(),
         imports_len: imports.len(),
         message: RlBuffer::new(&mut message),
+        missing: names.as_ptr(),
+        missing_len: names.len(),
+        required: required.as_mut_ptr(),
     };
     // SAFETY: the caller's.
-    match unsafe { negotiate(&mut negotiation) } {
+    let code = unsafe { negotiate(&mut negotiation) };
+    let waits_for: Vec<String> = missing
+        .iter()
+        .zip(&required)
+        .filter(|(_, flag)| **flag != 0)
+        .map(|(name, _)| name.to_string())
+        .collect();
+    match code {
         NEGOTIATED if negotiation.interface_version != INTERFACE_VERSION => Err(format!(
             "it answered interface version {}, and this lab speaks {INTERFACE_VERSION}; rebuild it",
             negotiation.interface_version
         )),
-        NEGOTIATED => Ok(handles),
+        NEGOTIATED if !waits_for.is_empty() => Err(format!(
+            "it negotiated, and flagged a dependency it cannot do without ({})",
+            waits_for.join(", ")
+        )),
+        NEGOTIATED => {
+            let unavailable = missing.iter().map(|m| m.to_string()).collect();
+            Ok(Negotiated::Active(handles, unavailable))
+        }
+        WAIT if waits_for.is_empty() => {
+            Err("it waits, and flagged no dependency it cannot do without".into())
+        }
+        WAIT => Ok(Negotiated::Wait(waits_for)),
         ERROR_STRUCT => Err("it does not know this lab's negotiation structure; rebuild it".into()),
         ERROR_VERSION => Err(format!(
             "it does not speak interface version {INTERFACE_VERSION}; rebuild it"
@@ -291,36 +388,85 @@ mod tests {
         unsafe { (n.register)(n.map, c"investigations".as_ptr(), handle) }
     }
 
+    // A library that does without the dependency `n`.
+    crate::negotiate!(without_n, ["investigations" => none as InvestigationsFn], optional ["n"]);
+
+    /// A library that answers `NEGOTIATED` and flags a dependency anyway.
+    unsafe extern "C" fn flags_and_negotiates(n: *mut Negotiation) -> i32 {
+        let n = unsafe { &mut *n };
+        unsafe { flag_required(n, &[]) };
+        NEGOTIATED
+    }
+
+    /// A library that answers `WAIT` and flags nothing.
+    unsafe extern "C" fn waits_for_nothing(_: *mut Negotiation) -> i32 {
+        WAIT
+    }
+
+    /// What a library answered, or its error.
+    fn answer(f: NegotiateFn, missing: &[&str]) -> Result<Negotiated, String> {
+        unsafe { negotiate(f, &[], missing) }
+    }
+
+    /// A library's handles, from an answer that must be `Active`.
+    fn active(answer: Result<Negotiated, String>) -> (Handles, Vec<String>) {
+        match answer {
+            Ok(Negotiated::Active(handles, unavailable)) => (handles, unavailable),
+            Ok(Negotiated::Wait(w)) => panic!("it waits for {w:?}"),
+            Err(e) => panic!("{e}"),
+        }
+    }
+
     #[test]
     fn refuses_another_interface_version() {
-        let error = unsafe { negotiate(version_one, &[]) }.err().unwrap();
+        let error = answer(version_one, &[]).err().unwrap();
         assert!(error.contains("interface version 1"), "{error}");
     }
 
     #[test]
     fn negotiates() {
-        let handles = unsafe { negotiate(good, &[]) }.unwrap();
+        let (handles, unavailable) = active(answer(good, &[]));
         assert_eq!(handles.names().collect::<Vec<_>>(), ["investigations"]);
-        assert!(handles.investigations().unwrap()().is_empty());
+        assert!(handles.investigations().unwrap()().is_empty() && unavailable.is_empty());
         // `features` is optional: a library without it has none.
         assert!(handles.features().is_none());
-        let handles = unsafe { negotiate(with_features, &[]) }.unwrap();
+        let (handles, _) = active(answer(with_features, &[]));
         assert_eq!(
             handles.names().collect::<Vec<_>>(),
             ["features", "investigations"]
         );
         assert!(handles.features().unwrap()().is_empty());
+        assert!(answer(twice, &[]).err().unwrap().contains("twice"));
         assert!(
-            unsafe { negotiate(twice, &[]) }
-                .err()
-                .unwrap()
-                .contains("twice")
-        );
-        assert!(
-            unsafe { negotiate(other_build, &[]) }
+            answer(other_build, &[])
                 .err()
                 .unwrap()
                 .contains("another build")
         );
+    }
+
+    #[test]
+    fn a_missing_dependency_is_optional_or_waited_for() {
+        // Named optional: active, and told what it does without.
+        let (handles, unavailable) = active(answer(without_n, &["n"]));
+        assert_eq!(handles.names().collect::<Vec<_>>(), ["investigations"]);
+        assert_eq!(unavailable, ["n"]);
+        // Any other: it waits for it alone, and registers nothing.
+        match answer(without_n, &["n", "m"]) {
+            Ok(Negotiated::Wait(waits_for)) => assert_eq!(waits_for, ["m"]),
+            _ => panic!("it does not wait for `m`"),
+        }
+        match answer(good, &["n"]) {
+            Ok(Negotiated::Wait(waits_for)) => assert_eq!(waits_for, ["n"]),
+            _ => panic!("it does not wait for `n`"),
+        }
+    }
+
+    #[test]
+    fn refuses_an_answer_that_contradicts_its_flags() {
+        let error = answer(flags_and_negotiates, &["n"]).err().unwrap();
+        assert!(error.contains("flagged a dependency"), "{error}");
+        let error = answer(waits_for_nothing, &["n"]).err().unwrap();
+        assert!(error.contains("flagged no dependency"), "{error}");
     }
 }

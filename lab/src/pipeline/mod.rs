@@ -29,7 +29,12 @@
 //! resource's output instead, `file` (relative to it), and its `stamp`: a
 //! hash of its kind, its processor's code, its parameters, and its source's
 //! size and time, so a build that changes none of them keeps the output.
+//!
+//! A collection may be written in Lamlet (a `.lam` file, `lamlet.rs`), to
+//! list what it holds by the optional imports available. A built collection
+//! then marks its resources `conditional` and names the `.lam` in `lamlet`.
 
+pub mod lamlet;
 mod mesh;
 mod radiance;
 
@@ -108,6 +113,7 @@ const BUILT_FIELDS: &[&str] = &[
     "overridable",
     "override",
     "built",
+    "conditional",
 ];
 
 /// Which form of a collection to read: a source package's (`source` and the
@@ -143,6 +149,7 @@ pub struct Declaration {
 }
 
 /// A WGSL module as its collection declares it.
+#[derive(Clone)]
 pub struct ShaderDeclaration {
     pub id: String,
     pub manifest: String,
@@ -180,44 +187,88 @@ fn valid_id(id: &str) -> bool {
 
 /// Reads one collection of the package `package` (in `package_dir`), in
 /// `form`: its ids become full keys, and `resolve` turns its references into
-/// full keys. A source must be inside its package.
+/// full keys. A source must be inside its package. A Lamlet collection is
+/// evaluated with `optional`, the package's optional imports, and only it may
+/// name their keys (`resolve` accepts them; a TOML collection's references
+/// may not); a built one's conditional resources mount only when its `.lam`
+/// selects them again.
 pub fn read_collection(
     root: &Path,
     package_dir: &Path,
     path: &Path,
-    package: &str,
+    (package, optional): (&str, &[crate::packages::Dependency]),
     form: Form,
     resolve: &dyn Fn(&str) -> Result<String, String>,
 ) -> Result<Collection, String> {
     let mut out = Collection::default();
     let name = relative(root, path);
     let fail = |message: String| format!("resources: {name}: {message}");
-    let text = fs::read_to_string(path).map_err(|e| fail(format!("read: {e}")))?;
+    let text = if lamlet::is_lamlet(path) {
+        lamlet::evaluate(path, &name, optional).map_err(fail)?
+    } else {
+        fs::read_to_string(path).map_err(|e| fail(format!("read: {e}")))?
+    };
     let document = toml_edit::Document::parse(text).map_err(|e| fail(format!("parse: {e}")))?;
     let dir = path.parent().unwrap();
+    // A TOML collection's references (and a built one's, but for what came from a `.lam`) name no optional import.
+    let plain = |reference: &str| match reference.split_once('.') {
+        Some((import, _)) if optional.iter().any(|o| o.name == import) => Err(format!(
+            "`{reference}` names the optional import `{import}`: only a Lamlet collection names its keys"
+        )),
+        _ => resolve(reference),
+    };
+    let own: &dyn Fn(&str) -> Result<String, String> = if lamlet::is_lamlet(path) {
+        resolve
+    } else {
+        &plain
+    };
     for (key, _) in document.as_table() {
-        if key != "resource" && key != "shader" {
+        let lamlet = key == "lamlet" && form == Form::Built;
+        if key != "resource" && key != "shader" && !lamlet {
             return Err(fail(format!(
                 "unknown key `{key}` (a collection has `[[resource]]` and `[[shader]]` tables)"
             )));
         }
     }
-    if let Some(shaders) = document.get("shader") {
+    let selected = select_built(
+        document.as_table(),
+        dir,
+        (package, &name),
+        optional,
+        resolve,
+    )?;
+    if let Some((_, shaders)) = &selected {
+        out.shaders.extend(shaders.iter().cloned());
+    }
+    if let Some(shaders) = document.get("shader").filter(|s| !is_empty_list(s)) {
         let tables = shaders
             .as_array_of_tables()
             .ok_or_else(|| fail("`shader` is a list of `[[shader]]` tables".into()))?;
         for table in tables {
             out.shaders
-                .push(read_shader(table, (package, &name), resolve, &fail)?);
+                .push(read_shader(table, (package, &name), own, &fail)?);
         }
     }
-    let Some(resources) = document.get("resource") else {
-        return Ok(out);
+    let Some(resources) = document.get("resource").filter(|r| !is_empty_list(r)) else {
+        return check_selected(selected.as_ref(), &out, &fail).map(|_| out);
     };
     let tables = resources
         .as_array_of_tables()
         .ok_or_else(|| fail("`resource` is a list of `[[resource]]` tables".into()))?;
     for table in tables {
+        // A built conditional resource came from a `.lam`, and mounts only when it selects it.
+        let conditional =
+            form == Form::Built && table.get("conditional").and_then(|c| c.as_bool()) == Some(true);
+        if conditional {
+            let id = table.get("id").and_then(|i| i.as_str()).unwrap_or_default();
+            let full = format!("{package}.{id}");
+            if !selected
+                .as_ref()
+                .is_some_and(|(ids, _)| ids.contains(&full))
+            {
+                continue;
+            }
+        }
         let reading = Reading {
             root,
             package_dir,
@@ -225,11 +276,67 @@ pub fn read_collection(
             package,
             name: &name,
             form,
-            resolve,
+            resolve: if conditional {
+                resolve
+            } else {
+                own
+            },
         };
         out.resources.push(read_resource(table, &reading, &fail)?);
     }
+    check_selected(selected.as_ref(), &out, &fail)?;
     Ok(out)
+}
+
+/// Whether a collection's entry is an empty list (a Lamlet collection's `{'}`).
+fn is_empty_list(item: &toml_edit::Item) -> bool {
+    item.as_array().is_some_and(|a| a.is_empty())
+}
+
+/// What a built collection's `.lam` collections (its `lamlet` list) select, evaluated with `optional`; None when it
+/// has none.
+fn select_built(
+    document: &toml_edit::Table,
+    dir: &Path,
+    (package, name): (&str, &str),
+    optional: &[crate::packages::Dependency],
+    resolve: &dyn Fn(&str) -> Result<String, String>,
+) -> Result<Option<lamlet::Selection>, String> {
+    let Some(item) = document.get("lamlet") else {
+        return Ok(None);
+    };
+    let files: Option<Vec<&str>> = item
+        .as_array()
+        .and_then(|a| a.iter().map(|v| v.as_str()).collect());
+    let files = files.ok_or_else(|| format!("resources: {name}: `lamlet` is a list of files"))?;
+    let mut selected = lamlet::Selection::default();
+    for file in files {
+        let (ids, shaders) = lamlet::select(&dir.join(file), (package, name), optional, resolve)?;
+        selected.0.extend(ids);
+        selected.1.extend(shaders);
+    }
+    Ok(Some(selected))
+}
+
+/// Fails when a built collection's `.lam` selects a resource the build did not make (it was cooked without an
+/// optional import that is available now).
+fn check_selected(
+    selected: Option<&lamlet::Selection>,
+    out: &Collection,
+    fail: &dyn Fn(String) -> String,
+) -> Result<(), String> {
+    let Some((ids, _)) = selected else {
+        return Ok(());
+    };
+    match ids
+        .iter()
+        .find(|id| !out.resources.iter().any(|r| &r.id == *id))
+    {
+        Some(id) => Err(fail(format!(
+            "`{id}` was not built (the package was cooked without an optional import it needs: cook it again)"
+        ))),
+        None => Ok(()),
+    }
 }
 
 /// What a collection's resources are read in: the checkout's root, the package's directory, the collection's
@@ -511,6 +618,17 @@ fn source_path(
 }
 
 impl Declaration {
+    /// Whether it declares the same resource as `other`: its id, kind, source, parameters, license, and flags.
+    pub fn same_as(&self, other: &Declaration) -> bool {
+        self.id == other.id
+            && self.kind.name == other.kind.name
+            && self.local == other.local
+            && self.params.0 == other.params.0
+            && self.license == other.license
+            && (self.overridable, &self.overrides, self.built)
+                == (other.overridable, &other.overrides, other.built)
+    }
+
     /// Its key in its package (its full key without the package).
     pub fn key(&self) -> &str {
         self.id.split_once('.').map(|(_, k)| k).unwrap_or(&self.id)
