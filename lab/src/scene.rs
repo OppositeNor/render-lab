@@ -65,7 +65,9 @@ impl SceneId {
     /// The scene with this key, if its package declares it: the lab's
     /// `scene/<key>`, or the resource a full key names.
     pub fn find(key: &str) -> Option<SceneId> {
-        crate::resources::find(&SceneId(Box::leak(key.to_string().into_boxed_str())).resource())?;
+        crate::resources::find(
+            &SceneId(Box::leak(key.to_string().into_boxed_str())).resource_key(),
+        )?;
         static FOUND: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::new());
         let mut found = FOUND.lock().unwrap();
         let key = match found.iter().find(|k| **k == key) {
@@ -90,11 +92,6 @@ impl SceneId {
 
     /// Its resource's full key.
     pub fn resource_key(self) -> String {
-        self.resource()
-    }
-
-    /// Its resource's full key.
-    fn resource(self) -> String {
         if self.0.contains('.') {
             self.0.to_string()
         } else {
@@ -228,7 +225,7 @@ fn description(id: SceneId) -> &'static Description {
     if let Some(d) = scenes.get(id.0) {
         return d;
     }
-    let resource = id.resource();
+    let resource = id.resource_key();
     let text =
         crate::script::data::resource_toml(&resource).unwrap_or_else(|e| panic!("{resource}: {e}"));
     let d: &'static Description = Box::leak(Box::new(
@@ -241,7 +238,7 @@ fn description(id: SceneId) -> &'static Description {
 /// Checks a scene's resource and contents without caching it: a reload validates a changed scene before it lets
 /// the descriptions be read again.
 pub fn check(id: SceneId) -> anyhow::Result<()> {
-    let resource = id.resource();
+    let resource = id.resource_key();
     let text = crate::script::data::resource_toml(&resource)
         .map_err(|e| anyhow::anyhow!("{resource}: {e}"))?;
     check_text(id, &text).map_err(|e| anyhow::anyhow!("{resource}: {e:#}"))
@@ -255,7 +252,7 @@ pub fn check_text(id: SceneId, text: &str) -> anyhow::Result<()> {
 /// `check`, on a scene resource's raw **source** (a `.lam` document or TOML): it is converted the way the lab
 /// reads it before it is parsed.
 pub fn check_source(id: SceneId, source: &str) -> anyhow::Result<()> {
-    let resource = id.resource();
+    let resource = id.resource_key();
     let text = crate::script::data::resource_toml_text(&resource, source)
         .map_err(|e| anyhow::anyhow!("{resource}: {e}"))?;
     check_text(id, &text)
@@ -514,7 +511,7 @@ fn read_lighting(root: &toml_edit::Table, objects: &[SceneObject]) -> anyhow::Re
 /// The terrain a scene's `[terrain]` table describes (src/terrain.rs).
 pub fn terrain_table(id: SceneId) -> anyhow::Result<crate::terrain::TerrainDesc> {
     use anyhow::Context;
-    let resource = id.resource();
+    let resource = id.resource_key();
     let document = toml_edit::Document::parse(
         crate::script::data::resource_toml(&resource).map_err(anyhow::Error::msg)?,
     )?;
@@ -1121,6 +1118,19 @@ mod tests {
         let mean = (1..=10_000).map(|i| hash_unit(hash_u32(i))).sum::<f32>() / 10_000.0;
         assert!((mean - 0.5).abs() < 0.01, "mean {mean}");
         assert!((0..1000).all(|i| (0.0..1.0).contains(&hash_unit(hash_u32(i)))));
+    }
+
+    #[test]
+    fn resource_key_qualifies_a_short_key() {
+        // A short key is the standard package's scene; a qualified one is its package's, unchanged.
+        assert_eq!(
+            SceneId("study-room").resource_key(),
+            "render_lab.scene/study-room"
+        );
+        assert_eq!(
+            SceneId("paper_ddgi.scene/ddgi-room").resource_key(),
+            "paper_ddgi.scene/ddgi-room"
+        );
     }
 
     #[test]
