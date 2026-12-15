@@ -8,6 +8,7 @@
 pub mod caption;
 pub mod discovery;
 pub mod live;
+pub mod tag;
 
 #[cfg(test)]
 mod tests;
@@ -37,11 +38,17 @@ pub enum Event {
 /// The most lines a client's writer holds; a client that lets more wait is not reading, and is let go.
 const QUEUED_LINES: usize = 256;
 
+/// What a client's writer does next: write a line, or close the connection after the lines before.
+enum Out {
+    Line(String),
+    Close,
+}
+
 /// A connected client: its connection, and the queue its writer thread writes from.
 #[derive(Clone)]
 struct Client {
     connection: Connection,
-    out: SyncSender<String>,
+    out: SyncSender<Out>,
 }
 
 /// The clients, shared by the accept thread, the readers, and the poller.
@@ -110,9 +117,26 @@ impl Service {
     pub fn write(&self, conn: ConnId, line: &str) {
         let client = lock(&self.connections).get(&conn).cloned();
         if let Some(client) = client
-            && let Err(TrySendError::Full(_)) = client.out.try_send(line.to_string())
+            && let Err(TrySendError::Full(_)) = client.out.try_send(Out::Line(line.to_string()))
         {
             log::warn!("remote: a client stopped reading its answers; it is let go");
+            client.connection.close();
+        }
+    }
+
+    /// Closes `conn` once the lines queued for it are written (at once when its queue is full).
+    pub fn close_after_writes(&self, conn: ConnId) {
+        let client = lock(&self.connections).get(&conn).cloned();
+        if let Some(client) = client
+            && client.out.try_send(Out::Close).is_err()
+        {
+            client.connection.close();
+        }
+    }
+
+    /// Closes `conn` now (its reader then sends `Closed`).
+    pub fn close(&self, conn: ConnId) {
+        if let Some(client) = lock(&self.connections).get(&conn) {
             client.connection.close();
         }
     }
@@ -213,8 +237,12 @@ fn accept_loop(
 
 /// Writes a client's queued lines until the service drops its queue or a write fails (the connection is then
 /// closed, and its reader sends `Closed`).
-fn write_loop(mut connection: Connection, queued: mpsc::Receiver<String>) {
-    while let Ok(line) = queued.recv() {
+fn write_loop(mut connection: Connection, queued: mpsc::Receiver<Out>) {
+    while let Ok(out) = queued.recv() {
+        let Out::Line(line) = out else {
+            connection.close();
+            return;
+        };
         if writeln!(connection, "{line}")
             .and_then(|_| connection.flush())
             .is_err()

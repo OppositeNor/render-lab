@@ -47,7 +47,7 @@ where
                 Event::Opened => hub.open(conn),
                 Event::Line(line) => hub.push_line(conn, &line),
                 Event::Closed if conn == STDIO => break 'serve,
-                Event::Closed => hub.close(conn, &mut host),
+                Event::Closed => hub.close(conn, &mut dispatch, &mut host),
             }
             hub.poll(&mut dispatch, &mut host, None);
             if !write_out(&mut hub, &mut writer, service.as_ref()) {
@@ -75,6 +75,12 @@ fn write_out(hub: &mut Hub, writer: &mut impl Write, service: Option<&Service>) 
             }
         } else if let Some(service) = service {
             service.write(conn, &line);
+        }
+    }
+    // An agent refused its name leaves once its answer is written.
+    if let Some(service) = service {
+        for conn in hub.take_closing() {
+            service.close_after_writes(conn);
         }
     }
     true

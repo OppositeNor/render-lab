@@ -778,9 +778,10 @@ download-cancel = Cancel
 download-no_curl = curl could not be started (Render Lab downloads with curl; install it, or name it with RENDER_LAB_CURL):
 package-description = The lab's own package: the scenes, shader modules, fonts, on-screen text, and knowledge graph every investigation shares.
 
-remote-badge = { $count ->
-    [one] Agent connected
-   *[other] { $count } agents connected
-}
-remote-badge_hint = Click to disconnect
+remote-agents = Agents ({ $count })
+remote-agents_hint = The agents connected to this lab: click to show or hide them, drag to move
+remote-agents_disconnect = Disconnect
+remote-agents_disconnect_hint = Disconnect { $name }
+remote-agents_disconnect_all = Disconnect all
 remote-caption = Agent · { $text }
+remote-caption_named = Agent { $name } · { $text }

@@ -775,6 +775,10 @@ download-cancel = 取消
 download-no_curl = 无法启动 curl（Render Lab 使用 curl 下载；请安装它，或用 RENDER_LAB_CURL 指定）：
 package-description = 实验室自己的包：所有研究共用的场景、着色器模块、字体、屏幕文字和知识图谱。
 
-remote-badge = { $count } 个智能体已连接
-remote-badge_hint = 点击断开连接
+remote-agents = 智能体（{ $count }）
+remote-agents_hint = 已连接到本实验室的智能体：点击展开或收起，拖动可移动
+remote-agents_disconnect = 断开
+remote-agents_disconnect_hint = 断开 { $name }
+remote-agents_disconnect_all = 全部断开
 remote-caption = 智能体 · { $text }
+remote-caption_named = 智能体 { $name } · { $text }

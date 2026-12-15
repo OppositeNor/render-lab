@@ -44,7 +44,7 @@ impl Home {
         };
         self.draw_install(ctx, canvas);
         self.popups.draw(ctx, canvas);
-        crate::remote::live::badge(ctx, canvas);
+        crate::remote::tag::draw(ctx, canvas);
         crate::remote::caption::draw_home(ctx, canvas);
         self.min_text = self.min_text.min(ink.min_size.get());
         if choice.is_some() {

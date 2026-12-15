@@ -14,6 +14,11 @@ impl App {
         self.renderer.is_none()
     }
 
+    /// Whether the camera still glides into the shot, as a viewer opens (the intro).
+    pub fn intro_playing(&self) -> bool {
+        self.intro.is_some()
+    }
+
     /// The size of the text and panels.
     pub fn ui_scale(&self) -> f32 {
         self.options.ui_scale

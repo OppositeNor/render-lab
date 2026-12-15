@@ -1,7 +1,7 @@
 //! An agent's caption (`caption.show`): a line of its own text over the window, in the viewer's caption bar (as
 //! a playing timeline's captions are) and at the bottom of the homepage, until it is cleared, replaced, or its
 //! seconds are up. Its text is the agent's, not the lab's: it is shown as given, after the word that says whose
-//! it is (`remote-caption`).
+//! it is and the agent's name (`remote-caption_named`; `remote-caption` for stdin's session, which has none).
 
 use crate::i18n::{args, tr_with};
 use crate::{palette, ui};
@@ -15,6 +15,7 @@ pub const MOST_CHARS: usize = 500;
 struct Caption {
     id: u64,
     text: String,
+    name: Option<String>,
     until: Option<Instant>,
 }
 
@@ -24,14 +25,15 @@ fn caption() -> std::sync::MutexGuard<'static, (u64, Option<Caption>)> {
     CAPTION.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Shows `text` (for `seconds`, or until cleared or replaced); its id.
-pub fn show(text: &str, seconds: Option<f32>) -> u64 {
+/// Shows `text`, from the agent `name` (for `seconds`, or until cleared or replaced); its id.
+pub fn show(text: &str, seconds: Option<f32>, name: Option<&str>) -> u64 {
     let mut caption = caption();
     caption.0 += 1;
     let id = caption.0;
     caption.1 = Some(Caption {
         id,
         text: text.to_string(),
+        name: name.map(str::to_string),
         until: seconds.map(|s| Instant::now() + Duration::from_secs_f32(s.max(0.0))),
     });
     id
@@ -60,8 +62,15 @@ pub fn shown() -> Option<String> {
     {
         caption.1 = None;
     }
-    let text = &caption.1.as_ref()?.text;
-    Some(tr_with("remote-caption", args!(text = text.as_str())))
+    let shown = caption.1.as_ref()?;
+    let text = shown.text.as_str();
+    Some(match &shown.name {
+        Some(name) => tr_with(
+            "remote-caption_named",
+            args!(name = name.as_str(), text = text),
+        ),
+        None => tr_with("remote-caption", args!(text = text)),
+    })
 }
 
 /// The caption at the bottom of the homepage's canvas `canvas` points wide, while one is shown.

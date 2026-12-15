@@ -450,6 +450,6 @@ pub(super) fn draw_viewer_chrome(
     viewer.ui_has_pointer |= overlay.pointer;
     help_card::draw_help_card(ctx, input, viewer);
     viewer.popups.draw(ctx, l.canvas);
-    crate::remote::live::badge(ctx, l.canvas);
+    crate::remote::tag::draw(ctx, l.canvas);
     viewer.ui_has_pointer |= ctx.egui_wants_pointer_input();
 }

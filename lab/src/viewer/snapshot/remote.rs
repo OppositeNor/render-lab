@@ -2,6 +2,7 @@
 //! client on the endpoint, as a window is between its redraws; the client's answers are checked.
 
 use super::*;
+use crate::platform::endpoint::{Connection, EndpointName};
 use crate::readback::{read_rgba, readback_buffer, write_png};
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Write};
@@ -22,23 +23,57 @@ fn calls(package: &str, demo: &str) -> Vec<Value> {
     ]
 }
 
-/// Sends `calls` one at a time on the endpoint `name` and returns each answer.
-fn client(name: crate::platform::endpoint::EndpointName, calls: Vec<Value>) -> Result<Vec<Value>> {
-    let mut connection = crate::platform::endpoint::connect(&name)?;
+/// How the page's client names itself (`hello`).
+const AGENT: &str = "viewer-remote";
+
+/// Sends `calls` one at a time on `connection` and returns each answer; None for one the lab answered by
+/// closing the connection.
+fn send(connection: &mut Connection, calls: Vec<Value>) -> Result<Vec<Option<Value>>> {
     let mut reader = BufReader::new(connection.clone());
     let mut answers = Vec::new();
     for (id, mut call) in calls.into_iter().enumerate() {
         call["jsonrpc"] = json!("2.0");
         call["id"] = json!(id);
-        writeln!(connection, "{call}")?;
-        connection.flush()?;
         let mut line = String::new();
-        anyhow::ensure!(
-            reader.read_line(&mut line)? > 0,
-            "the lab closed the connection"
-        );
-        answers.push(serde_json::from_str(&line)?);
+        let sent = writeln!(connection, "{call}").and_then(|_| connection.flush());
+        // A connection the lab closed answers nothing.
+        if sent.is_err() || reader.read_line(&mut line).unwrap_or(0) == 0 {
+            answers.push(None);
+            continue;
+        }
+        answers.push(Some(serde_json::from_str(&line)?));
     }
+    Ok(answers)
+}
+
+/// Names itself on the endpoint `name`, sends `calls` and returns each answer; then a second client is refused a
+/// call before `hello` and the name in use (its two answers last, then whether it was closed).
+fn client(name: EndpointName, calls: Vec<Value>) -> Result<Vec<Value>> {
+    let mut connection = crate::platform::endpoint::connect(&name)?;
+    let hello = send(
+        &mut connection,
+        vec![json!({"method": "hello", "params": {"name": AGENT}})],
+    )?;
+    anyhow::ensure!(
+        hello[0]
+            .as_ref()
+            .is_some_and(|a| a["result"]["name"] == AGENT),
+        "hello answered {hello:?}"
+    );
+    let mut answers: Vec<Value> = send(&mut connection, calls)?
+        .into_iter()
+        .map(|a| a.unwrap_or(Value::Null))
+        .collect();
+    let mut second = crate::platform::endpoint::connect(&name)?;
+    let refused = send(
+        &mut second,
+        vec![
+            json!({"method": "investigations"}),
+            json!({"method": "hello", "params": {"name": AGENT.to_uppercase()}}),
+            json!({"method": "describe"}),
+        ],
+    )?;
+    answers.extend(refused.into_iter().map(|a| a.unwrap_or(Value::Null)));
     Ok(answers)
 }
 
@@ -124,6 +159,19 @@ fn check(
         ),
     )?;
     check(
+        error(7)["code"] == crate::rpc::protocol::code::APP_UNNAMED,
+        format!("a call before hello is refused: {}", error(7)["message"]),
+    )?;
+    check(
+        error(8)["code"] == crate::rpc::protocol::code::APP_NAME_TAKEN
+            && error(8)["data"]["connected"] == json!([AGENT])
+            && answers[9].is_null(),
+        format!(
+            "a name in use is refused with the agents connected, and its connection closed: {}",
+            error(8)["message"]
+        ),
+    )?;
+    check(
         result(6)["waited"] == json!({"frames": 2})
             && result(6)["frame"].as_u64() >= result(2)["frame"].as_u64().map(|f| f + 2),
         format!("wait waits for the window's frames: {}", result(6)),
@@ -132,7 +180,8 @@ fn check(
 }
 
 /// The viewer offscreen, served to a client on the remote endpoint: it opens the investigation's last
-/// demonstration, steps, reads the frame, is refused an unknown view and an experiment, and waits for frames; the PNG is the last
+/// demonstration, steps, reads the frame, is refused an unknown view and an experiment, and waits for frames, and a
+/// second client is refused before `hello` and with the name in use; the PNG is the last
 /// frame drawn (`home --snapshot … --page viewer-remote`).
 pub fn snapshot_remote(options: ViewerOptions, png: &std::path::Path) -> Result<()> {
     let (mut app, gpu, size) = offscreen_app(
@@ -146,6 +195,8 @@ pub fn snapshot_remote(options: ViewerOptions, png: &std::path::Path) -> Result<
     let buffer = readback_buffer(&gpu.device, size[0], size[1]);
     settle(&mut app, &buffer, 2)?;
     crate::remote::live::set_enabled(true);
+    // The PNG shows the agent tag expanded, the client's name in it.
+    crate::remote::tag::set_expanded(true);
     let endpoint = crate::remote::live::endpoint()
         .ok_or_else(|| anyhow::anyhow!("viewer remote: remote control did not start"))?;
     let investigation = investigation::current();
@@ -154,6 +205,7 @@ pub fn snapshot_remote(options: ViewerOptions, png: &std::path::Path) -> Result<
     let client = std::thread::spawn(move || client(endpoint, calls));
     let served = serve(&mut app, &buffer, &client);
     crate::remote::live::set_enabled(false);
+    crate::remote::tag::set_expanded(false);
     let read_back = served?;
     let answers = client
         .join()

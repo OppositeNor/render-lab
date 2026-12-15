@@ -239,7 +239,8 @@ impl Live<'_> {
             }
             return None;
         }
-        if app.frame_count() <= wanted.asked.unwrap_or(0) {
+        // The camera's glide into the shot ends first, so the frames an agent reads next are of the shot.
+        if app.frame_count() <= wanted.asked.unwrap_or(0) || app.intro_playing() {
             return None;
         }
         let answer = opened(app, wanted);

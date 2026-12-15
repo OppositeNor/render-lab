@@ -2,6 +2,7 @@
 //! It holds what outlives a host's session: the default package and the jobs.
 
 use super::Options;
+use super::agents::Agents;
 use super::animate::Animations;
 use super::host::Host;
 use super::hub::{ConnId, Dispatch, Reply};
@@ -19,6 +20,8 @@ pub struct Lab {
     pub jobs: Jobs,
     /// The values and cameras an agent animates.
     pub animations: Animations,
+    /// The agents connected on the endpoint, by name.
+    pub agents: Agents,
 }
 
 impl Lab {
@@ -27,6 +30,7 @@ impl Lab {
             default_package: options.default_package.clone(),
             jobs: Jobs::new(),
             animations: Animations::default(),
+            agents: Agents::default(),
         }
     }
 
@@ -42,6 +46,7 @@ impl Lab {
         let Some(entry) = methods::find(method) else {
             return Err(RpcError::method_not_found(method));
         };
+        self.agents.check(conn, method)?;
         if let Some(why) = host.unavailable(method) {
             return Err(RpcError::app(
                 code::APP_UNAVAILABLE,
@@ -133,6 +138,14 @@ impl Dispatch for Lab {
 
     fn drain_notifications(&mut self) -> Vec<(Option<ConnId>, String)> {
         self.jobs.drain_notifications()
+    }
+
+    fn drain_closing(&mut self) -> Vec<ConnId> {
+        self.agents.take_refused()
+    }
+
+    fn closed(&mut self, conn: ConnId) {
+        self.agents.forget(conn);
     }
 
     fn tick(&mut self, host: &mut dyn Host) {

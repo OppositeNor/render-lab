@@ -147,8 +147,9 @@ The desktop lab listens for agents on this computer: an agent signed in as you c
 set its values and camera, read what the window draws, and show you captions and animations, with the same methods as
 `render-lab rpc`. `describe` says which host answers (`live`, or `headless` for `rpc`) and which methods it does not
 offer: on the window, `experiment` and `selftest` (they would start a second GPU process) and `reload` (the window
-reloads edited shaders by itself). On the window, `open` answers once the demonstration is on screen (another
-investigation goes through the homepage, which is not drawn in between), `step` waits for the frames the window
+reloads edited shaders by itself). On the window, `open` answers once the demonstration is on screen and the
+camera's opening glide has ended (another investigation goes through the homepage, which is not drawn in between),
+`step` waits for the frames the window
 draws, and `read` answers with the next frame drawn; `width`, `height`, and `uiScale` are the window's. An `open`
 that a later one replaced, or whose demonstration the window left for another (you went elsewhere), is refused
 (`moved-on`) rather than left waiting.
@@ -158,8 +159,12 @@ that a later one replaced, or whose demonstration the window left for another (y
   (`\\.\pipe\render-lab-<SID>-<pid>`); nothing listens on the network. A discovery file beside it,
   `<runtime>/<pid>.json`, names the endpoint, the host, the version, the protocol, the root, and the start time; a
   lab that has ended has its file removed by the next one. A connection from another user is refused.
-- **What you see:** while an agent is connected, a badge at the top of the window says so; a click on it disconnects
-  every agent. The agent's calls run between the window's frames, so your own input is never blocked, and its
+- **Names:** an agent on the endpoint first says `hello` with a name of 1 to 32 characters (a name, or alpha, beta,
+  agent1…); before that, only `describe` and `hello` answer (`unnamed`, -32014). A name another connected agent
+  uses (case aside) is refused (`name-taken`, -32013, `data.connected` listing the names connected), and that
+  connection is closed. A name is free again once its agent leaves. An agent's captions show its name.
+- **What you see:** while an agent is connected, a robot in the upper left corner of the window shows their count;
+  a click on it lists them, each with *Disconnect*, and *Disconnect all*; drag it anywhere. The agent's calls run between the window's frames, so your own input is never blocked, and its
   answers are written by a thread of their own: an agent that stops reading them is disconnected. Once no agent is
   connected, its caption and animations end.
 - **The setting:** Config → Agents → *Let agents control the lab* (on by default); `home --remote on|off` overrides it

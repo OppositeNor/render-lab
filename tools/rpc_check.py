@@ -104,6 +104,10 @@ def parse_discovery(text: str, pid: int) -> Json:
     return entry
 
 
+# How the check names itself on the endpoint (`hello`).
+AGENT_NAME = "rpc-check"
+
+
 class Endpoint:
     """A connection to a lab's endpoint: a Unix domain socket, or a named pipe on Windows. A pipe opened by `open`
     is synchronous: a write waits behind a read in progress, so a pipe's reader reads only the bytes already there
@@ -210,6 +214,8 @@ class Client:
             self.endpoint = Endpoint(self.discovered["endpoint"])
             threading.Thread(target=self._read_endpoint, daemon=True).start()
             threading.Thread(target=self._drain_stdout, daemon=True).start()
+            # An agent on the endpoint names itself before anything but `describe`.
+            self.request("hello", {"name": AGENT_NAME})
         else:
             threading.Thread(target=self._read_stdout, daemon=True).start()
 
@@ -425,7 +431,44 @@ def first_investigation(client: Client, package: str | None) -> Json:
     return available[0]
 
 
+def endpoint_call(endpoint: Endpoint, method: str, params: Json) -> Json:
+    """One call on a connection of its own, and its answer."""
+    endpoint.write(json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}))
+    return json.loads(endpoint.readline())
+
+
+def check_names(client: Client) -> None:
+    """On the endpoint, an agent names itself first: a call before `hello` is refused, a name in use is refused
+    with the names connected and the connection closed, and a free name is taken."""
+    assert client.discovered is not None
+    other = Endpoint(client.discovered["endpoint"])
+    try:
+        answer = endpoint_call(other, "investigations", {})
+        if answer.get("error", {}).get("code") != -32014:
+            fail(f"a call before hello answered {answer}")
+        if "result" not in endpoint_call(other, "describe", {}):
+            fail("describe before hello was refused")
+        answer = endpoint_call(other, "hello", {"name": AGENT_NAME.upper()})
+        error = answer.get("error", {})
+        if error.get("code") != -32013 or AGENT_NAME not in error.get("data", {}).get("connected", []):
+            fail(f"a name in use answered {answer}")
+        if other.readline() != b"":
+            fail("the connection refused its name stayed open")
+    finally:
+        other.close()
+    second = Endpoint(client.discovered["endpoint"])
+    try:
+        answer = endpoint_call(second, "hello", {"name": "rpc-check-second"})
+        if answer.get("result", {}).get("connected") != [AGENT_NAME, "rpc-check-second"]:
+            fail(f"a free name answered {answer}")
+    finally:
+        second.close()
+    note("an agent names itself first: unnamed calls and a name in use are refused, a free name is taken")
+
+
 def check_session(client: Client, out: Path, package: str | None, demos_wanted: list[str]) -> None:
+    if client.transport in ("listen", "attach"):
+        check_names(client)
     describe = client.request("describe")
     names = {method["name"] for method in describe["methods"]}
     for name in ("open", "step", "read"):
@@ -1060,6 +1103,7 @@ def check_demo(client: Client, out: Path, package: str | None) -> None:
 def check_attach(client: Client, package: str | None) -> None:
     """The desktop lab's window, driven through its remote endpoint: the live host opens, waits for frames, reads
     what the window drew, and refuses what would start a second GPU process."""
+    check_names(client)
     described = client.request("describe")
     if described.get("host") != "live":
         fail(f"describe names the host {described.get('host')}, not live")

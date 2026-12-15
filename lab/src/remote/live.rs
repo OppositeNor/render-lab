@@ -1,11 +1,11 @@
 //! The desktop lab's remote control: while the setting is on (`Config::remote`, `home --remote`), the service
 //! listens and its calls run on the window the user watches. The homepage and the viewer poll it once per redraw
 //! (`poll_home`, `poll_viewer`), lending it what they show; a call that waits for the window (a frame drawn, a
-//! scene loaded) is answered on a later poll. The badge says agents are connected, and a click on it lets them go;
-//! once none is connected, their caption and animations end.
+//! scene loaded) is answered on a later poll. Each agent names itself (`hello`, src/rpc/agents.rs); the agent tag
+//! (src/remote/tag.rs) lists them while any is connected and lets the user disconnect one or all. Once none is
+//! connected, their caption and animations end.
 
 use super::{Event, Service};
-use crate::i18n::{args, tr, tr_with};
 use crate::rpc::Options;
 use crate::rpc::backend::{Lab, session_error};
 use crate::rpc::host::HostKind;
@@ -13,9 +13,7 @@ use crate::rpc::host::live::{Live, LiveState, Navigate};
 use crate::rpc::hub::{ConnId, Hub};
 use crate::viewer::App;
 use crate::viewer::session::SessionError;
-use crate::{palette, ui};
-use egui::{Align2, CornerRadius, FontId, RichText, Stroke, pos2, vec2};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
@@ -35,10 +33,12 @@ struct Remote {
 /// Whether remote control is on, as last asked (`set_enabled`); None before the first ask.
 static ENABLED: Mutex<Option<bool>> = Mutex::new(None);
 static REMOTE: Mutex<Option<Remote>> = Mutex::new(None);
-/// The clients connected at the last poll, for the badge (read while a frame is drawn, without the lock).
-static CONNECTED: AtomicUsize = AtomicUsize::new(0);
-/// The badge was clicked: the next poll disconnects every client.
-static DISCONNECT: AtomicBool = AtomicBool::new(false);
+/// The agents named at the last poll, for the tag (read while a frame is drawn, without the service's lock).
+static AGENTS: Mutex<Vec<(ConnId, String)>> = Mutex::new(Vec::new());
+/// The tag's Disconnect all was clicked: the next poll disconnects every client.
+static DISCONNECT_ALL: AtomicBool = AtomicBool::new(false);
+/// The agents the tag disconnects on the next poll.
+static DISCONNECT: Mutex<Vec<ConnId>> = Mutex::new(Vec::new());
 
 fn remote() -> MutexGuard<'static, Option<Remote>> {
     REMOTE.lock().unwrap_or_else(|e| e.into_inner())
@@ -69,7 +69,7 @@ pub fn set_enabled(on: bool) {
                 old.service.write(conn, &line);
             }
         }
-        CONNECTED.store(0, Ordering::Relaxed);
+        lock(&AGENTS).clear();
         super::caption::clear(None);
         return;
     }
@@ -99,9 +99,21 @@ pub fn endpoint() -> Option<crate::platform::endpoint::EndpointName> {
         .map(|remote| remote.service.endpoint().clone())
 }
 
-/// The clients connected now.
-pub fn connected() -> usize {
-    CONNECTED.load(Ordering::Relaxed)
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The agents connected, by name, in the order they said `hello`.
+pub fn agents() -> Vec<(ConnId, String)> {
+    lock(&AGENTS).clone()
+}
+
+/// Disconnects the agent `conn`, or every client when None, on the next poll.
+pub fn disconnect(conn: Option<ConnId>) {
+    match conn {
+        Some(conn) => lock(&DISCONNECT).push(conn),
+        None => DISCONNECT_ALL.store(true, Ordering::Relaxed),
+    }
 }
 
 /// Runs the calls that came in on the homepage, where no viewer is open.
@@ -124,8 +136,11 @@ fn poll(app: Option<&mut App>) -> Option<wgpu::Buffer> {
         lab,
         state,
     } = guard.as_mut()?;
-    if DISCONNECT.swap(false, Ordering::Relaxed) {
+    if DISCONNECT_ALL.swap(false, Ordering::Relaxed) {
         service.drop_all();
+    }
+    for conn in std::mem::take(&mut *lock(&DISCONNECT)) {
+        service.close(conn);
     }
     let mut host = Live { app, state };
     // Every line that came in since the last poll is queued; the hub runs them within the budget.
@@ -133,19 +148,25 @@ fn poll(app: Option<&mut App>) -> Option<wgpu::Buffer> {
         match event {
             Event::Opened => hub.open(conn),
             Event::Line(line) => hub.push_line(conn, &line),
-            Event::Closed => hub.close(conn, &mut host),
+            Event::Closed => {
+                hub.close(conn, lab, &mut host);
+                // With every agent gone (left, or disconnected by the tag), what they put on screen goes too.
+                if hub.connections() == 0 {
+                    super::caption::clear(None);
+                    lab.animations.clear();
+                }
+            }
         }
-    }
-    // With every agent gone (left, or let go by the badge), what they put on screen goes too.
-    if hub.connections() == 0 {
-        super::caption::clear(None);
-        lab.animations.clear();
     }
     hub.poll(lab, &mut host, Some(BUDGET));
     for (conn, line) in hub.take_out() {
         service.write(conn, &line);
     }
-    CONNECTED.store(service.connections(), Ordering::Relaxed);
+    // An agent refused its name leaves once its answer is written.
+    for conn in hub.take_closing() {
+        service.close_after_writes(conn);
+    }
+    *lock(&AGENTS) = lab.agents.list();
     let Live { app, state } = host;
     app.and_then(|app| state.readback(app)).cloned()
 }
@@ -182,37 +203,4 @@ pub fn left_viewer() {
     if let Some(remote) = remote().as_mut() {
         remote.state.left_viewer();
     }
-}
-
-/// While agents are connected, a badge at the top of a canvas `canvas` points wide says so; a click on it lets
-/// them go (on the next poll).
-pub fn badge(ctx: &egui::Context, canvas: egui::Vec2) {
-    let count = connected();
-    if count == 0 {
-        return;
-    }
-    egui::Area::new(egui::Id::unique("remote-badge"))
-        .order(egui::Order::Foreground)
-        .pivot(Align2::CENTER_TOP)
-        .fixed_pos(pos2(canvas.x / 2.0, 14.0))
-        .constrain(false)
-        .show(ctx, |area| {
-            let text = tr_with("remote-badge", args!(count = count));
-            let button = egui::Button::new(
-                RichText::new(text)
-                    .font(FontId::new(24.0, ui::bold()))
-                    .color(palette::text()),
-            )
-            .fill(palette::panel().gamma_multiply(0.95))
-            .stroke(Stroke::new(2.0, palette::accent()))
-            .corner_radius(CornerRadius::same(22))
-            .min_size(vec2(0.0, 44.0));
-            if area
-                .add(button)
-                .on_hover_text(tr("remote-badge_hint"))
-                .clicked()
-            {
-                DISCONNECT.store(true, Ordering::Relaxed);
-            }
-        });
 }

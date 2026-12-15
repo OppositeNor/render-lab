@@ -81,7 +81,8 @@ your machine and the references.
 
 An agent can also drive the lab you are watching: while it runs, the desktop lab listens on a local endpoint that only
 your own account can reach, and an agent can open demonstrations, set values, read frames, and show you captions and
-animations, with a badge in the window while one is connected (Config → Agents turns it off). See
+animations. Each agent names itself, and a robot in the window's upper left corner lists the agents connected
+(Config → Agents turns remote control off). See
 [Remote control](docs/usage.md#remote-control-agents-driving-the-lab-you-are-watching).
 
 ## What this repository contains

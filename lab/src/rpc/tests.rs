@@ -385,7 +385,7 @@ fn a_closed_connections_waiting_answer_is_dropped() {
         &json!({"jsonrpc": "2.0", "id": 1, "method": "later", "params": {"token": 5}}).to_string(),
     );
     hub.poll(&mut mock, &mut host, None);
-    hub.close(a, &mut host);
+    hub.close(a, &mut mock, &mut host);
     assert_eq!(host.forgotten, vec![5]);
     host.ready.insert(5);
     hub.poll(&mut mock, &mut host, None);

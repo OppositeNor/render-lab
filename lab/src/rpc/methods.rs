@@ -51,6 +51,15 @@ pub static METHODS: &[Method] = &[
         draws: false,
     },
     Method {
+        name: "hello",
+        description: "Name this agent (on the remote endpoint, before any method but `describe`): 1 to 32 characters, unique among the agents connected, shown in the window's agent list and on its captions. A name in use is refused (`name-taken`, with the names connected) and the connection closed.",
+        params: hello_params,
+        result: object_result,
+        handler: hello_handler,
+        needs_session: false,
+        draws: false,
+    },
+    Method {
         name: "investigations",
         description: "The installed investigations: package, path, title, engine, whether it can run here, and its demonstrations.",
         params: none_params,
@@ -337,6 +346,8 @@ pub fn describe_value(host: &dyn Host) -> Value {
             {"code": code::APP_GPU_UNAVAILABLE, "kind": "gpu-unavailable", "description": "no GPU could be opened"},
             {"code": code::APP_IO, "kind": "io", "description": "a file or process failed"},
             {"code": code::APP_UNAVAILABLE, "kind": "unavailable", "description": "this host does not offer the method (`describe` says why)"},
+            {"code": code::APP_NAME_TAKEN, "kind": "name-taken", "description": "another agent connected has that name; `connected` lists them, and the connection is closed"},
+            {"code": code::APP_UNNAMED, "kind": "unnamed", "description": "a connection on the endpoint says `hello` with a name before any method but `describe`"},
         ],
     })
 }
@@ -644,6 +655,37 @@ pub(super) fn optional_f32(
 fn describe_handler(cx: &mut Ctx, params: Option<&Value>) -> Result<Reply, RpcError> {
     protocol::empty_params(params)?;
     Ok(Reply::Now(describe_value(&*cx.host)))
+}
+
+fn hello_params() -> Value {
+    json!({
+        "type": "object",
+        "properties": {"name": {"type": "string", "minLength": 1, "maxLength": super::agents::MOST_CHARS, "description": "how the window shows this agent: a name, or alpha, beta, agent1…"}},
+        "required": ["name"],
+        "additionalProperties": false
+    })
+}
+
+fn hello_handler(cx: &mut Ctx, params: Option<&Value>) -> Result<Reply, RpcError> {
+    let name = match params.and_then(|p| p.get("name")) {
+        Some(Value::String(name)) => name.clone(),
+        _ => {
+            return Err(RpcError::invalid_params(
+                "`hello` takes `name`, a string",
+                "missing-parameter",
+            ));
+        }
+    };
+    if let Some(extra) = params
+        .and_then(Value::as_object)
+        .and_then(|m| m.keys().find(|k| *k != "name"))
+    {
+        return Err(RpcError::invalid_params(
+            format!("`hello` has no parameter `{extra}`"),
+            "unknown-parameter",
+        ));
+    }
+    cx.lab.agents.hello(cx.conn, &name).map(Reply::Now)
 }
 
 fn investigations_handler(_: &mut Ctx, params: Option<&Value>) -> Result<Reply, RpcError> {

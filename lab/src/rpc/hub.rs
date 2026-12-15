@@ -24,6 +24,12 @@ pub trait Dispatch {
     fn drain_notifications(&mut self) -> Vec<(Option<ConnId>, String)> {
         Vec::new()
     }
+    /// Connections to close once their answers are written (an agent refused its name).
+    fn drain_closing(&mut self) -> Vec<ConnId> {
+        Vec::new()
+    }
+    /// `conn` left.
+    fn closed(&mut self, _conn: ConnId) {}
     /// Moves what runs on its own (animations) before the calls of a poll.
     fn tick(&mut self, _host: &mut dyn Host) {}
     /// The session ends: stop any job.
@@ -67,6 +73,7 @@ pub struct Hub {
     waiting: Vec<Waiting>,
     connections: BTreeSet<ConnId>,
     out: Vec<(ConnId, String)>,
+    closing: Vec<ConnId>,
 }
 
 impl Hub {
@@ -80,8 +87,10 @@ impl Hub {
     }
 
     /// A client left: its queued calls and waiting answers are dropped; nothing it started is cancelled.
-    pub fn close(&mut self, conn: ConnId, host: &mut dyn Host) {
+    pub fn close(&mut self, conn: ConnId, dispatch: &mut dyn Dispatch, host: &mut dyn Host) {
+        dispatch.closed(conn);
         self.connections.remove(&conn);
+        self.closing.retain(|c| *c != conn);
         self.queue.retain(|(c, _)| *c != conn);
         self.waiting.retain(|w| {
             let keep = w.conn != conn;
@@ -126,6 +135,11 @@ impl Hub {
         std::mem::take(&mut self.out)
     }
 
+    /// The connections to close after the lines `take_out` gave them are written.
+    pub fn take_closing(&mut self) -> Vec<ConnId> {
+        std::mem::take(&mut self.closing)
+    }
+
     /// Answers what has become ready, runs queued calls until `budget` is spent (all of them without one), and
     /// routes the jobs' notifications.
     pub fn poll(
@@ -145,6 +159,7 @@ impl Hub {
         }
         // A call that waits for nothing the host does (a time) may be ready already.
         self.complete(host);
+        self.closing.extend(dispatch.drain_closing());
         for (to, line) in dispatch.drain_notifications() {
             match to {
                 Some(conn) if self.connections.contains(&conn) => self.out.push((conn, line)),

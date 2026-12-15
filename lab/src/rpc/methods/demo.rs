@@ -16,7 +16,10 @@ use std::time::{Duration, Instant};
 /// The longest animation or wait, in seconds.
 const MOST_SECONDS: f32 = 600.0;
 
-pub(super) fn caption_show_handler(_: &mut Ctx, params: Option<&Value>) -> Result<Reply, RpcError> {
+pub(super) fn caption_show_handler(
+    cx: &mut Ctx,
+    params: Option<&Value>,
+) -> Result<Reply, RpcError> {
     let map = params_object(params, &["text", "seconds"])?;
     let text = match map.and_then(|m| m.get("text")) {
         Some(Value::String(text)) => text.clone(),
@@ -33,7 +36,7 @@ pub(super) fn caption_show_handler(_: &mut Ctx, params: Option<&Value>) -> Resul
         ));
     }
     let seconds = bounded_f32(map, "seconds", 0.0, MOST_SECONDS)?;
-    let id = crate::remote::caption::show(&text, seconds);
+    let id = crate::remote::caption::show(&text, seconds, cx.lab.agents.name_of(cx.conn));
     Ok(Reply::Now(json!({"id": id})))
 }
 
