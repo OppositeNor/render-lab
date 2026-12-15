@@ -18,6 +18,11 @@ the manual check masked it (a few renders do not find every pixel a noisy viewpo
 noise `--ignore` names (a measured time on screen); the still differs only if the head differs from the base outside
 them, in both of its renders.
 
+Each binary sees only the packages both builds can (`RENDER_LAB_ONLY_PACKAGES`): those its checkout publishes (what
+`git ls-files --cached --others --exclude-standard` lists), and those both checkouts hold. A local package (ignored)
+that only one checkout holds is left out of both, so the pages that list the packages compare; copy its sources into
+the baseline to compare it too. A binary outside a checkout sees every package beside it.
+
 The output directory holds `base/` and `head/` (with `--prune`, only the stills that do not match), `diff/` (the head
 dimmed, its differing pixels red, the noise blue), `report.json`, and `report.md` (a table for a CI job's summary). The
 tool empties it first only if it is empty or an earlier output (its `.frame-identity` marker). The exit status is 1
@@ -120,6 +125,8 @@ class Options:
     timeout: float
     ignore: list[tuple[str, tuple[int, int, int, int]]] = field(default_factory=list)
     log: list[str] = field(default_factory=list)
+    # Each binary's packages (`RENDER_LAB_ONLY_PACKAGES`), by its path; a binary without an entry sees all of its own.
+    packages: dict[Path, str] = field(default_factory=dict)
 
 
 def decode(png: Path) -> np.ndarray:
@@ -248,11 +255,14 @@ def difference_image(base: np.ndarray, head: np.ndarray, noise: np.ndarray) -> n
     return out.clip(0, 255).astype(np.uint8)
 
 
-def environment() -> dict[str, str]:
-    """The environment a binary runs in: its own root and built packages, not ones a variable names."""
+def environment(packages: str | None = None) -> dict[str, str]:
+    """The environment a binary runs in: its own root and built packages, not ones a variable names, and of them only
+    `packages` (`RENDER_LAB_ONLY_PACKAGES`), if given."""
     env = dict(os.environ)
-    for name in ("RENDER_LAB_ROOT", "RENDER_LAB_PACKAGES"):
+    for name in ("RENDER_LAB_ROOT", "RENDER_LAB_PACKAGES", "RENDER_LAB_ONLY_PACKAGES"):
         env.pop(name, None)
+    if packages is not None:
+        env["RENDER_LAB_ONLY_PACKAGES"] = packages
     return env
 
 
@@ -261,7 +271,8 @@ def run(options: Options, command: list[str]) -> str | None:
     options.log.append(" ".join(command))
     try:
         done = subprocess.run(
-            command, env=environment(), capture_output=True, text=True, timeout=options.timeout, check=False
+            command, env=environment(options.packages.get(Path(command[0]))), capture_output=True, text=True,
+            timeout=options.timeout, check=False,
         )
     except subprocess.TimeoutExpired:
         return f"timed out after {options.timeout:.0f} s"
@@ -379,8 +390,8 @@ def investigations(binary: Path, options: Options) -> list[str]:
     options.log.append(f"{binary} --list")
     try:
         done = subprocess.run(
-            [str(binary), "--list"], env=environment(), capture_output=True, text=True, timeout=options.timeout,
-            check=True,
+            [str(binary), "--list"], env=environment(options.packages.get(binary)), capture_output=True, text=True,
+            timeout=options.timeout, check=True,
         )
     except subprocess.TimeoutExpired:
         sys.exit(f"{binary} --list: timed out after {options.timeout:.0f} s")
@@ -464,13 +475,56 @@ def outside(stills: list[Still]) -> list[str]:
             or any(part in ("", ".", "..") for part in s.id.split("/"))]
 
 
-def homes(binary: Path) -> tuple[Path, ...]:
-    """The directories a binary reads its packages from: its own (the built packages beside it) and, for a build in a
-    checkout (`<checkout>/target/release/render-lab`), the checkout's package sources."""
+def checkout_of(binary: Path) -> Path | None:
+    """The checkout a binary was built in (`<checkout>/target/release/render-lab`), if it was built in one."""
     checkout = binary.parents[2] if len(binary.parents) > 2 else None
     if checkout is not None and (checkout / "Cargo.toml").is_file() and (checkout / "packages").is_dir():
-        return (binary.parent, checkout / "packages")
-    return (binary.parent,)
+        return checkout
+    return None
+
+
+def homes(binary: Path) -> tuple[Path, ...]:
+    """The directories a binary reads its packages from: its own (the built packages beside it) and, for a build in a
+    checkout, the checkout's package sources."""
+    checkout = checkout_of(binary)
+    return (binary.parent,) if checkout is None else (binary.parent, checkout / "packages")
+
+
+def source_packages(checkout: Path) -> set[str]:
+    """The source packages of a checkout: the directories of its packages/ with a manifest."""
+    return {p.name for p in (checkout / "packages").iterdir() if (p / "manifest.toml").is_file()}
+
+
+def published_packages(checkout: Path) -> set[str] | None:
+    """The source packages `git` would publish from a checkout (tracked, or untracked and not ignored); None without
+    git. A local package, ignored, is not one of them."""
+    try:
+        done = subprocess.run(
+            ["git", "-C", str(checkout), "ls-files", "--cached", "--others", "--exclude-standard", "-z", "--",
+             "packages/*/manifest.toml"],
+            capture_output=True, text=True, check=True,
+        )
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    return {Path(path).parts[1] for path in done.stdout.split("\0") if len(Path(path).parts) == 3}
+
+
+def seen_packages(own: Path | None, other: Path | None) -> str | None:
+    """The packages a binary built in `own` sees beside one built in `other` (`RENDER_LAB_ONLY_PACKAGES`): those its
+    checkout publishes, and those both checkouts hold (a local package copied into the baseline). None, all of them,
+    for a binary outside a checkout or without git."""
+    if own is None or (published := published_packages(own)) is None:
+        return None
+    if other is not None:
+        published |= source_packages(own) & source_packages(other)
+    return ",".join(sorted(published))
+
+
+def left_out(checkout: Path | None, seen: str | None) -> list[str]:
+    """A checkout's source packages a binary does not see (`seen`): local packages the other checkout lacks."""
+    if checkout is None or seen is None:
+        return []
+    return sorted(source_packages(checkout) - set(seen.split(",")))
 
 
 def write_whole(path: Path, text: str) -> None:
@@ -590,6 +644,17 @@ def main(argv: list[str] | None = None) -> int:
     options = Options(args.base.resolve(), args.head.resolve(), out, args.resolution, args.repeat_base, args.pad,
                       args.timeout, args.ignore)
     start = time.monotonic()
+    # Each binary sees the packages both can: a local package only one checkout holds would change the pages that list
+    # the packages.
+    base_checkout, head_checkout = checkout_of(options.base), checkout_of(options.head)
+    sides = ((options.base, base_checkout, head_checkout), (options.head, head_checkout, base_checkout))
+    for binary, own, other in sides:
+        if (seen := seen_packages(own, other)) is not None:
+            options.packages[binary] = seen
+    omitted = [*left_out(base_checkout, options.packages.get(options.base)),
+               *left_out(head_checkout, options.packages.get(options.head))]
+    if omitted:
+        print(f"frame identity: left out, in one checkout only: {', '.join(sorted(set(omitted)))}", file=sys.stderr)
     # Both binaries list their investigations first: the pages show the base's first unless --page-package names one.
     base_investigations = investigations(options.base, options)
     packages = union(base_investigations, investigations(options.head, options))
@@ -612,7 +677,8 @@ def main(argv: list[str] | None = None) -> int:
     seconds = time.monotonic() - start
     if args.prune:
         prune(out, results)
-    report = {"seconds": seconds, "framesChanged": args.frames_changed, "size": list(options.size),
+    report = {"seconds": seconds, "framesChanged": args.frames_changed, "leftOut": sorted(set(omitted)),
+              "size": list(options.size),
               "results": [asdict(r) for r in results], "commands": options.log}
     write_whole(out / "report.json", json.dumps(report, indent=2) + "\n")
     # report.md last, each written whole: its presence says the comparison finished (the CI's summary reads it).

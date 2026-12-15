@@ -109,6 +109,21 @@ pub fn scan_beside(
     Ok(resolve_all(gathered, refused))
 }
 
+/// Whether the lab sees the package `name`: every package, or, when `RENDER_LAB_ONLY_PACKAGES` names some
+/// (comma-separated), only those. The others, sources and built, are left as they are: not scanned, built, or removed
+/// (tools/frame_identity.py gives two builds the same packages this way).
+pub fn seen(name: &str) -> bool {
+    listed(
+        std::env::var("RENDER_LAB_ONLY_PACKAGES").ok().as_deref(),
+        name,
+    )
+}
+
+/// Whether `only` (comma-separated names, or none: every package) lists `name`.
+fn listed(only: Option<&str>, name: &str) -> bool {
+    only.is_none_or(|names| names.split(',').any(|n| n.trim() == name))
+}
+
 /// A package as read, with its demos' timeline and audio references as written.
 type Gathered = (Package, Vec<(String, String)>);
 
@@ -132,6 +147,9 @@ fn gather(root: &Path, dir: &Path) -> Result<(Vec<Gathered>, Refusals), String> 
             .unwrap_or_default()
             .to_string_lossy()
             .into_owned();
+        if !seen(&name) {
+            continue;
+        }
         // A directory without a manifest is not a package; one whose manifest cannot be looked at is refused.
         let manifest = entry.join("manifest.toml");
         match fs::metadata(&manifest) {
@@ -479,6 +497,14 @@ mod tests {
             name: name.into(),
             why,
         }
+    }
+
+    #[test]
+    fn only_the_listed_packages_are_seen() {
+        assert!(listed(None, "a"));
+        assert!(listed(Some("render_lab, a"), "a"));
+        assert!(!listed(Some("render_lab,a"), "local"));
+        assert!(!listed(Some(""), "a"));
     }
 
     #[test]

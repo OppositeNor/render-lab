@@ -54,6 +54,10 @@ Notable changes to Render Lab. The format follows [Keep a Changelog](https://kee
 
 ### Fixed
 
+- Frame identity (#55): a local package only the checkout holds no longer makes the pages that list the packages
+  differ. `tools/frame_identity.py` gives each binary the packages its checkout publishes and those both checkouts
+  hold, through a new variable, `RENDER_LAB_ONLY_PACKAGES`, that leaves the other packages out of the lab's scan and
+  cook (unbuilt and unremoved); `report.json` names what it left out.
 - Homepage: the credits line waits until the photosensitivity warning is closed. Drawn under the opaque warning,
   its text (the version) moved a glyph-edge pixel of the warning, so a version bump alone changed the frame identity
   check's `page/title` (#11).
