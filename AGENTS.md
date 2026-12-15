@@ -37,7 +37,7 @@ present, read every `AGENTS.md` inside them before working on anything else.** I
   depend on another's `interface/` crate (its `repr(C)` types and imports), to call the C functions that package's
   library exports, if its manifest imports it (`lab/src/plugin/abi.rs`; the `packages` skill). A package whose import
   is missing waits and the rest load; one it can do without is an optional `[[dependency]]`, which its negotiation
-  names (`optional [..]`) or waits for; one it uses when installed is an `optional-import` (its keys named from a
+  names (`optional [..]`) or waits for; one it uses when installed is an optional import, `[import]`'s `optional` (its keys named from a
   Lamlet collection's `some` branch, its C functions `optional imports [..]`; unavailable, its negotiation names it
   `optional` or waits).
 - **Both builds stay clean.** `cargo build --release --locked --offline` (the binary, the lab, and the public packages)
@@ -50,8 +50,8 @@ present, read every `AGENTS.md` inside them before working on anything else.** I
   of platform behaviour.
 - Make the smallest change that solves the problem; do not refactor unrelated code. Do not modify `vendor/`.
 - Shaders are WGSL; do not introduce Slang or SPIR-V passthrough.
-- Content is in packages: each source package a directory of `packages/` with a `manifest.toml` (name, author, license, `import`,
-  `optional-import`, `export`, optional `[[dependency]]`s, a `description-text`, its `library` and `negotiate` symbol if it has code, and what it `provides`: resource collections and demos;
+- Content is in packages: each source package a directory of `packages/` with a `manifest.toml` (name, author, license, `[import]`
+  (`required` and `optional`), `export`, optional `[[dependency]]`s, a `description-text`, its `library` and `negotiate` symbol if it has code, and what it `provides`: resource collections and demos;
   the format is in `lab/src/packages.rs`, a collection's in `lab/src/pipeline/mod.rs`). `render_lab` is the lab's own;
   an investigation names its package with `Investigation::package`. The loader reads only the built packages beside the
   binary (`target/release/packages/<name>/`: manifest, resources, library), which every launch from a checkout first

@@ -605,20 +605,18 @@ fn manifest_head(manifest: &mut String, package: &Package) {
     if let Some(contact) = &package.contact {
         writeln!(manifest, "contact = {}", quote(contact)).unwrap();
     }
+    let optional = &package.optional_imports;
+    let optional_names: Vec<String> = optional.iter().map(|o| o.name.clone()).collect();
+    // `[import]` as an inline table: the top-level keys after it come before the first table.
     writeln!(
         manifest,
-        "license = {}\nimport = {}\nexport = {}",
+        "license = {}\nimport = {{ required = {}, optional = {} }}\nexport = {}",
         quote(&package.license),
         list(&package.imports),
+        list(&optional_names),
         list(&package.exports)
     )
     .unwrap();
-    let optional = &package.optional_imports;
-    write_names(
-        manifest,
-        "optional-import",
-        optional.iter().map(|o| o.name.as_str()),
-    );
     // Those it was cooked without: its Lamlet collections' resources for them were not built.
     let lamlet = package
         .collections
@@ -834,7 +832,7 @@ mod tests {
         write(
             "src/p/manifest.toml",
             &(head("p")
-                + "import = []\noptional-import = [\"q\"]\nexport = []\n\n[[provides]]\ntype = \"resource\"\npath = \"resources.lam\"\n"),
+                + "import.required = []\nimport.optional = [\"q\"]\nexport = []\n\n[[provides]]\ntype = \"resource\"\npath = \"resources.lam\"\n"),
         );
         write(
             "src/p/resources.lam",
@@ -851,7 +849,7 @@ mod tests {
             write(
                 "src/q/manifest.toml",
                 &(head("q")
-                    + "import = []\nexport = [\"wgsl/x\"]\n\n[[provides]]\ntype = \"resource\"\npath = \"resources.toml\"\n"),
+                    + "import.required = []\nexport = [\"wgsl/x\"]\n\n[[provides]]\ntype = \"resource\"\npath = \"resources.toml\"\n"),
             );
             write(
                 "src/q/resources.toml",
@@ -1075,7 +1073,7 @@ mod tests {
         sources(&dir, false);
         // `q` (`p`'s optional import) and `b` (its dependency) are installed beside the build, from elsewhere.
         let head = |name: &str| {
-            format!("name = \"{name}\"\nauthor = \"a\"\nlicense = \"MIT\"\nimport = []\n")
+            format!("name = \"{name}\"\nauthor = \"a\"\nlicense = \"MIT\"\nimport.required = []\n")
         };
         for (name, export) in [("q", "[\"wgsl/x\"]"), ("b", "[]")] {
             fs::create_dir_all(dir.join("out").join(name)).unwrap();

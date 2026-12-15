@@ -56,7 +56,7 @@ fn resolve_in(
         match (listed, optional.is_some()) {
             (false, _) => {
                 return Err(format!(
-                    "`{reference}` names the package `{name}`, which `import` does not list"
+                    "`{reference}` names the package `{name}`, which `[import]` does not list"
                 ));
             }
             (true, false) => {

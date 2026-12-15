@@ -31,7 +31,7 @@ timeline = "timeline/en"
 audio = "narration/zh-cn"
 {for_zh}
 '''
-HEADER = 'name = "demo_feature_narration"\nauthor = "Someone"\nlicense = "MIT"\nimport = ["demo_feature"]\nexport = []\n'
+HEADER = 'name = "demo_feature_narration"\nauthor = "Someone"\nlicense = "MIT"\nimport.required = ["demo_feature"]\nexport = []\n'
 SOURCES = {'timeline/en': 'build/timelines/en/timeline.json', 'narration/en': 'build/video/en/narration.wav',
            'narration/zh-cn': 'build/video/zh-CN/narration.wav'}
 

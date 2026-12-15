@@ -7,7 +7,8 @@
 //! - `name`: the directory's name, lower-case words joined by `_`
 //!   (`render_lab`);
 //! - `author`, `license`, and, if given, `contact`;
-//! - `import`: the packages it names resources of;
+//! - `[import]`: the packages it imports: `required`, those it names resources of (a list, which may be empty),
+//!   and `optional`, if given, those it uses when they are installed (below);
 //! - `export`: its keys other packages may name;
 //! - `library` and `negotiate`, if it has code: the name of its library (a
 //!   cdylib, `lib<library>.so`: in a built package's `lib/`, else where the
@@ -45,7 +46,7 @@
 //!   access to its keys (an import does both); it is available when it is installed and its manifest reads. A
 //!   package's library decides in its negotiation which unavailable ones it can do without (src/plugin.rs,
 //!   `optional`); a package without one waits until all are available;
-//! - `optional-import`, if given: packages it uses when they are installed. An installed one orders the package
+//! - `[import]`'s `optional`: packages it uses when they are installed. An installed one orders the package
 //!   as an import does; it is available when it is active, and then the package's content may name its exported
 //!   keys (from a Lamlet collection, which has it as `some`: src/pipeline/lamlet.rs) and its library resolve its
 //!   C functions (`negotiate!`'s `optional imports`). Unavailable, it is a missing name of the negotiation: the
@@ -80,6 +81,7 @@ use std::path::{Path, PathBuf};
 
 mod dependencies;
 mod fields;
+mod imports;
 mod report;
 mod resolve;
 pub use dependencies::{Missing, Scan, Why, scan, scan_beside};
@@ -180,7 +182,7 @@ pub struct Package {
     pub requires: Vec<String>,
     /// The packages it can use when they are installed, in the manifest's order.
     pub dependencies: Vec<Dependency>,
-    /// The packages it imports when they are installed (`optional-import`; no url).
+    /// The packages it imports when they are installed (`[import]`'s `optional`; no url).
     pub optional_imports: Vec<Dependency>,
     /// A built package that waited when it was cooked (`waits-on`, src/cook.rs): what it missed then. It waits
     /// until it is cooked again, whatever is installed now.
@@ -242,7 +244,6 @@ const FIELDS: &[&str] = &[
     "requires",
     "field",
     "dependency",
-    "optional-import",
     "waits-on",
     "cooked-without",
 ];
@@ -397,7 +398,7 @@ fn read(root: &Path, dir: &Path) -> Result<(Package, Vec<(String, String)>), Str
             ));
         }
     };
-    let imports = strings(table, "import", &fail)?;
+    let (imports, optional_imports) = imports::read_imports(table, &fail)?;
     let exports = strings(table, "export", &fail)?;
     let Provided {
         collections,
@@ -422,7 +423,8 @@ fn read(root: &Path, dir: &Path) -> Result<(Package, Vec<(String, String)>), Str
         )));
     }
     let dependencies = read_dependencies(table, (&name, &imports), &fail)?;
-    let optional_imports = read_optional_imports(table, (&name, &imports, &dependencies), &fail)?;
+    let optional_imports =
+        imports::read_optional_imports(optional_imports, (&name, &imports, &dependencies), &fail)?;
     let waits_on = strings_or_empty(table, "waits-on", &fail)?;
     let cooked_without = strings_or_empty(table, "cooked-without", &fail)?;
     let package = Package {
@@ -664,7 +666,7 @@ fn read_series(
     for (i, part) in parts.iter().enumerate() {
         if !imports.contains(part) || parts[..i].contains(part) {
             return Err(fail(format!(
-                "series `{key}`: part `{part}` is a package `import` lists, once"
+                "series `{key}`: part `{part}` is a package `[import]` requires, once"
             )));
         }
     }
@@ -736,49 +738,6 @@ fn read_dependencies(
         });
     }
     Ok(dependencies)
-}
-
-/// A manifest's `optional-import`: each a package's name, once, neither the package itself nor one it imports or
-/// depends on.
-fn read_optional_imports(
-    table: &toml_edit::Table,
-    (name, imports, dependencies): (&str, &[String], &[Dependency]),
-    fail: &dyn Fn(String) -> String,
-) -> Result<Vec<Dependency>, String> {
-    let listed = strings_or_empty(table, "optional-import", fail)?;
-    for (i, optional) in listed.iter().enumerate() {
-        let repeated = listed[..i].contains(optional);
-        check_listed("optional import", optional, (name, repeated), fail)?;
-        let depends = dependencies.iter().any(|d| &d.name == optional);
-        if imports.contains(optional) || depends {
-            return Err(fail(format!(
-                "optional import `{optional}` is also an import or a dependency"
-            )));
-        }
-        // Each is a binding of a Lamlet collection's `render_lab_imports` (an identifier that starts with a lowercase
-        // letter), beside what `Import* std` and the imports package name (`lamlet::taken`).
-        let (binding, lamlet_taken) = (
-            crate::pipeline::lamlet::camel(optional),
-            crate::pipeline::lamlet::taken,
-        );
-        let clash = listed[..i]
-            .iter()
-            .any(|other| crate::pipeline::lamlet::camel(other) == binding);
-        if !binding.starts_with(|c: char| c.is_ascii_lowercase()) || lamlet_taken(&binding) || clash
-        {
-            return Err(fail(format!(
-                "optional import `{optional}`: its Lamlet binding `{binding}` starts with a digit or is taken (by Lamlet's std or its `true` and `false`, `key`, or another optional import)"
-            )));
-        }
-    }
-    Ok(listed
-        .into_iter()
-        .map(|name| Dependency {
-            name,
-            url: None,
-            available: false,
-        })
-        .collect())
 }
 
 /// A manifest's `[[notice]]`s: each its text key and its license's file (inside the package).
@@ -1087,7 +1046,7 @@ mod tests {
 
     pub(super) fn manifest(name: &str, import: &str, export: &str) -> String {
         format!(
-            "name = \"{name}\"\nauthor = \"a\"\nlicense = \"MIT\"\nimport = [{import}]\nexport = [{export}]\n"
+            "name = \"{name}\"\nauthor = \"a\"\nlicense = \"MIT\"\nimport.required = [{import}]\nexport = [{export}]\n"
         )
     }
 
@@ -1180,7 +1139,7 @@ mod tests {
     #[test]
     fn an_optional_import_is_handed_only_while_its_library_is_active() {
         let library = "library = \"x\"\nnegotiate = \"x_negotiate\"\n";
-        let optional = "optional-import = [\"b\", \"c\", \"z\"]\n";
+        let optional = "import.optional = [\"b\", \"c\", \"z\"]\n";
         let dir = directory(
             "optional-load",
             &[

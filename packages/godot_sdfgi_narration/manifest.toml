@@ -5,8 +5,10 @@
 name = "godot_sdfgi_narration"
 author = "OppositeNor"
 license = "MIT"
-import = ["godot_sdfgi"]
 export = []
+
+[import]
+required = ["godot_sdfgi"]
 
 [[provides]]
 type = "resource"

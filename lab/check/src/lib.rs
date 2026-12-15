@@ -102,6 +102,7 @@ fn find_packages(module_dir: &Path) -> Vec<Package> {
             .to_string();
         let imports = document
             .get("import")
+            .and_then(|i| i.get("required"))
             .and_then(|i| i.as_array())
             .into_iter()
             .flatten()
