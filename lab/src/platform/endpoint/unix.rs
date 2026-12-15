@@ -3,7 +3,6 @@
 
 use super::Peer;
 use interprocess::local_socket::{ListenerOptions, PeerCreds, Stream};
-use interprocess::os::unix::local_socket::ListenerOptionsExt;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -42,7 +41,14 @@ pub fn prepare(name: &super::EndpointName) -> io::Result<()> {
 }
 
 pub fn secure(options: ListenerOptions<'_>) -> io::Result<ListenerOptions<'_>> {
-    Ok(options.mode(0o600))
+    Ok(options)
+}
+
+/// Makes the bound socket 0600. It is set on the path, after binding: macOS cannot `fchmod` a socket, and the
+/// folder, 0700, keeps others out until then.
+pub fn bound(name: &super::EndpointName) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(name.as_str(), std::fs::Permissions::from_mode(0o600))
 }
 
 pub fn peer(creds: &PeerCreds) -> io::Result<Peer> {

@@ -20,6 +20,10 @@ impl Tree {
         Ok((command.spawn()?, Tree { group: false }))
     }
 
+    pub fn spawn_untracked(command: &mut Command) -> io::Result<(Child, Tree)> {
+        Tree::spawn_foreground(command)
+    }
+
     pub fn kill(&self, child: &Child) {
         // A child in the lab's group is ended alone, by the caller's `Child::kill`.
         if !self.group {

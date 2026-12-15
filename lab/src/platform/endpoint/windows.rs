@@ -35,6 +35,11 @@ pub fn secure(options: ListenerOptions<'_>) -> io::Result<ListenerOptions<'_>> {
     Ok(options.security_descriptor(SecurityDescriptor::deserialize(&wide)?))
 }
 
+/// The pipe took its security descriptor when it was made.
+pub fn bound(_name: &super::EndpointName) -> io::Result<()> {
+    Ok(())
+}
+
 pub fn peer(creds: &PeerCreds) -> io::Result<Peer> {
     let pid = creds.pid();
     let same_user = match pid {

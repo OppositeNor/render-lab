@@ -48,6 +48,8 @@ pub enum SessionError {
     Io(String),
     /// Cooking or reloading the content failed.
     Reload(String),
+    /// The timeline plays its own shot, so `what` would not show (or would be lost when it pauses).
+    Playing { what: &'static str },
 }
 
 impl std::fmt::Display for SessionError {
@@ -88,6 +90,10 @@ impl std::fmt::Display for SessionError {
                 range.0, range.1
             ),
             SessionError::BadValue { key, message } => write!(f, "`{key}`: {message}"),
+            SessionError::Playing { what } => write!(
+                f,
+                "the timeline is playing its own shot: {what} would not show; pause it (`timeline.pause`) first"
+            ),
         }
     }
 }
@@ -355,13 +361,20 @@ impl Session {
             .as_ref()
             .map(|o| o.investigation)
             .ok_or(SessionError::NotOpen)?;
+        // The target is checked before the frame is saved; the frame's pixels and its views' places are put back
+        // together, so a later crop of it stays of the same frame.
+        inspect_key(investigation, node, resource)?;
         let (app, buffer) = Session::parts(&mut self.app, &self.buffer)?;
         let gpu = self.gpu.as_ref().expect("a GPU").clone();
         let saved_frame =
             crate::readback::read_buffer(&gpu.device, &gpu.queue, buffer, 0, buffer.size());
+        let saved_geometry = app.renderer().geometry();
         let before = app.frames;
         let image = inspect_image(app, Some(buffer), investigation, node, resource);
         gpu.queue.write_buffer(buffer, 0, &saved_frame);
+        if let Some(renderer) = app.renderer.as_mut() {
+            renderer.restore_geometry(saved_geometry);
+        }
         self.frames += app.frames - before;
         image
     }
@@ -540,7 +553,13 @@ pub fn set_camera(
     main: Option<&serde_json::Map<String, serde_json::Value>>,
     free: Option<&serde_json::Map<String, serde_json::Value>>,
 ) -> Result<(crate::camera::OrbitCamera, crate::camera::FreeCamera), SessionError> {
-    // Both sides are validated before either is placed: a refused free camera must not move the main one.
+    // Both sides are validated before either is placed: a refused free camera must not move the main one, and a
+    // playing timeline, which drops the main camera's edits, refuses both.
+    if main.is_some() && app.timeline_playing() {
+        return Err(SessionError::Playing {
+            what: "the main camera",
+        });
+    }
     let (camera, free_camera) = camera_targets(app, main, free)?;
     if main.is_some() {
         app.place_camera(camera);
@@ -664,17 +683,12 @@ pub fn check_view(app: &App, name: &str) -> Result<(), SessionError> {
     })
 }
 
-/// The inspector's image of `<node>.<resource>` right after `node`: the inspector draws it into its own texture,
-/// so `app` renders once with it and reads it, then once without it, so its next frame is as it was (`readback`,
-/// if given, is drawn into, and the caller puts it back). Two renders, never presented: they advance the
-/// viewer's history, and its frame count by two.
-pub fn inspect_image(
-    app: &mut App,
-    readback: Option<&wgpu::Buffer>,
+/// The inspector's key for `<node>.<resource>`, once the frame graph has both and the inspector can show it.
+fn inspect_key(
     investigation: &'static dyn Investigation,
     node: &str,
     resource: &str,
-) -> Result<Image, SessionError> {
+) -> Result<String, SessionError> {
     let graph = crate::graph::FrameGraph::new(investigation.scene_shading(), &[]);
     if graph.node(node).is_none() {
         return Err(SessionError::UnknownNode {
@@ -695,10 +709,27 @@ pub fn inspect_image(
             key: key.clone(),
             message,
         })?;
+    Ok(key)
+}
+
+/// The inspector's image of `<node>.<resource>` right after `node`: the inspector draws it into its own texture,
+/// so `app` renders once with it and reads it, then once without it, so its next frame is as it was (`readback`,
+/// if given, is drawn into, and the caller puts it back). Two renders, never presented: they advance the
+/// viewer's history, and its frame count by two.
+pub fn inspect_image(
+    app: &mut App,
+    readback: Option<&wgpu::Buffer>,
+    investigation: &'static dyn Investigation,
+    node: &str,
+    resource: &str,
+) -> Result<Image, SessionError> {
+    let key = inspect_key(investigation, node, resource)?;
     let saved_images = app.state.images.clone();
     let saved_highlight = app.state.highlight.clone();
-    crate::feature::graph::inspect(&mut app.state, Some(key));
+    crate::feature::graph::inspect(&mut app.state, Some(key.clone()));
+    app.inspecting = Some(key);
     let drawn = app.render(readback);
+    app.inspecting = None;
     app.frames += 1;
     let image = if drawn.is_ok() {
         app.renderer()

@@ -107,7 +107,8 @@ printf '%s\n' \
 - **`read`** returns a base64 PNG or raw RGBA of the whole `frame`, the `viewport`, a named `view:<name>`, or the
   inspector's image of `<node>.<resource>` after that node, a resource as the frame leaves it (`resource:<name>`, the
   resources card's), or an image (`image:<key>`: a published image the demonstration draws now, or a PNG resource by
-  its full key); `images.list` lists every target with its kind. `maxSide` downscales it. `rect` is in the source
+  its full key); `images.list` lists the targets with their kinds, its PNG resources only the open investigation's
+  package's (another package's PNG is read by its full key all the same). `maxSide` downscales it. `rect` is in the source
   frame's pixels, `frame` counts the frames the session has drawn (16 after `open`'s settle), and reading an
   inspector image advances it by two. `open` settles the scene as the snapshot pages do, so `read` after `open` is the frame
   `home --snapshot --page viewer:<demo>` draws with the session's fixed settings (English, the default layout): a
@@ -123,11 +124,12 @@ printf '%s\n' \
   Unix, its job object on Windows); its answer's `state` stays `running`, with `cancelling` set, until
   `job.finished` reports the run `cancelled`. One GPU job runs at a time: while one does, drawing and loading
   methods answer `busy`. Their results go under `build/rpc/` unless a folder is named.
-- **Demonstrating:** `caption.show`/`caption.clear` put a line of the agent's own (at most 500 characters) in a card
+- **Demonstrating:** `caption.show`/`caption.clear` put a line of the agent's own (at most 500 characters on 6 lines) in a card
   at the bottom of the scene area, after the word "Agent"; `values.animate` and `camera.animate` move values or a
   camera from where they are over `seconds` (`easing` smooth or linear; whole numbers, flags, and choices jump at
   the end; a yaw turns the short way; the user's own drag stops a camera animation), answering their id at once or,
-  with `wait`, when they end; `animate.cancel` stops one; `wait` answers after `frames` drawn (on the window; a
+  with `wait`, once they end, with how (`ended`: `finished`, `cancelled`, `replaced` by another, `moved` by your
+  drag, or `stopped` as the viewer left or every agent did); `animate.cancel` stops one; `wait` answers after `frames` drawn (on the window; a
   headless session draws only on `step`, and refuses it) or `seconds` passed;
   `ui.open` opens a dock tab, the panel, or the inspector on `<node>.<resource>`; `timeline.play`/`timeline.pause`
   drive a timeline the viewer has loaded.
@@ -150,7 +152,8 @@ offer: on the window, `experiment` and `selftest` (they would start a second GPU
 reloads edited shaders by itself). On the window, `open` answers once the demonstration is on screen and the
 camera's opening glide has ended (another investigation goes through the homepage, which is not drawn in between),
 `step` waits for the frames the window
-draws, and `read` answers with the next frame drawn; `width`, `height`, and `uiScale` are the window's. An `open`
+draws, and a `read` of the `frame`, the `viewport`, or a `view:<name>` answers with the next frame drawn (the
+inspector's images, resources, and `image:` targets answer at once); `width`, `height`, and `uiScale` are the window's. An `open`
 that a later one replaced, or whose demonstration the window left for another (you went elsewhere), is refused
 (`moved-on`) rather than left waiting.
 
@@ -164,16 +167,23 @@ that a later one replaced, or whose demonstration the window left for another (y
   uses (case aside) is refused (`name-taken`, -32013, `data.connected` listing the names connected), and that
   connection is closed. A name is free again once its agent leaves. An agent's captions show its name.
 - **What you see:** while an agent is connected, a robot in the upper left corner of the window shows their count;
-  a click on it lists them, each with *Disconnect*, and *Disconnect all*; drag it anywhere. The agent's calls run between the window's frames, so your own input is never blocked, and its
-  answers are written by a thread of their own: an agent that stops reading them is disconnected. Once no agent is
+  a click on it lists them, each with *Disconnect*, and *Disconnect all*; drag it anywhere. The agent's calls run between the window's frames, within a budget
+  checked between calls, so a costly call (an inspector read renders and reads back on the window's thread) can
+  delay your input by its own time; its answers are written by a thread of their own: an agent that stops reading them is disconnected. Once no agent is
   connected, its caption and animations end.
 - **The setting:** Config → Agents → *Let agents control the lab* (on by default); `home --remote on|off` overrides it
-  for one run. Snapshots and autotests never listen.
+  for one run. Snapshots and autotests never listen, except the `viewer-remote` snapshot below, which listens for
+  its own check whatever the setting or `--remote` says.
 - **Headless:** `render-lab rpc --listen` also serves the endpoint, sharing its one session with stdin, whose end
   still ends it.
 - **Checks:** `home --snapshot … --page viewer-remote` serves an offscreen viewer to a client on the endpoint and
-  checks its answers; `python3 tools/rpc_check.py --attach` starts the desktop lab in a window (it needs a display;
-  the CI uses a virtual one) and drives it.
+  checks its answers; `python3 tools/rpc_check.py --attach` starts the desktop lab in a window (it needs a display)
+  and drives it; with `--headless` it starts it headless instead, as the CI does.
+- **Headless desktop lab:** `render-lab home --window headless` runs the desktop lab with no window and no display:
+  nothing is drawn until an agent opens a demonstration, which the viewer then draws offscreen about sixty times a
+  second, its calls run between frames as in a window. Only agents drive it; it runs until the process is ended.
+- **While a timeline plays:** it draws its own shot, so a panel or inspector change (`ui.open`) and an edit of the main
+  camera (`camera.set`, `camera.animate`) are refused (`playing`, -32015) until `timeline.pause`; a tab alone opens.
 
 ## Narrated videos
 

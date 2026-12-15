@@ -101,9 +101,15 @@ enum Command {
         autotest: Option<PathBuf>,
         /// Remote control this run, whatever the settings say: on or off. With it on, agents of this user may
         /// drive the window through its endpoint (src/remote/; `rpc_check.py --attach`). Snapshots and
-        /// autotests never listen.
+        /// autotests never listen, except the `viewer-remote` snapshot, which listens for its own check and
+        /// ignores this flag.
         #[arg(long, value_parser = parse_on_off)]
         remote: Option<bool>,
+        /// Where the lab draws: in a window, or headless (offscreen on a GPU of its own, no window or display
+        /// needed; nothing is shown, and agents drive it through remote control, `rpc_check.py --attach
+        /// --headless`). Snapshots and autotests draw offscreen whatever this says.
+        #[arg(long, value_enum, default_value_t = crate::window::WindowMode::Windowed)]
+        window: crate::window::WindowMode,
     },
     /// The investigation's scripted test of the viewer's controls, in a window. Only an investigation
     /// that offers one (`Investigation::viewer_test`) has it; for any other it fails before a window opens.
@@ -628,6 +634,7 @@ pub fn main(app: App) -> Result<()> {
         page: "title".into(),
         autotest: None,
         remote: None,
+        window: crate::window::WindowMode::Windowed,
     });
     // Lamlet runs before an investigation is chosen, unless one is given for its natives to check against.
     let command = match command {

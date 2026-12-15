@@ -29,6 +29,7 @@ pub mod code {
     pub const APP_UNAVAILABLE: i32 = -32012;
     pub const APP_NAME_TAKEN: i32 = -32013;
     pub const APP_UNNAMED: i32 = -32014;
+    pub const APP_PLAYING: i32 = -32015;
 }
 
 /// One method's error: its code, message, and, where a client can act on it, structured data (the kind of

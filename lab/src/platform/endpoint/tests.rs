@@ -7,13 +7,14 @@ use std::time::Duration;
 fn unique_name() -> EndpointName {
     static NEXT: AtomicU32 = AtomicU32::new(0);
     let n = NEXT.fetch_add(1, Ordering::Relaxed);
-    let name = EndpointName::for_pid(std::process::id()).expect("an endpoint name");
-    let text = name.as_str();
-    let text = match text.strip_suffix(".sock") {
-        Some(stem) => format!("{stem}-test{n}.sock"),
-        None => format!("{text}-test{n}"),
-    };
-    EndpointName::parse(&text)
+    EndpointName::for_pid(test_id(n)).expect("an endpoint name")
+}
+
+/// A number in place of a process id, for the `n`th name of this process's tests: `for_pid` then keeps the
+/// name as short as a real one (a socket path has a length limit).
+pub fn test_id(n: u32) -> u32 {
+    let pid = std::process::id();
+    0x8000_0000 | ((pid & 0x3_FFFF) << 12) | (n & 0xFFF)
 }
 
 /// A listener on a fresh name, and a client connected to it, with the server's side of the connection.

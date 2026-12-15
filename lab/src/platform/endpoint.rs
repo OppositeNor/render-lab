@@ -61,6 +61,7 @@ impl Listener {
             .name(name.0.as_str().to_fs_name::<GenericFilePath>()?)
             .try_overwrite(true);
         let inner = imp::secure(options)?.create_sync()?;
+        imp::bound(name)?;
         Ok(Listener {
             inner,
             name: name.clone(),
@@ -137,4 +138,4 @@ impl Write for Connection {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

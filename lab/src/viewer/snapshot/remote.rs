@@ -92,6 +92,7 @@ fn serve(
         let readback = crate::remote::live::poll_viewer(app);
         app.render(Some(readback.as_ref().unwrap_or(buffer)))?;
         app.frames += 1;
+        app.presented += 1;
         // A frame the remote read back: what its `read` may answer.
         if let Some(read) = readback.as_ref() {
             crate::remote::live::drawn(app);
@@ -133,7 +134,11 @@ fn check(
         format!("open selects {demo} in the window: {}", answers[1]),
     )?;
     check(
-        result(2)["rendered"] == 3 && result(2)["frame"].as_u64() > result(1)["frame"].as_u64(),
+        result(2)["rendered"] == 3
+            && matches!(
+                (result(1)["frame"].as_u64(), result(2)["frame"].as_u64()),
+                (Some(opened), Some(stepped)) if stepped > opened
+            ),
         format!("step waits for the window's frames: {}", result(2)),
     )?;
     let data = result(3)["data"].as_str().unwrap_or_default();
@@ -173,7 +178,10 @@ fn check(
     )?;
     check(
         result(6)["waited"] == json!({"frames": 2})
-            && result(6)["frame"].as_u64() >= result(2)["frame"].as_u64().map(|f| f + 2),
+            && matches!(
+                (result(2)["frame"].as_u64(), result(6)["frame"].as_u64()),
+                (Some(stepped), Some(waited)) if waited >= stepped + 2
+            ),
         format!("wait waits for the window's frames: {}", result(6)),
     )?;
     Ok(held)

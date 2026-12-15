@@ -126,12 +126,13 @@ impl Channel {
 /// What an animation moves.
 pub enum Track {
     Values(Vec<Channel>),
-    /// The main and/or free camera between their ends, and the cameras as it left them on its last step (a
-    /// camera found elsewhere was moved by the user).
+    /// The main and/or free camera between their ends, and each camera as the request found it or the last
+    /// step left it (one found elsewhere was moved by the user, and the animation lets go of it).
     Camera {
         main: Option<(Pose, Pose)>,
         free: Option<(Pose, Pose)>,
-        left: Option<(OrbitCamera, FreeCamera)>,
+        left_main: OrbitCamera,
+        left_free: FreeCamera,
     },
 }
 
@@ -146,16 +147,46 @@ pub struct Animation {
     pub track: Track,
 }
 
-/// The animations running.
+/// The animations running, and how those a call waits for ended.
 #[derive(Default)]
 pub struct Animations {
     next: u64,
     running: Vec<Animation>,
+    waited: std::collections::BTreeSet<u64>,
+    ended: std::collections::BTreeMap<u64, &'static str>,
 }
 
 impl Animations {
     pub fn is_empty(&self) -> bool {
         self.running.is_empty()
+    }
+
+    /// A call waits for animation `id` to end (`outcome`).
+    pub fn wait_for(&mut self, id: u64) {
+        self.waited.insert(id);
+    }
+
+    /// How animation `id` ended, once it has: finished, cancelled, replaced, stopped (its viewer went), or moved
+    /// (the user took its camera); once.
+    pub fn outcome(&mut self, id: u64) -> Option<&'static str> {
+        let how = self.ended.remove(&id)?;
+        self.waited.remove(&id);
+        Some(how)
+    }
+
+    /// No call waits for animation `id` any more.
+    pub fn forget(&mut self, id: u64) {
+        self.waited.remove(&id);
+        self.ended.remove(&id);
+    }
+
+    /// Records how the animations `ended` ended, for the calls waiting for them.
+    fn end(&mut self, ended: impl IntoIterator<Item = (u64, &'static str)>) {
+        for (id, how) in ended {
+            if self.waited.contains(&id) {
+                self.ended.insert(id, how);
+            }
+        }
     }
 
     /// Starts an animation; its id. A camera animation replaces one of the same camera, a value animation the
@@ -197,10 +228,19 @@ impl Animations {
             easing,
             track,
         });
-        self.running.retain(|a| match &a.track {
-            Track::Values(channels) => !channels.is_empty(),
-            Track::Camera { main, free, .. } => main.is_some() || free.is_some(),
+        // An animation left with nothing to move was replaced.
+        let mut replaced = Vec::new();
+        self.running.retain(|a| {
+            let moves = match &a.track {
+                Track::Values(channels) => !channels.is_empty(),
+                Track::Camera { main, free, .. } => main.is_some() || free.is_some(),
+            };
+            if !moves {
+                replaced.push((a.id, "replaced"));
+            }
+            moves
         });
+        self.end(replaced);
         self.next
     }
 
@@ -208,18 +248,26 @@ impl Animations {
     pub fn cancel(&mut self, id: u64) -> bool {
         let before = self.running.len();
         self.running.retain(|a| a.id != id);
-        self.running.len() != before
+        let cancelled = self.running.len() != before;
+        if cancelled {
+            self.end([(id, "cancelled")]);
+        }
+        cancelled
     }
 
+    /// Stops every animation (the agents left, or the viewer went).
     pub fn clear(&mut self) {
-        self.running.clear();
+        let stopped: Vec<_> = self.running.drain(..).map(|a| (a.id, "stopped")).collect();
+        self.end(stopped);
     }
 
     /// Moves each animation of `investigation` to where it is at `now` on `app`; the others, and the finished,
     /// end.
     pub fn tick(&mut self, app: &mut App, investigation: &str, now: Instant) {
+        let mut ended = Vec::new();
         self.running.retain_mut(|animation| {
             if animation.investigation != investigation {
+                ended.push((animation.id, "stopped"));
                 return false;
             }
             let elapsed = now
@@ -242,24 +290,40 @@ impl Animations {
                         app.set_value(&channel.key, value);
                     }
                 }
-                Track::Camera { main, free, left } => {
-                    // The user moved a camera since the last step: the animation lets go of it.
-                    let held = |app: &App| (app.state.camera, app.state.free_camera);
-                    if left.as_ref().is_some_and(|left| *left != held(app)) {
+                Track::Camera {
+                    main,
+                    free,
+                    left_main,
+                    left_free,
+                } => {
+                    // A camera the user moved since the last step (or the request) is let go; only its own count.
+                    if app.state.camera != *left_main {
+                        *main = None;
+                    }
+                    if app.free_camera_shown() != *left_free {
+                        *free = None;
+                    }
+                    if main.is_none() && free.is_none() {
+                        ended.push((animation.id, "moved"));
                         return false;
                     }
-                    let (camera, free_camera) = held(app);
                     if let Some((from, to)) = main {
-                        app.place_camera(from.toward(to, eased).onto_main(camera));
+                        app.place_camera(from.toward(to, eased).onto_main(app.state.camera));
                     }
                     if let Some((from, to)) = free {
-                        app.place_free_camera(from.toward(to, eased).onto_free(free_camera));
+                        let shown = app.free_camera_shown();
+                        app.place_free_camera(from.toward(to, eased).onto_free(shown));
                     }
-                    *left = Some(held(app));
+                    *left_main = app.state.camera;
+                    *left_free = app.free_camera_shown();
                 }
+            }
+            if t >= 1.0 {
+                ended.push((animation.id, "finished"));
             }
             t < 1.0
         });
+        self.end(ended);
     }
 }
 
@@ -331,5 +395,31 @@ mod tests {
         assert!(!animations.cancel(first));
         assert!(animations.cancel(second));
         assert!(animations.is_empty());
+    }
+
+    #[test]
+    fn a_call_waiting_for_an_animation_learns_how_it_ended() {
+        let mut animations = Animations::default();
+        let values = || {
+            Track::Values(vec![Channel {
+                key: "x".into(),
+                from: 0.0,
+                to: 1.0,
+                snaps: false,
+            }])
+        };
+        let first = animations.start("p/a".into(), 1.0, Easing::Linear, values());
+        animations.wait_for(first);
+        assert_eq!(animations.outcome(first), None);
+        let second = animations.start("p/a".into(), 1.0, Easing::Linear, values());
+        animations.wait_for(second);
+        assert_eq!(animations.outcome(first), Some("replaced"));
+        animations.cancel(second);
+        assert_eq!(animations.outcome(second), Some("cancelled"));
+        // An outcome is answered once; one no call waits for is not kept.
+        assert_eq!(animations.outcome(second), None);
+        let third = animations.start("p/a".into(), 1.0, Easing::Linear, values());
+        animations.cancel(third);
+        assert_eq!(animations.outcome(third), None);
     }
 }

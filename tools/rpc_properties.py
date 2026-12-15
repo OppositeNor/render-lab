@@ -464,10 +464,8 @@ def check_malformed_lines(client: Client) -> None:
 
 def check_notifications(client: Client) -> None:
     """A notification, good or bad, is never answered: the next answer is the next request's."""
-    assert client.process.stdin is not None
     for line in ('{"jsonrpc": "2.0", "method": "describe"}', '{"jsonrpc": "2.0", "method": "no.such.method"}'):
-        client.process.stdin.write(line + "\n")
-    client.process.stdin.flush()
+        client.send(line)
     answer = client.raw('{"jsonrpc": "2.0", "id": "after", "method": "describe"}')
     if answer.get("id") != "after":
         fail(f"a notification was answered: {json.dumps(answer)[:200]}")
@@ -486,6 +484,9 @@ def bad_params(schema: Json, good: Json) -> list[tuple[str, Json]]:
         bad.append(("an unknown parameter", {**filled, "noSuchParameter": 1}))
     for name in required:
         bad.append((f"no {name}", {k: v for k, v in filled.items() if k != name}))
+    # A schema that needs one (`oneOf`) or some (`anyOf`) of its alternatives refuses none of them.
+    if schema.get("oneOf") or schema.get("anyOf"):
+        bad.append(("none of its alternatives", filled))
     for name, spec in properties.items():
         kind = spec.get("type")
         if kind in ("integer", "number"):

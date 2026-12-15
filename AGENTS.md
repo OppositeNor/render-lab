@@ -129,7 +129,8 @@ cargo clippy --release --locked --offline --workspace --all-targets   # clippy, 
 python3 tools/check_sizes.py                                # files of at most 1400 lines, Python functions of at most 100
 python3 tools/rpc_check.py --all                            # the RPC session's checks (GPU): open/step/read, values, graph/perf, reload, jobs
 python3 tools/rpc_check.py --all --transport listen         # the same, spoken on the remote endpoint `rpc --listen` names in its discovery file
-python3 tools/rpc_check.py --attach                         # the desktop lab in a window (`home --remote on`; needs a display, a virtual one on CI) driven on its endpoint
+python3 tools/rpc_check.py --attach                         # the desktop lab in a window (`home --remote on`; needs a display) driven on its endpoint
+python3 tools/rpc_check.py --attach --headless              # the same lab headless (`home --window headless`: offscreen, no display; what the CI runs)
 python3 -m unittest tools/test_rpc_check.py                 # the RPC check's file names and UTF-8 text, without a GPU (its Windows tests skipped elsewhere)
 python3 tools/rpc_properties.py --all                       # what any RPC session holds (GPU): every value's errors and range ends, reopening and switching, every inspector read, each method's schema (`--transport listen`: on the endpoint)
 python3 -m unittest tools/test_rpc_properties.py            # its values and parameter sets, without a GPU

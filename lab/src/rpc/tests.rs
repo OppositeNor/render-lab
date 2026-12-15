@@ -10,6 +10,8 @@ use crate::viewer::session::SessionError;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::io::Cursor;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 #[test]
@@ -114,7 +116,7 @@ struct FakeHost {
     frames: u64,
     ready: BTreeSet<u64>,
     forgotten: Vec<u64>,
-    shut_down: bool,
+    shut_down: Arc<AtomicBool>,
 }
 
 impl Host for FakeHost {
@@ -166,7 +168,7 @@ impl Host for FakeHost {
         self.forgotten.push(token);
     }
     fn shutdown(&mut self) {
-        self.shut_down = true;
+        self.shut_down.store(true, Ordering::SeqCst);
     }
 }
 
@@ -175,7 +177,7 @@ impl Host for FakeHost {
 #[derive(Default)]
 struct Mock {
     notes: Vec<(Option<ConnId>, String)>,
-    shut_down: bool,
+    shut_down: Arc<AtomicBool>,
 }
 
 impl Dispatch for Mock {
@@ -222,7 +224,7 @@ impl Dispatch for Mock {
     }
 
     fn shutdown(&mut self) {
-        self.shut_down = true;
+        self.shut_down.store(true, Ordering::SeqCst);
     }
 }
 
@@ -316,15 +318,18 @@ fn the_loop_answers_requests_and_ignores_notifications() {
 #[test]
 fn shutdown_runs_when_the_client_leaves() {
     let mut output = Vec::new();
+    let (dispatch, host) = (Mock::default(), FakeHost::default());
+    let (dispatch_down, host_down) = (dispatch.shut_down.clone(), host.shut_down.clone());
     serve(
         Cursor::new(Vec::<u8>::new()),
         &mut output,
-        Mock::default(),
-        FakeHost::default(),
+        dispatch,
+        host,
         |_| Ok(None),
     )
     .expect("the loop");
     assert!(output.is_empty());
+    assert!(dispatch_down.load(Ordering::SeqCst) && host_down.load(Ordering::SeqCst));
 }
 
 #[test]

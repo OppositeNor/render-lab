@@ -110,7 +110,8 @@ pub fn image_names(app: &App, investigation: &'static dyn Investigation) -> Vec<
     names
 }
 
-/// Every target `read` takes on `app` now, each with its kind (`images.list`).
+/// The targets `read` takes on `app` now, each with its kind (`images.list`): its PNG resources are only the
+/// investigation's package's, though `read` takes another package's by its full key.
 pub fn targets(
     app: &App,
     investigation: &'static dyn Investigation,

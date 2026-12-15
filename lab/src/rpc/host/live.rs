@@ -28,13 +28,15 @@ pub struct Navigate {
 const MOVED_ON_AFTER: u64 = 30;
 
 /// A demonstration an `open` waits for: the viewer's frame count when it was asked (None: in a viewer still to
-/// come), whether the viewer it was asked in has closed since, and whether a later `open` replaced it.
+/// come), whether the viewer it was asked in has closed since, whether a later `open` replaced it, and why the
+/// viewer it waited for could not be opened.
 struct Wanted {
     investigation: &'static dyn Investigation,
     demo: DemoId,
     asked: Option<u64>,
     left: bool,
     replaced: bool,
+    failed: Option<String>,
 }
 
 /// Frames a `step` or `wait` waits for: the viewer's frame count when it was asked, how many, and the answer.
@@ -58,7 +60,8 @@ pub struct LiveState {
     reads: BTreeMap<u64, (ReadRequest, u64)>,
     opens: BTreeMap<u64, Wanted>,
     steps: BTreeMap<u64, Step>,
-    navigate: Option<Navigate>,
+    /// Where the homepage is to go, and the `open` that asked.
+    navigate: Option<(u64, Navigate)>,
     buffer: Option<(wgpu::Buffer, [u32; 2])>,
     drawn: Option<Drawn>,
 }
@@ -71,7 +74,7 @@ impl LiveState {
 
     /// Where the homepage is to go, once (an agent's `open`).
     pub fn take_navigation(&mut self) -> Option<Navigate> {
-        self.navigate.take()
+        self.navigate.take().map(|(_, navigate)| navigate)
     }
 
     /// The buffer the next redraw of `app` reads its frame back into, when a read waits for one.
@@ -100,13 +103,13 @@ impl LiveState {
         self.drawn = Some(Drawn {
             rgba,
             size: *size,
-            frame: app.frame_count(),
+            frame: app.presented(),
         });
     }
 
     /// The viewer closed: the next one counts its frames from zero, so what waited for this one's frames waits
-    /// for the next one's.
-    pub fn left_viewer(&mut self) {
+    /// for the next one's. When it `failed` to open, the `open`s waiting for it are refused with why.
+    pub fn left_viewer(&mut self, failed: Option<&str>) {
         for (_, asked) in self.reads.values_mut() {
             *asked = 0;
         }
@@ -116,6 +119,7 @@ impl LiveState {
         for wanted in self.opens.values_mut() {
             wanted.asked = None;
             wanted.left = true;
+            wanted.failed = failed.map(str::to_owned);
         }
         self.drawn = None;
         self.buffer = None;
@@ -171,7 +175,7 @@ fn opened(app: &App, wanted: &Wanted) -> Value {
         width: size[0],
         height: size[1],
         ui_scale: app.ui_scale(),
-        frame: app.frame_count(),
+        frame: app.presented(),
     });
     answer["window"] = json!(size);
     answer["ignored"] = json!(["width", "height", "uiScale"]);
@@ -221,6 +225,16 @@ impl Live<'_> {
             self.state.opens.remove(&token);
             return Some(Err(moved_on("a later `open` replaced it")));
         }
+        if let Some(why) = &wanted.failed {
+            let error = RpcError::app(
+                code::APP_LOAD_FAILED,
+                "load-failed",
+                format!("the viewer could not be opened: {why}"),
+                Value::Null,
+            );
+            self.state.opens.remove(&token);
+            return Some(Err(error));
+        }
         let app = self.app.as_deref()?;
         if app.is_loading() {
             return None;
@@ -230,7 +244,7 @@ impl Live<'_> {
         // The viewer it was asked in counts from `asked`; one opened after the old one closed, from zero.
         let since = wanted.asked.or(wanted.left.then_some(0));
         if !matches {
-            let gone = since.is_some_and(|since| app.frame_count() > since + MOVED_ON_AFTER);
+            let gone = since.is_some_and(|since| app.presented() > since + MOVED_ON_AFTER);
             if gone {
                 self.state.opens.remove(&token);
                 return Some(Err(moved_on(
@@ -240,7 +254,7 @@ impl Live<'_> {
             return None;
         }
         // The camera's glide into the shot ends first, so the frames an agent reads next are of the shot.
-        if app.frame_count() <= wanted.asked.unwrap_or(0) || app.intro_playing() {
+        if app.presented() <= wanted.asked.unwrap_or(0) || app.intro_playing() {
             return None;
         }
         let answer = opened(app, wanted);
@@ -252,7 +266,7 @@ impl Live<'_> {
     fn complete_step(&mut self, token: u64) -> Option<Result<Value, RpcError>> {
         let step = self.state.steps.get(&token)?;
         let app = self.app.as_deref()?;
-        let frame = app.frame_count();
+        let frame = app.presented();
         if app.is_loading() || frame < step.asked + step.frames {
             return None;
         }
@@ -303,7 +317,7 @@ impl Host for Live<'_> {
     }
 
     fn frame_count(&self) -> u64 {
-        self.app.as_ref().map_or(0, |app| app.frame_count())
+        self.app.as_ref().map_or(0, |app| app.presented())
     }
 
     fn app(&mut self) -> Result<&mut App, SessionError> {
@@ -318,22 +332,30 @@ impl Host for Live<'_> {
         for earlier in self.state.opens.values_mut() {
             earlier.replaced = true;
         }
-        // The same investigation's viewer selects the demonstration; any other goes through the homepage.
+        // The same investigation's viewer selects the demonstration, unless it is leaving for an earlier `open`'s;
+        // any other goes through the homepage, this `open` now its destination.
+        let navigating = self.state.navigate.is_some();
         let asked = match self.app.as_deref_mut() {
             Some(app)
-                if !app.is_loading() && same(crate::investigation::current(), investigation) =>
+                if !app.is_loading()
+                    && !app.leaving
+                    && !navigating
+                    && same(crate::investigation::current(), investigation) =>
             {
                 app.select_demo(demo);
-                Some(app.frame_count())
+                Some(app.presented())
             }
             app => {
                 if let Some(app) = app {
                     app.leave();
                 }
-                self.state.navigate = Some(Navigate {
-                    investigation,
-                    demo,
-                });
+                self.state.navigate = Some((
+                    token,
+                    Navigate {
+                        investigation,
+                        demo,
+                    },
+                ));
                 None
             }
         };
@@ -346,6 +368,7 @@ impl Host for Live<'_> {
                 asked,
                 left,
                 replaced: false,
+                failed: None,
             },
         );
         Ok(Reply::Later(Pending::Host { token }))
@@ -356,7 +379,7 @@ impl Host for Live<'_> {
     }
 
     fn wait_frames(&mut self, frames: u32, result: Value) -> Result<Reply, RpcError> {
-        let asked = self.loaded().map_err(session_error)?.frame_count();
+        let asked = self.loaded().map_err(session_error)?.presented();
         let token = self.state.token();
         let frames = u64::from(frames);
         self.state.steps.insert(
@@ -392,13 +415,13 @@ impl Host for Live<'_> {
         };
         if let Some(image) = now {
             let image = image.map_err(session_error)?;
-            return read_json(&request, &image, app.frame_count()).map(Reply::Now);
+            return read_json(&request, &image, app.presented()).map(Reply::Now);
         }
         // A view's name is checked now, against the frame drawn last; its pixels come with the next one.
         if let Target::View(name) = &request.target {
             session::check_view(app, name).map_err(session_error)?;
         }
-        let asked = app.frame_count();
+        let asked = app.presented();
         let token = self.state.token();
         self.state.reads.insert(token, (request, asked));
         Ok(Reply::Later(Pending::Host { token }))
@@ -428,6 +451,15 @@ impl Host for Live<'_> {
         self.state.reads.remove(&token);
         self.state.steps.remove(&token);
         self.state.opens.remove(&token);
+        // An agent that left takes its navigation with it, if the homepage has not followed it yet.
+        if self
+            .state
+            .navigate
+            .as_ref()
+            .is_some_and(|(asked, _)| *asked == token)
+        {
+            self.state.navigate = None;
+        }
     }
 }
 
@@ -496,7 +528,7 @@ mod tests {
                 result: json!({}),
             },
         );
-        state.left_viewer();
+        state.left_viewer(None);
         assert_eq!(state.reads[&token].1, 0);
         assert_eq!(state.steps[&step].asked, 0);
         assert!(state.drawn.is_none());

@@ -8,7 +8,7 @@ use super::host::Host;
 use super::hub::{ConnId, Dispatch, Hub, STDIO};
 use crate::remote::{Event, Service};
 use std::io::{BufRead, BufReader, Read, Write};
-use std::sync::mpsc::{self, RecvTimeoutError, Sender};
+use std::sync::mpsc::{self, RecvTimeoutError, SyncSender};
 use std::time::Duration;
 
 /// How long the loop waits for a line before it routes a running job's notifications and checks waiting answers.
@@ -21,7 +21,7 @@ pub(crate) fn serve<R, W, D, H>(
     writer: W,
     mut dispatch: D,
     mut host: H,
-    listen: impl FnOnce(Sender<(ConnId, Event)>) -> anyhow::Result<Option<Service>>,
+    listen: impl FnOnce(SyncSender<(ConnId, Event)>) -> anyhow::Result<Option<Service>>,
 ) -> anyhow::Result<()>
 where
     R: Read + Send + 'static,
@@ -29,7 +29,7 @@ where
     D: Dispatch,
     H: Host,
 {
-    let (sender, receiver) = mpsc::channel();
+    let (sender, receiver) = mpsc::sync_channel(crate::remote::INBOUND);
     let service = listen(sender.clone())?;
     read_stdin(reader, sender)?;
     let mut writer = writer;
@@ -89,7 +89,7 @@ fn write_out(hub: &mut Hub, writer: &mut impl Write, service: Option<&Service>) 
 /// Hands stdin's lines to the loop, then `Closed` when it ends.
 fn read_stdin<R: Read + Send + 'static>(
     reader: R,
-    sender: Sender<(ConnId, Event)>,
+    sender: SyncSender<(ConnId, Event)>,
 ) -> anyhow::Result<()> {
     std::thread::Builder::new()
         .name("render-lab-rpc-reader".into())

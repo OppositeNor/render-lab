@@ -30,6 +30,12 @@ pub trait Dispatch {
     }
     /// `conn` left.
     fn closed(&mut self, _conn: ConnId) {}
+    /// The answer of the work `token` names (`Pending::Dispatch`: an animation a call waits for), once it ended.
+    fn complete(&mut self, _token: u64) -> Option<Result<Value, RpcError>> {
+        None
+    }
+    /// The call waiting for `token` is gone.
+    fn forget(&mut self, _token: u64) {}
     /// Moves what runs on its own (animations) before the calls of a poll.
     fn tick(&mut self, _host: &mut dyn Host) {}
     /// The session ends: stop any job.
@@ -57,6 +63,8 @@ pub enum Pending {
     Seconds { until: Instant, result: Value },
     /// The host's own work, which it names by `token` (a read of the next frame, a scene loading).
     Host { token: u64 },
+    /// The dispatcher's own work, which it names by `token` (an animation ending).
+    Dispatch { token: u64 },
 }
 
 /// A call whose answer waits.
@@ -94,12 +102,17 @@ impl Hub {
         self.queue.retain(|(c, _)| *c != conn);
         self.waiting.retain(|w| {
             let keep = w.conn != conn;
-            if !keep && let Pending::Host { token } = w.pending {
-                host.forget(token);
+            if !keep {
+                forget(&w.pending, dispatch, host);
             }
             keep
         });
         self.out.retain(|(c, _)| *c != conn);
+    }
+
+    /// The connections open now, by id.
+    pub fn ids(&self) -> Vec<ConnId> {
+        self.connections.iter().copied().collect()
     }
 
     /// The connections open now.
@@ -149,7 +162,7 @@ impl Hub {
         budget: Option<Duration>,
     ) {
         dispatch.tick(host);
-        self.complete(host);
+        self.complete(dispatch, host);
         let started = Instant::now();
         while let Some((conn, call)) = self.queue.pop_front() {
             self.run(dispatch, host, conn, call);
@@ -158,7 +171,7 @@ impl Hub {
             }
         }
         // A call that waits for nothing the host does (a time) may be ready already.
-        self.complete(host);
+        self.complete(dispatch, host);
         self.closing.extend(dispatch.drain_closing());
         for (to, line) in dispatch.drain_notifications() {
             match to {
@@ -174,7 +187,7 @@ impl Hub {
     }
 
     /// Answers every waiting call whose condition holds.
-    pub fn complete(&mut self, host: &mut dyn Host) {
+    pub fn complete(&mut self, dispatch: &mut dyn Dispatch, host: &mut dyn Host) {
         let mut still = Vec::new();
         for waiting in std::mem::take(&mut self.waiting) {
             let done = match &waiting.pending {
@@ -190,6 +203,7 @@ impl Hub {
                     (Instant::now() >= *until).then(|| Ok(result.clone()))
                 }
                 Pending::Host { token } => host.complete(*token),
+                Pending::Dispatch { token } => dispatch.complete(*token),
             };
             match done {
                 Some(answer) => self.answer(waiting.conn, waiting.id.as_ref(), answer),
@@ -238,13 +252,25 @@ impl Hub {
     }
 
     /// Answers every waiting call with `error` (the host is going away).
-    pub fn fail_waiting(&mut self, error: &RpcError, host: &mut dyn Host) {
+    pub fn fail_waiting(
+        &mut self,
+        error: &RpcError,
+        dispatch: &mut dyn Dispatch,
+        host: &mut dyn Host,
+    ) {
         for waiting in std::mem::take(&mut self.waiting) {
-            if let Pending::Host { token } = waiting.pending {
-                host.forget(token);
-            }
+            forget(&waiting.pending, dispatch, host);
             self.answer(waiting.conn, waiting.id.as_ref(), Err(error.clone()));
         }
+    }
+}
+
+/// Tells whoever names `pending`'s work that no call waits for it any more.
+fn forget(pending: &Pending, dispatch: &mut dyn Dispatch, host: &mut dyn Host) {
+    match pending {
+        Pending::Host { token } => host.forget(*token),
+        Pending::Dispatch { token } => dispatch.forget(*token),
+        Pending::Frames { .. } | Pending::Seconds { .. } => {}
     }
 }
 

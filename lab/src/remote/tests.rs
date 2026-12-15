@@ -5,20 +5,16 @@ use super::*;
 use crate::platform::endpoint::{EndpointName, connect};
 use std::io::{BufRead, BufReader, Write};
 use std::sync::atomic::AtomicU32;
-use std::sync::mpsc::{Receiver, channel};
+use std::sync::mpsc::{Receiver, sync_channel};
 use std::time::Duration;
 
 /// A service on a name of its own, and the events it sends.
 fn started(discovery: Option<&std::path::Path>) -> (Service, Receiver<(ConnId, Event)>) {
     static NEXT: AtomicU32 = AtomicU32::new(0);
     let n = NEXT.fetch_add(1, Ordering::Relaxed);
-    let name = EndpointName::for_pid(std::process::id()).unwrap();
-    let name = match name.as_str().strip_suffix(".sock") {
-        Some(stem) => EndpointName::parse(&format!("{stem}-service{n}.sock")),
-        None => EndpointName::parse(&format!("{name}-service{n}")),
-    };
+    let name = EndpointName::for_pid(crate::platform::endpoint::tests::test_id(0x800 | n)).unwrap();
     let entry = discovery::Discovered::now(4_000_000 + n, &name, HostKind::Headless, None);
-    let (sink, events) = channel();
+    let (sink, events) = sync_channel(super::INBOUND);
     let service = Service::start_at(name, discovery.map(|dir| (dir, &entry)), sink).unwrap();
     (service, events)
 }

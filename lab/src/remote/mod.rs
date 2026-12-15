@@ -17,10 +17,10 @@ use crate::platform::endpoint::{self, Connection, EndpointName, Listener};
 use crate::rpc::host::HostKind;
 use crate::rpc::hub::ConnId;
 use std::collections::BTreeMap;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{self, Sender, SyncSender, TrySendError};
+use std::sync::mpsc::{self, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
@@ -34,6 +34,15 @@ pub enum Event {
     /// It left (or was dropped).
     Closed,
 }
+
+/// The most events waiting for the poller (from every client): a reader waits while the window catches up.
+pub const INBOUND: usize = 1024;
+
+/// The longest line a client sends, in bytes; a longer one closes its connection.
+const MOST_LINE: usize = 1 << 20;
+
+/// How long `stop` waits for the accept thread, and for its clients' writers, before it leaves them.
+const STOP_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// The most lines a client's writer holds; a client that lets more wait is not reading, and is let go.
 const QUEUED_LINES: usize = 256;
@@ -69,7 +78,7 @@ impl Service {
     pub fn start(
         host: HostKind,
         package: Option<&str>,
-        sink: Sender<(ConnId, Event)>,
+        sink: SyncSender<(ConnId, Event)>,
     ) -> std::io::Result<Service> {
         let pid = std::process::id();
         let name = EndpointName::for_pid(pid)?;
@@ -83,7 +92,7 @@ impl Service {
     fn start_at(
         name: EndpointName,
         discovery: Option<(&std::path::Path, &discovery::Discovered)>,
-        sink: Sender<(ConnId, Event)>,
+        sink: SyncSender<(ConnId, Event)>,
     ) -> std::io::Result<Service> {
         let listener = Listener::bind(&name)?;
         let discovery = match discovery {
@@ -96,7 +105,17 @@ impl Service {
             let (stopping, connections) = (stopping.clone(), connections.clone());
             std::thread::Builder::new()
                 .name("render-lab-remote-accept".into())
-                .spawn(move || accept_loop(listener, stopping, connections, sink))?
+                .spawn(move || accept_loop(listener, stopping, connections, sink))
+        };
+        // A service that cannot accept does not stay advertised.
+        let accept = match accept {
+            Ok(accept) => accept,
+            Err(e) => {
+                if let Some(path) = &discovery {
+                    let _ = std::fs::remove_file(path);
+                }
+                return Err(e);
+            }
         };
         Ok(Service {
             name,
@@ -153,28 +172,58 @@ impl Service {
         }
     }
 
-    /// Stops listening, closes the clients, and removes the discovery file.
+    /// The clients' connections, by id.
+    pub fn ids(&self) -> Vec<ConnId> {
+        lock(&self.connections).keys().copied().collect()
+    }
+
+    /// Stops listening, closes the clients once the lines queued for them are written, and removes the
+    /// discovery file. It waits a while for the accept thread and the writers, never forever.
     pub fn stop(&mut self) {
         if self.stopping.swap(true, Ordering::SeqCst) {
             return;
         }
-        self.drop_all();
-        // The accept thread waits in `accept`: a connection of our own wakes it to see `stopping`.
-        if let Ok(waker) = endpoint::connect(&self.name) {
-            waker.close();
-        }
-        if let Some(accept) = self.accept.take() {
-            let _ = accept.join();
-        }
         if let Some(path) = self.discovery.take() {
             let _ = std::fs::remove_file(path);
         }
+        // The accept thread waits in `accept`: a connection of our own (from a thread, in case connecting
+        // waits) wakes it to see `stopping`.
+        let name = self.name.clone();
+        let _ = std::thread::Builder::new()
+            .name("render-lab-remote-wake".into())
+            .spawn(move || {
+                if let Ok(waker) = endpoint::connect(&name) {
+                    waker.close();
+                }
+            });
+        if let Some(accept) = self.accept.take() {
+            wait_for(|| accept.is_finished());
+            if accept.is_finished() {
+                let _ = accept.join();
+            } else {
+                log::warn!("remote: the accept thread did not stop; it is left behind");
+            }
+        }
+        // Every client, those accepted while stopping too, is closed after its queued lines.
+        for conn in self.ids() {
+            self.close_after_writes(conn);
+        }
+        wait_for(|| lock(&self.connections).is_empty());
+        self.drop_all();
     }
 }
 
 impl Drop for Service {
     fn drop(&mut self) {
         self.stop();
+    }
+}
+
+/// Waits until `done`, or `STOP_WAIT` has passed.
+fn wait_for(done: impl Fn() -> bool) {
+    let started = std::time::Instant::now();
+    while !done() && started.elapsed() < STOP_WAIT {
+        std::thread::sleep(std::time::Duration::from_millis(5));
     }
 }
 
@@ -187,7 +236,7 @@ fn accept_loop(
     listener: Listener,
     stopping: Arc<AtomicBool>,
     connections: Connections,
-    sink: Sender<(ConnId, Event)>,
+    sink: SyncSender<(ConnId, Event)>,
 ) {
     static NEXT: AtomicU64 = AtomicU64::new(1);
     loop {
@@ -223,14 +272,24 @@ fn accept_loop(
         };
         lock(&connections).insert(conn, client);
         if sink.send((conn, Event::Opened)).is_err() {
+            // No one polls any more: the client is let go.
+            lock(&connections).remove(&conn);
+            connection.close();
             return;
         }
-        let (connections, sink) = (connections.clone(), sink.clone());
-        let started = std::thread::Builder::new()
-            .name(format!("render-lab-remote-{}", conn.0))
-            .spawn(move || read_loop(conn, connection, connections, sink));
-        if started.is_err() {
+        let reader = {
+            let (connection, connections, sink) =
+                (connection.clone(), connections.clone(), sink.clone());
+            std::thread::Builder::new()
+                .name(format!("render-lab-remote-{}", conn.0))
+                .spawn(move || read_loop(conn, connection, connections, sink))
+        };
+        // Without a reader nothing would notice it leave: it is closed and its registration undone.
+        if reader.is_err() {
             log::warn!("remote: could not start a connection's reader");
+            lock(&connections).remove(&conn);
+            connection.close();
+            let _ = sink.send((conn, Event::Closed));
         }
     }
 }
@@ -258,14 +317,20 @@ fn read_loop(
     conn: ConnId,
     connection: Connection,
     connections: Connections,
-    sink: Sender<(ConnId, Event)>,
+    sink: SyncSender<(ConnId, Event)>,
 ) {
     let mut reader = BufReader::new(connection.clone());
     let mut buffer = Vec::new();
     loop {
         buffer.clear();
-        match reader.read_until(b'\n', &mut buffer) {
+        // A line is read up to `MOST_LINE` bytes: one that runs past it closes the connection.
+        let limit = u64::try_from(MOST_LINE + 1).unwrap_or(u64::MAX);
+        match (&mut reader).take(limit).read_until(b'\n', &mut buffer) {
             Ok(0) | Err(_) => break,
+            Ok(_) if buffer.len() > MOST_LINE => {
+                log::warn!("remote: a client sent a line over {MOST_LINE} bytes; it is closed");
+                break;
+            }
             Ok(_) => {
                 let line = String::from_utf8_lossy(&buffer)
                     .trim_end_matches(['\r', '\n'])

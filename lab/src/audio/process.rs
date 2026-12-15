@@ -15,15 +15,20 @@ pub(super) struct Player {
 }
 
 impl Player {
-    /// Starts `program` with `args`, silent.
+    /// Starts `program` with `args`, silent: in the foreground's tree, else (a launch the tree could not start,
+    /// which it has cleaned up) as an ordinary child.
     pub(super) fn spawn(program: &Path, args: &[OsString]) -> io::Result<Player> {
-        let (child, tree) = Tree::spawn_foreground(
-            Command::new(program)
+        let command = || {
+            let mut command = Command::new(program);
+            command
                 .args(args)
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
-                .stderr(Stdio::null()),
-        )?;
+                .stderr(Stdio::null());
+            command
+        };
+        let (child, tree) = Tree::spawn_foreground(&mut command())
+            .or_else(|_| Tree::spawn_untracked(&mut command()))?;
         Ok(Player { child, tree })
     }
 }

@@ -26,11 +26,14 @@ pub(super) fn caption_show_handler(
         None | Some(Value::Null) => return Err(missing("text")),
         Some(_) => return Err(wrong_type("text", "string")),
     };
-    if text.chars().count() > crate::remote::caption::MOST_CHARS {
+    if text.chars().count() > crate::remote::caption::MOST_CHARS
+        || text.lines().count() > crate::remote::caption::MOST_LINES
+    {
         return Err(RpcError::invalid_params(
             format!(
-                "`text` is at most {} characters",
-                crate::remote::caption::MOST_CHARS
+                "`text` is at most {} characters on {} lines",
+                crate::remote::caption::MOST_CHARS,
+                crate::remote::caption::MOST_LINES
             ),
             "parameter-type",
         ));
@@ -82,16 +85,13 @@ fn investigation_id(cx: &Ctx) -> Result<String, RpcError> {
     ))
 }
 
-/// An animation's answer: its id now, or once it has ended (`wait`).
-fn started(id: u64, seconds: f32, wait: bool) -> Reply {
-    let result = json!({"id": id});
+/// The answer to an animation's start: its id now, or (`wait`) how it ended, once it has.
+fn started(cx: &mut Ctx, id: u64, wait: bool) -> Reply {
     if !wait {
-        return Reply::Now(result);
+        return Reply::Now(json!({"id": id}));
     }
-    Reply::Later(Pending::Seconds {
-        until: Instant::now() + Duration::from_secs_f32(seconds),
-        result,
-    })
+    cx.lab.animations.wait_for(id);
+    Reply::Later(Pending::Dispatch { token: id })
 }
 
 pub(super) fn values_animate_handler(
@@ -132,7 +132,7 @@ pub(super) fn values_animate_handler(
         .lab
         .animations
         .start(investigation, seconds, easing, Track::Values(channels));
-    Ok(started(id, seconds, wait))
+    Ok(started(cx, id, wait))
 }
 
 pub(super) fn camera_animate_handler(
@@ -149,26 +149,37 @@ pub(super) fn camera_animate_handler(
     if main.is_none() && free.is_none() {
         return Err(missing("main` or `free"));
     }
+    // Turning the free camera on is not a motion: `camera.set` does it.
+    if free.is_some_and(|f| f.contains_key("on")) {
+        return Err(RpcError::invalid_params(
+            "`free.on` is not animated; turn the free camera on with `camera.set`",
+            "unknown-parameter",
+        ));
+    }
     let (seconds, easing, wait) = timing(map)?;
     let investigation = investigation_id(cx)?;
     let app = cx.host.app().map_err(session_error)?;
+    // A playing timeline drops the main camera's edits: the motion is refused before it starts.
+    if main.is_some() && app.timeline_playing() {
+        return Err(session_error(SessionError::Playing {
+            what: "the main camera",
+        }));
+    }
     let (to_main, to_free) =
         viewer_session::camera_targets(app, main, free).map_err(session_error)?;
+    // Each camera starts from what the window shows, and is let go if the user moves it before the first step.
+    let shown_free = app.free_camera_shown();
     let track = Track::Camera {
         main: main.map(|_| (Pose::of_main(&app.state.camera), Pose::of_main(&to_main))),
-        free: free.map(|_| {
-            (
-                Pose::of_free(&app.state.free_camera),
-                Pose::of_free(&to_free),
-            )
-        }),
-        left: None,
+        free: free.map(|_| (Pose::of_free(&shown_free), Pose::of_free(&to_free))),
+        left_main: app.state.camera,
+        left_free: shown_free,
     };
     let id = cx
         .lab
         .animations
         .start(investigation, seconds, easing, track);
-    Ok(started(id, seconds, wait))
+    Ok(started(cx, id, wait))
 }
 
 pub(super) fn animate_cancel_handler(
@@ -248,6 +259,12 @@ pub(super) fn ui_open_handler(cx: &mut Ctx, params: Option<&Value>) -> Result<Re
                 })?,
         ),
     };
+    // A playing timeline drops panel changes and draws its own shot: only a tab opens while it plays.
+    if app.timeline_playing() && (panel.is_some() || inspect.is_some()) {
+        return Err(session_error(SessionError::Playing {
+            what: "the panel and the inspector",
+        }));
+    }
     if let Some(key) = &inspect {
         let graph = crate::graph::FrameGraph::new(investigation.scene_shading(), &[]);
         graph.inspected(key).map_err(|message| {
@@ -283,12 +300,15 @@ fn no_timeline() -> RpcError {
     )
 }
 
+/// The furthest into a timeline `timeline.play` starts, in seconds (a day).
+const LATEST_FROM: f32 = 86_400.0;
+
 pub(super) fn timeline_play_handler(
     cx: &mut Ctx,
     params: Option<&Value>,
 ) -> Result<Reply, RpcError> {
     let map = params_object(params, &["from"])?;
-    let from = bounded_f32(map, "from", 0.0, 86_400.0)?;
+    let from = bounded_f32(map, "from", 0.0, LATEST_FROM)?;
     let app = cx.host.app().map_err(session_error)?;
     if !app.play_timeline(from) {
         return Err(no_timeline());
@@ -313,7 +333,7 @@ pub(super) fn caption_show_params() -> Value {
     json!({
         "type": "object",
         "properties": {
-            "text": {"type": "string", "maxLength": crate::remote::caption::MOST_CHARS},
+            "text": {"type": "string", "maxLength": crate::remote::caption::MOST_CHARS, "description": format!("at most {} lines", crate::remote::caption::MOST_LINES)},
             "seconds": {"type": "number", "minimum": 0, "maximum": MOST_SECONDS, "description": "how long it shows (default: until cleared or replaced)"}
         },
         "required": ["text"],
@@ -321,11 +341,21 @@ pub(super) fn caption_show_params() -> Value {
     })
 }
 
-/// The parameters of a method that takes an id (`caption.clear`'s optional, `animate.cancel`'s required).
+/// `caption.clear`'s parameters: the id of the caption to clear, if only that one.
 pub(super) fn id_params() -> Value {
     json!({
         "type": "object",
         "properties": {"id": {"type": "integer", "minimum": 0}},
+        "additionalProperties": false
+    })
+}
+
+/// `animate.cancel`'s parameters: the animation's id.
+pub(super) fn cancel_params() -> Value {
+    json!({
+        "type": "object",
+        "properties": {"id": {"type": "integer", "minimum": 0}},
+        "required": ["id"],
         "additionalProperties": false
     })
 }
@@ -369,7 +399,13 @@ pub(super) fn camera_animate_params() -> Value {
     let mut properties = timing_schema();
     properties.insert("main".into(), camera.clone());
     properties.insert("free".into(), camera);
-    json!({"type": "object", "properties": properties, "required": ["seconds"], "additionalProperties": false})
+    json!({
+        "type": "object",
+        "properties": properties,
+        "required": ["seconds"],
+        "anyOf": [{"required": ["main"]}, {"required": ["free"]}],
+        "additionalProperties": false
+    })
 }
 
 /// `wait`'s parameters.
@@ -380,6 +416,7 @@ pub(super) fn wait_params() -> Value {
             "frames": {"type": "integer", "minimum": 0, "maximum": 100000},
             "seconds": {"type": "number", "minimum": 0, "maximum": MOST_SECONDS}
         },
+        "oneOf": [{"required": ["frames"]}, {"required": ["seconds"]}],
         "additionalProperties": false
     })
 }
@@ -401,7 +438,7 @@ pub(super) fn ui_open_params() -> Value {
 pub(super) fn timeline_play_params() -> Value {
     json!({
         "type": "object",
-        "properties": {"from": {"type": "number", "minimum": 0, "description": "seconds into the timeline"}},
+        "properties": {"from": {"type": "number", "minimum": 0, "maximum": LATEST_FROM, "description": "seconds into the timeline"}},
         "additionalProperties": false
     })
 }

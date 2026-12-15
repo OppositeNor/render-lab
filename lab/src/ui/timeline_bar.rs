@@ -170,12 +170,22 @@ pub(super) fn draw_reload_notice(ink: &Ink, l: &Layout, text: &str, failed: bool
 /// An agent's caption (src/remote/caption.rs), in a card at the bottom of the viewport.
 pub(super) fn draw_agent_caption(ink: &Ink, l: &Layout, text: &str) {
     let width = (l.viewport.width() - 48.0).max(200.0);
-    let galley = ink.painter.layout(
-        text.to_string(),
-        egui::FontId::proportional(28.0),
-        palette::text(),
-        width - 40.0,
-    );
+    let layout = |size: f32| {
+        ink.painter.layout(
+            text.to_string(),
+            egui::FontId::proportional(size),
+            palette::text(),
+            width - 40.0,
+        )
+    };
+    // A caption taller than a third of the viewport is set smaller, down to half size, to fit.
+    let tallest = l.viewport.height() / 3.0;
+    let mut font = 28.0;
+    let mut galley = layout(font);
+    while galley.size().y > tallest && font > 14.0 {
+        font -= 2.0;
+        galley = layout(font);
+    }
     let size = galley.size() + vec2(40.0, 24.0);
     let card = Rect::from_center_size(
         pos2(
@@ -197,7 +207,7 @@ pub(super) fn draw_agent_caption(ink: &Ink, l: &Layout, text: &str) {
     );
     ink.painter
         .galley(card.min + vec2(20.0, 12.0), galley, palette::text());
-    ink.min_size.set(ink.min_size.get().min(28.0));
+    ink.min_size.set(ink.min_size.get().min(font));
 }
 
 pub(super) fn draw_skip_notice(ink: &Ink, l: &Layout, seconds: i64, opacity: f32) {

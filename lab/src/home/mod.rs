@@ -76,6 +76,7 @@ mod app;
 mod autotest;
 mod config_page;
 mod fields_page;
+mod headless;
 mod narration;
 mod packages_page;
 mod pages;
@@ -108,6 +109,8 @@ pub struct HomeOptions {
     pub config_path: Option<PathBuf>,
     /// `--remote`: remote control on or off this run, over the settings' `remote`.
     pub remote: Option<bool>,
+    /// `--window`: in a window, or headless (src/home/headless.rs).
+    pub window: crate::window::WindowMode,
 }
 
 /// How long tried render settings stay before they are put back unless kept.
@@ -351,10 +354,17 @@ pub struct Home {
 
 impl Home {
     pub fn new(manifest_dir: PathBuf, config_path: Option<PathBuf>) -> Home {
-        // A file that cannot be read leaves the defaults, and the Config page says why.
+        // A file that cannot be read leaves the defaults, remote control off (it may have been turned off there),
+        // and the Config page says why.
         let (saved, message) = match config_path.as_deref().map(Config::load).transpose() {
             Ok(config) => (config.unwrap_or_default(), None),
-            Err(e) => (Config::default(), Some(format!("{e:#}"))),
+            Err(e) => (
+                Config {
+                    remote: false,
+                    ..Config::default()
+                },
+                Some(format!("{e:#}")),
+            ),
         };
         let (themes, theme_errors) = theme::list();
         let settings = Settings {

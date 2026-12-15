@@ -58,6 +58,7 @@ use winit::window::{Window, WindowId};
 mod actions;
 mod events;
 mod frame;
+mod headless;
 mod input;
 mod playback;
 mod remote;
@@ -65,6 +66,7 @@ mod remote;
 pub mod session;
 mod snapshot;
 use frame::*;
+pub use headless::run_headless;
 pub use snapshot::*;
 
 /// How long FFplay takes from starting to sounding (measured on this lab's
@@ -240,6 +242,12 @@ pub struct App {
     /// still measures the wall clock.
     fixed_dt: Option<f32>,
     frames: u64,
+    /// The frames shown: presented to the window (or, without one, drawn as it would be). The inspector's
+    /// renders count in `frames`, not here.
+    presented: u64,
+    /// The inspector key an agent's read draws in this render (src/viewer/session.rs): a playing timeline's shot
+    /// shows it too, for that render alone.
+    inspecting: Option<String>,
     autotest: Option<Box<dyn ViewerTest>>,
     /// A playing timeline moves on one frame per render, not by the wall clock (the autotest's, and a
     /// snapshot's that plays it, `snapshot_played`).
@@ -292,17 +300,7 @@ impl App {
         // A timeline opens on its first frame, paused; the autotest starts in the free demonstrations.
         let start_in_timeline = timeline.is_some() && autotest.is_none();
         let no_autotest = autotest.is_none();
-        let start_frame = timeline.as_ref().map_or(0, |t| {
-            options.start_frame.min(t.total_frames.saturating_sub(1))
-        });
-        let state = match (&timeline, start_in_timeline) {
-            (Some(t), true) => t.state_at(start_frame),
-            _ => ShotState::for_demo(
-                options
-                    .demo
-                    .unwrap_or_else(|| investigation::current().demos()[0]),
-            ),
-        };
+        let (start_frame, state) = Self::opening(&options, timeline.as_ref(), start_in_timeline);
         let camera = state.camera;
         let scene = investigation::current().demo_scene(state.demo);
         let tab = options.tab.unwrap_or_default();
@@ -354,6 +352,8 @@ impl App {
             last_tick: Instant::now(),
             fixed_dt: None,
             frames: 0,
+            presented: 0,
+            inspecting: None,
             autotest,
             frame_by_frame: false,
             measure_timing: false,
@@ -377,6 +377,27 @@ impl App {
             layout,
             cursor_icon: egui::CursorIcon::Default,
         })
+    }
+
+    /// The timeline's frame the viewer opens on, and the state it shows: that frame's, when it opens in the
+    /// timeline, else the demonstration the options name (or the first).
+    fn opening(
+        options: &ViewerOptions,
+        timeline: Option<&Timeline>,
+        start_in_timeline: bool,
+    ) -> (u64, ShotState) {
+        let start_frame = timeline.map_or(0, |t| {
+            options.start_frame.min(t.total_frames.saturating_sub(1))
+        });
+        let state = match (timeline, start_in_timeline) {
+            (Some(t), true) => t.state_at(start_frame),
+            _ => ShotState::for_demo(
+                options
+                    .demo
+                    .unwrap_or_else(|| investigation::current().demos()[0]),
+            ),
+        };
+        (start_frame, state)
     }
 
     /// The investigation's viewer autotest, when the options ask for one (an error when it has none).
@@ -450,7 +471,13 @@ impl App {
     /// its animation applied while it plays).
     pub fn render_state(&self) -> ShotState {
         let mut s = match &self.timeline {
-            Some(t) if self.timeline_playing() => t.state_at(self.timeline_frame),
+            Some(t) if self.timeline_playing() => {
+                let mut s = t.state_at(self.timeline_frame);
+                if let Some(key) = &self.inspecting {
+                    crate::feature::graph::inspect(&mut s, Some(key.clone()));
+                }
+                s
+            }
             _ => {
                 let mut s = self.state.clone();
                 if self.playing && !self.timeline_mode {

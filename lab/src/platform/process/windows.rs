@@ -43,6 +43,11 @@ impl Tree {
         Tree::spawn(command)
     }
 
+    pub fn spawn_untracked(command: &mut Command) -> io::Result<(Child, Tree)> {
+        command.creation_flags(CREATE_NO_WINDOW);
+        Ok((command.spawn()?, Tree { job: None }))
+    }
+
     pub fn spawn(command: &mut Command) -> io::Result<(Child, Tree)> {
         command.creation_flags(CREATE_SUSPENDED | CREATE_NO_WINDOW);
         let mut child = command.spawn()?;

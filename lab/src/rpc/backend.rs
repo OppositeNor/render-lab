@@ -148,6 +148,15 @@ impl Dispatch for Lab {
         self.agents.forget(conn);
     }
 
+    fn complete(&mut self, token: u64) -> Option<Result<Value, RpcError>> {
+        let how = self.animations.outcome(token)?;
+        Some(Ok(json!({"id": token, "ended": how})))
+    }
+
+    fn forget(&mut self, token: u64) {
+        self.animations.forget(token);
+    }
+
     fn tick(&mut self, host: &mut dyn Host) {
         if self.animations.is_empty() {
             return;
@@ -237,6 +246,9 @@ pub fn session_error(error: SessionError) -> RpcError {
             json!({"key": key, "why": why}),
         ),
         SessionError::Io(_) => RpcError::app(code::APP_IO, "io", message, Value::Null),
+        SessionError::Playing { .. } => {
+            RpcError::app(code::APP_PLAYING, "playing", message, Value::Null)
+        }
         SessionError::Reload(_) => RpcError::app(
             code::APP_RELOAD_FAILED,
             "reload-failed",

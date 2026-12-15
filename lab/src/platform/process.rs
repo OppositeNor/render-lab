@@ -34,6 +34,13 @@ impl Tree {
         Ok((child, Tree { imp }))
     }
 
+    /// Starts `command` as an ordinary child, without a tree of its own (no job on Windows, the lab's process
+    /// group on Unix): `kill` ends the child alone. A fallback for when `spawn_foreground` could not start it.
+    pub fn spawn_untracked(command: &mut Command) -> io::Result<(Child, Tree)> {
+        let (child, imp) = imp::Tree::spawn_untracked(command)?;
+        Ok((child, Tree { imp }))
+    }
+
     pub fn kill(&self, child: &mut Child) {
         self.imp.kill(child);
         let _ = child.kill();

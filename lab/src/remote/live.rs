@@ -21,6 +21,9 @@ use std::time::Duration;
 /// How long one poll may run calls before the window draws its frame.
 const BUDGET: Duration = Duration::from_millis(8);
 
+/// The most events one poll takes from the clients: the rest wait for the next frame.
+const MOST_EVENTS: usize = 256;
+
 /// The service and what its calls share between polls.
 struct Remote {
     service: Service,
@@ -60,6 +63,7 @@ pub fn set_enabled(on: bool) {
             let error = session_error(SessionError::NotOpen);
             old.hub.fail_waiting(
                 &error,
+                &mut old.lab,
                 &mut Live {
                     app: None,
                     state: &mut old.state,
@@ -73,7 +77,7 @@ pub fn set_enabled(on: bool) {
         super::caption::clear(None);
         return;
     }
-    let (sender, events) = mpsc::channel();
+    let (sender, events) = mpsc::sync_channel(super::INBOUND);
     match Service::start(HostKind::Live, None, sender) {
         Ok(service) => {
             log::info!("remote control: listening on {}", service.endpoint());
@@ -136,26 +140,27 @@ fn poll(app: Option<&mut App>) -> Option<wgpu::Buffer> {
         lab,
         state,
     } = guard.as_mut()?;
+    let mut host = Live { app, state };
+    // Clients the tag disconnects are closed, and their calls dropped, before anything else runs.
+    let mut gone = std::mem::take(&mut *lock(&DISCONNECT));
     if DISCONNECT_ALL.swap(false, Ordering::Relaxed) {
+        gone = hub.ids();
         service.drop_all();
     }
-    for conn in std::mem::take(&mut *lock(&DISCONNECT)) {
+    for conn in gone {
         service.close(conn);
+        left(conn, hub, lab, &mut host);
     }
-    let mut host = Live { app, state };
-    // Every line that came in since the last poll is queued; the hub runs them within the budget.
-    while let Ok((conn, event)) = events.try_recv() {
+    // The lines that came in since the last poll are queued, at most `MOST_EVENTS` of them; the hub runs them
+    // within the budget.
+    for _ in 0..MOST_EVENTS {
+        let Ok((conn, event)) = events.try_recv() else {
+            break;
+        };
         match event {
             Event::Opened => hub.open(conn),
             Event::Line(line) => hub.push_line(conn, &line),
-            Event::Closed => {
-                hub.close(conn, lab, &mut host);
-                // With every agent gone (left, or disconnected by the tag), what they put on screen goes too.
-                if hub.connections() == 0 {
-                    super::caption::clear(None);
-                    lab.animations.clear();
-                }
-            }
+            Event::Closed => left(conn, hub, lab, &mut host),
         }
     }
     hub.poll(lab, &mut host, Some(BUDGET));
@@ -171,12 +176,23 @@ fn poll(app: Option<&mut App>) -> Option<wgpu::Buffer> {
     app.and_then(|app| state.readback(app)).cloned()
 }
 
+/// A client left (or the tag disconnected it): its calls are dropped, and with every agent gone, what they put
+/// on screen goes too.
+fn left(conn: ConnId, hub: &mut Hub, lab: &mut Lab, host: &mut Live<'_>) {
+    hub.close(conn, lab, host);
+    if hub.connections() == 0 {
+        super::caption::clear(None);
+        lab.animations.clear();
+    }
+}
+
 /// After a redraw that read the frame back: the reads waiting for it are answered.
 pub fn drawn(app: &mut App) {
     let mut guard = remote();
     let Some(Remote {
         service,
         hub,
+        lab,
         state,
         ..
     }) = guard.as_mut()
@@ -184,10 +200,13 @@ pub fn drawn(app: &mut App) {
         return;
     };
     state.drawn(app);
-    hub.complete(&mut Live {
-        app: Some(app),
-        state,
-    });
+    hub.complete(
+        lab,
+        &mut Live {
+            app: Some(app),
+            state,
+        },
+    );
     for (conn, line) in hub.take_out() {
         service.write(conn, &line);
     }
@@ -198,9 +217,10 @@ pub fn take_navigation() -> Option<Navigate> {
     remote().as_mut()?.state.take_navigation()
 }
 
-/// The viewer closed: the calls waiting for its frames wait for the next one's.
-pub fn left_viewer() {
+/// The viewer closed: the calls waiting for its frames wait for the next one's. When it `failed` to open, the
+/// `open`s waiting for it are refused with why.
+pub fn left_viewer(failed: Option<&str>) {
     if let Some(remote) = remote().as_mut() {
-        remote.state.left_viewer();
+        remote.state.left_viewer(failed);
     }
 }

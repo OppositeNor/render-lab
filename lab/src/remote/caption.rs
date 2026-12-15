@@ -12,6 +12,9 @@ use std::time::{Duration, Instant};
 /// The longest caption, in characters.
 pub const MOST_CHARS: usize = 500;
 
+/// The most lines a caption's text holds (its line breaks and one).
+pub const MOST_LINES: usize = 6;
+
 struct Caption {
     id: u64,
     text: String,
@@ -91,14 +94,20 @@ pub fn draw_home(ctx: &egui::Context, canvas: egui::Vec2) {
                 .inner_margin(egui::Margin::symmetric(28, 16))
                 .show(area, |ui| {
                     ui.set_max_width(canvas.x * 0.6);
-                    ui.add(
-                        egui::Label::new(
-                            RichText::new(line)
-                                .font(FontId::new(28.0, ui::bold()))
-                                .color(palette::text()),
-                        )
-                        .wrap(),
-                    );
+                    // A caption taller than a third of the page scrolls inside its card.
+                    egui::ScrollArea::vertical()
+                        .max_height(canvas.y / 3.0)
+                        .stick_to_bottom(false)
+                        .show(ui, |ui| {
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(line)
+                                        .font(FontId::new(28.0, ui::bold()))
+                                        .color(palette::text()),
+                                )
+                                .wrap(),
+                            );
+                        });
                 });
         });
 }

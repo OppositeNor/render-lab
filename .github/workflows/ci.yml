@@ -201,18 +201,18 @@ jobs:
           name: renders
           path: out/
 
-  # Remote control on the desktop lab: a window on a virtual display (xvfb), driven on its endpoint
-  # (`tools/rpc_check.py --attach`). Not yet proven on lavapipe: it reports, but does not block.
+  # Remote control on the desktop lab, headless (`home --window headless`: no window, no display), driven on its
+  # endpoint (`tools/rpc_check.py --attach --headless`). Not yet proven on lavapipe: it reports, but does not block.
   live:
-    name: Remote control of a window (xvfb, software Vulkan)
+    name: Remote control of the desktop lab (headless, software Vulkan)
     runs-on: ubuntu-24.04
     continue-on-error: true
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - name: Install software Vulkan and a virtual display
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 xvfb
+      - name: Install software Vulkan
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1
       - name: Build
         run: cargo build --release --locked
       - uses: actions/setup-python@v5
@@ -222,7 +222,7 @@ jobs:
         timeout-minutes: 30
         run: |
           pip install numpy pillow
-          xvfb-run -a -s "-screen 0 1920x1080x24" python3 tools/rpc_check.py --attach --package godot_ssr
+          python3 tools/rpc_check.py --attach --headless --package godot_ssr
 
   # The frame identity check (tools/frame_identity.py, AGENTS.md): the change's base, built beside it, and the change
   # draw the same stills on lavapipe (the homepage's and the viewer's pages, every public demonstration), compared by

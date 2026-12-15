@@ -253,6 +253,9 @@ pub(super) const GLOBE: &str = "render_lab.icon/globe";
 
 /// The homepage, then whatever it opens, until it quits or a window is closed.
 pub fn run(options: HomeOptions) -> Result<()> {
+    if options.window == crate::window::WindowMode::Headless {
+        return headless::run(&options);
+    }
     let mut event_loop = EventLoop::new()?;
     let mut home = Home::new(options.manifest_dir.clone(), options.config_path.clone());
     let mut size = PhysicalSize::new(options.width, options.height);
@@ -322,7 +325,7 @@ pub fn run(options: HomeOptions) -> Result<()> {
 }
 
 /// Remote control ends with the homepage: its endpoint and discovery file go, however the run ends.
-struct RemoteOff;
+pub(super) struct RemoteOff;
 
 impl Drop for RemoteOff {
     fn drop(&mut self) {
@@ -401,7 +404,8 @@ pub(super) fn open(
     };
     viewer_options.demo = demo;
     let exit = viewer::run_on(event_loop, viewer_options);
-    crate::remote::live::left_viewer();
+    let failed = exit.as_ref().err().map(|e| format!("{e:#}"));
+    crate::remote::live::left_viewer(failed.as_deref());
     finish(exit, home)
 }
 

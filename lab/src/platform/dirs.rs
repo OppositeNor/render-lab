@@ -64,7 +64,7 @@ pub fn runtime_dir() -> io::Result<PathBuf> {
 }
 
 /// Makes `dir` (and its parents) when missing, and checks that only this user can enter it: on Unix it must be
-/// a real folder this user owns, and its mode becomes 0700.
+/// a real folder this user owns, and its mode becomes exactly 0700.
 pub fn private_dir(dir: &Path) -> io::Result<()> {
     std::fs::create_dir_all(dir)?;
     #[cfg(unix)]
@@ -77,7 +77,7 @@ pub fn private_dir(dir: &Path) -> io::Result<()> {
                 format!("{} is not a folder of this user's", dir.display()),
             ));
         }
-        if metadata.mode() & 0o077 != 0 {
+        if metadata.mode() & 0o777 != 0o700 {
             std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
         }
     }

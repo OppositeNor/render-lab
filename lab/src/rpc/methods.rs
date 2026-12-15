@@ -106,7 +106,7 @@ pub static METHODS: &[Method] = &[
     },
     Method {
         name: "images.list",
-        description: "Every target `read` takes now: the frame, its views, each resource (`resource:`) and node's view of it (`<node>.<resource>`), and the published images and PNG resources (`image:`), each with its kind.",
+        description: "Every target `read` takes now: the frame, its views, each resource (`resource:`) and node's view of it (`<node>.<resource>`), and the published images and the open investigation's package's PNG resources (`image:`), each with its kind; another package's PNG is read by its full key, unlisted.",
         params: none_params,
         result: object_result,
         handler: session::images_list_handler,
@@ -251,7 +251,7 @@ pub static METHODS: &[Method] = &[
     Method {
         name: "animate.cancel",
         description: "Stop an animation where it is.",
-        params: demo::id_params,
+        params: demo::cancel_params,
         result: object_result,
         handler: demo::animate_cancel_handler,
         needs_session: false,
@@ -348,6 +348,7 @@ pub fn describe_value(host: &dyn Host) -> Value {
             {"code": code::APP_UNAVAILABLE, "kind": "unavailable", "description": "this host does not offer the method (`describe` says why)"},
             {"code": code::APP_NAME_TAKEN, "kind": "name-taken", "description": "another agent connected has that name; `connected` lists them, and the connection is closed"},
             {"code": code::APP_UNNAMED, "kind": "unnamed", "description": "a connection on the endpoint says `hello` with a name before any method but `describe`"},
+            {"code": code::APP_PLAYING, "kind": "playing", "description": "the timeline plays its own shot: the panel, the inspector, and the main camera wait for `timeline.pause`"},
         ],
     })
 }

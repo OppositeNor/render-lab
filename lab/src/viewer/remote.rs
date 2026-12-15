@@ -9,9 +9,19 @@ impl App {
         self.frames
     }
 
+    /// The frames the window has shown (the live host's `open`, `step`, `wait` and reads count these).
+    pub fn presented(&self) -> u64 {
+        self.presented
+    }
+
     /// Whether the scene is still loading (the loading page is shown).
     pub fn is_loading(&self) -> bool {
         self.renderer.is_none()
+    }
+
+    /// The free camera the window shows: the one the user moved, else the state's.
+    pub fn free_camera_shown(&self) -> crate::camera::FreeCamera {
+        self.free_view.unwrap_or(self.state.free_camera)
     }
 
     /// Whether the camera still glides into the shot, as a viewer opens (the intro).

@@ -178,6 +178,7 @@ class Client:
     root: Path
     timeout: float = 300.0
     transport: str = "stdio"
+    headless: bool = False
     config_dir: Path = field(init=False)
     process: subprocess.Popen[str] = field(init=False)
     lines: "queue.Queue[Json | None]" = field(init=False)
@@ -195,8 +196,11 @@ class Client:
         if self.transport == "listen":
             command.append("--listen")
         elif self.transport == "attach":
-            # The desktop lab in a window, its remote control on whatever the (fresh) settings say.
+            # The desktop lab in a window (or headless, drawing offscreen), its remote control on whatever the
+            # (fresh) settings say.
             command[-1:] = ["home", "--remote", "on"]
+            if self.headless:
+                command += ["--window", "headless"]
         self.process = subprocess.Popen(
             command,
             stdin=subprocess.PIPE,
@@ -210,12 +214,19 @@ class Client:
         self.lines = queue.Queue()
         threading.Thread(target=self._read_stderr, daemon=True).start()
         if self.transport in ("listen", "attach"):
-            self.discovered = self._discover()
-            self.endpoint = Endpoint(self.discovered["endpoint"])
-            threading.Thread(target=self._read_endpoint, daemon=True).start()
-            threading.Thread(target=self._drain_stdout, daemon=True).start()
-            # An agent on the endpoint names itself before anything but `describe`.
-            self.request("hello", {"name": AGENT_NAME})
+            # A lab whose endpoint cannot be reached is ended, and its settings folder removed, before the error.
+            try:
+                self.discovered = self._discover()
+                self.endpoint = Endpoint(self.discovered["endpoint"])
+                threading.Thread(target=self._read_endpoint, daemon=True).start()
+                threading.Thread(target=self._drain_stdout, daemon=True).start()
+                # An agent on the endpoint names itself before anything but `describe`.
+                self.request("hello", {"name": AGENT_NAME})
+            except BaseException:
+                if self.transport == "listen":
+                    self.process.terminate()
+                self.close()
+                raise
         else:
             threading.Thread(target=self._read_stdout, daemon=True).start()
 
@@ -272,6 +283,15 @@ class Client:
         assert self.process.stderr is not None
         for line in self.process.stderr:
             self.stderr.append(line.rstrip())
+
+    def send(self, message: str) -> None:
+        """Writes a raw line and reads nothing (a notification)."""
+        if self.endpoint is not None:
+            self.endpoint.write(message)
+            return
+        assert self.process.stdin is not None
+        self.process.stdin.write(message + "\n")
+        self.process.stdin.flush()
 
     def raw(self, message: str) -> Json:
         """Writes a raw line, then reads the next message (an error or a notification)."""
@@ -1165,6 +1185,11 @@ def main() -> int:
         action="store_true",
         help="start the desktop lab (`home --remote on`, a window: needs a display) and check it on its endpoint",
     )
+    parser.add_argument(
+        "--headless",
+        action="store_true",
+        help="with --attach: the desktop lab without a window (`home --window headless`; no display needed)",
+    )
     parser.add_argument("--keep", action="store_true")
     parser.add_argument(
         "--allow-dirty",
@@ -1195,7 +1220,11 @@ def main() -> int:
     try:
         for phase in phases:
             # Each phase has a session of its own, so one phase's open viewer cannot change the next one's checks.
-            client = Client(options.binary, ROOT, transport=options.transport)
+            try:
+                client = Client(options.binary, ROOT, transport=options.transport, headless=options.headless)
+            except CheckError as error:
+                print(f"FAIL {error}", file=sys.stderr)
+                return 1
             try:
                 run_phase(client, phase, work, options)
             except CheckError as error:

@@ -27,6 +27,7 @@ pub(super) fn run(
             page,
             autotest,
             remote,
+            window,
         } => {
             let options = home::HomeOptions {
                 manifest_dir: manifest_dir.to_path_buf(),
@@ -35,6 +36,7 @@ pub(super) fn run(
                 ui_scale: ui_scale.clamp(0.4, 1.5),
                 config_path: crate::config::Config::default_path(),
                 remote,
+                window,
             };
             match (snapshot, autotest) {
                 (Some(png), _) => home_snapshot(&options, &page, &png),
