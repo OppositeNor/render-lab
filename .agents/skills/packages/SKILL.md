@@ -404,7 +404,7 @@ instead of `packages/` beside the binary.
 | `imports `x`, whose library was not loaded: …` | the imported package's library was refused (the reason follows): fix that one |
 | `it could not resolve an import: … exports no …` / `… has another signature` | the exporter lacks the symbol, or its interface changed: rebuild both against the same interface crate |
 | `` `p.k`: the package `p` does not export `k` `` | add `k` to `p`'s `export`, or name another key |
-| `` names the package `p`, which `import` does not list `` | add `p` to `[import]`'s `required` (or `optional`) |
+| `` names the package `p`, which `[import]` does not list `` | add `p` to `[import]`'s `required`; `optional` only for a reference in a Lamlet collection's `some` branch (a TOML collection, demo, or field may not name an optional import's keys) |
 | `` names the optional import `p`, which is not available `` | a key of an optional import outside a Lamlet collection's `some` branch |
 | `` names the optional import `p`: only a Lamlet collection names its keys `` | a TOML collection, demo, or field names an optional import's key: move it into a `.lam` collection |
 | `` `…` names another resource when the optional imports differ `` | a Lamlet collection gives one id two resources: give each its own id |
