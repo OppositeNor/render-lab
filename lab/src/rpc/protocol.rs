@@ -26,6 +26,7 @@ pub mod code {
     pub const APP_RELOAD_FAILED: i32 = -32009;
     pub const APP_GPU_UNAVAILABLE: i32 = -32010;
     pub const APP_IO: i32 = -32011;
+    pub const APP_UNAVAILABLE: i32 = -32012;
 }
 
 /// One method's error: its code, message, and, where a client can act on it, structured data (the kind of

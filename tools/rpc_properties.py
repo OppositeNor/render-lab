@@ -40,6 +40,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from rpc_check import (  # noqa: E402
     DEFAULT_BINARY,
     ROOT,
+    TRANSPORTS,
     CheckError,
     Client,
     Json,
@@ -536,6 +537,12 @@ def main() -> int:
     parser.add_argument("--package", action="append", default=[], help="an investigation's package (repeatable)")
     parser.add_argument("--phase", action="append", default=[], choices=PHASES)
     parser.add_argument("--all", action="store_true", help="run every phase in order")
+    parser.add_argument(
+        "--transport",
+        choices=TRANSPORTS,
+        default="stdio",
+        help="speak on stdin/stdout, or start `rpc --listen` and speak on the endpoint its discovery file names",
+    )
     options = parser.parse_args()
     if not options.binary.is_file():
         print(f"no {options.binary}; build it with `cargo build --release --locked --offline`", file=sys.stderr)
@@ -543,7 +550,7 @@ def main() -> int:
     phases = options.phase or (PHASES if options.all else ["protocol"])
     for phase in phases:
         # Each phase has a session of its own, so one phase's state cannot change the next one's checks.
-        client = Client(options.binary, ROOT)
+        client = Client(options.binary, ROOT, transport=options.transport)
         try:
             CHECKS[phase](client, options.package)
         except CheckError as error:

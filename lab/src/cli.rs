@@ -60,7 +60,12 @@ enum Command {
     /// Speak JSON-RPC 2.0 to one offscreen session over stdin/stdout: open a demonstration, set its values and
     /// camera, step frames, read images and inspected resources, query the frame graph and GPU times, reload
     /// edited content, and run experiments and self-tests as jobs (`describe` lists the methods).
-    Rpc,
+    Rpc {
+        /// Also listen on the remote endpoint, so agents of this user can connect (a discovery file says where);
+        /// they share the session with stdin, whose end still ends it.
+        #[arg(long)]
+        listen: bool,
+    },
     /// Open the homepage (the default): choose an engine and a feature.
     Home {
         #[arg(long, default_value_t = 1600)]
@@ -619,9 +624,10 @@ pub fn main(app: App) -> Result<()> {
             return Ok(());
         }
         // The session chooses its investigation at `open`; nothing is selected before the client asks.
-        Command::Rpc => {
+        Command::Rpc { listen } => {
             return crate::rpc::run(crate::rpc::Options {
                 default_package: cli.package,
+                listen,
             });
         }
         // The package reports and the cook need no investigation: they list what waits or is refused when none can run.
@@ -639,7 +645,7 @@ impl Command {
     fn draws(&self) -> bool {
         matches!(
             self,
-            Command::Rpc
+            Command::Rpc { .. }
                 | Command::Home { .. }
                 | Command::ViewerAutotest { .. }
                 | Command::Render { .. }

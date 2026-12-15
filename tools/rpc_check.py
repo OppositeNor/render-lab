@@ -28,6 +28,7 @@ import json
 import os
 import queue
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -62,26 +63,106 @@ def note(message: str) -> None:
     print(f"ok  {message}")
 
 
+TRANSPORTS = ["stdio", "listen"]
+
+
+def runtime_dir(env: dict[str, str], platform: str, uid: int | None) -> Path | None:
+    """The folder of running labs' discovery files, as the lab finds it (`platform::dirs::runtime_dir`)."""
+
+    def absolute(name: str) -> Path | None:
+        value = env.get(name)
+        if value and (Path(value).is_absolute() or (platform == "win32" and len(value) > 2 and value[1] == ":")):
+            return Path(value)
+        return None
+
+    if platform == "win32":
+        local = absolute("LOCALAPPDATA")
+        return local / "render-lab" / "run" if local else None
+    runtime = absolute("XDG_RUNTIME_DIR")
+    if runtime:
+        return runtime / "render-lab"
+    if platform == "darwin":
+        tmp = absolute("TMPDIR")
+        return tmp / f"render-lab-{uid}" if tmp else None
+    cache = absolute("XDG_CACHE_HOME") or (home / ".cache" if (home := absolute("HOME")) else None)
+    return cache / "render-lab" / "run" if cache else None
+
+
+def parse_discovery(text: str, pid: int) -> Json:
+    """A discovery file's entry, checked: it names process `pid` and an endpoint to connect to."""
+    entry = json.loads(text)
+    if not isinstance(entry, dict) or entry.get("pid") != pid:
+        raise ValueError(f"not the discovery file of process {pid}: {text!r}")
+    for key in ("endpoint", "host", "version", "protocol", "root", "started"):
+        if key not in entry:
+            raise ValueError(f"a discovery file without `{key}`: {text!r}")
+    if entry["protocol"] != "jsonrpc-2.0":
+        raise ValueError(f"an unknown protocol {entry['protocol']!r}")
+    return entry
+
+
+class Endpoint:
+    """A connection to a lab's endpoint: a Unix domain socket, or a named pipe on Windows."""
+
+    def __init__(self, name: str) -> None:
+        self.socket: socket.socket | None = None
+        if sys.platform == "win32":
+            self.pipe: Any = open(name, "r+b", buffering=0)  # noqa: SIM115 (kept open for the session)
+            self.reader = self.pipe
+        else:
+            self.socket = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            self.socket.connect(name)
+            self.reader = self.socket.makefile("rb")
+            self.pipe = None
+        self.lock = threading.Lock()
+
+    def write(self, line: str) -> None:
+        data = (line + "\n").encode("utf-8")
+        with self.lock:
+            if self.socket is not None:
+                self.socket.sendall(data)
+            else:
+                self.pipe.write(data)
+
+    def readline(self) -> bytes:
+        return self.reader.readline()
+
+    def close(self) -> None:
+        with contextlib.suppress(OSError):
+            if self.socket is not None:
+                self.socket.shutdown(socket.SHUT_RDWR)
+                self.socket.close()
+            elif self.pipe is not None:
+                self.pipe.close()
+
+
 @dataclass
 class Client:
-    """One `render-lab rpc` process, spoken to over newline-delimited JSON-RPC."""
+    """One `render-lab rpc` process, spoken to over newline-delimited JSON-RPC: on its stdin/stdout, or (`listen`)
+    on the remote endpoint its discovery file names, stdin kept open as its lifeline."""
 
     binary: Path
     root: Path
     timeout: float = 300.0
+    transport: str = "stdio"
     config_dir: Path = field(init=False)
     process: subprocess.Popen[str] = field(init=False)
     lines: "queue.Queue[Json | None]" = field(init=False)
     stderr: list[str] = field(init=False, default_factory=list)
     next_id: int = field(init=False, default=1)
     notifications: list[Json] = field(init=False, default_factory=list)
+    endpoint: Endpoint | None = field(init=False, default=None)
+    discovered: Json | None = field(init=False, default=None)
 
     def __post_init__(self) -> None:
         self.config_dir = Path(tempfile.mkdtemp(prefix="render-lab-rpc-config-"))
         env = dict(os.environ)
         env["XDG_CONFIG_HOME"] = str(self.config_dir)
+        command = [str(self.binary), "--root", str(self.root), "rpc"]
+        if self.transport == "listen":
+            command.append("--listen")
         self.process = subprocess.Popen(
-            [str(self.binary), "--root", str(self.root), "rpc"],
+            command,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -91,20 +172,63 @@ class Client:
             env=env,
         )
         self.lines = queue.Queue()
-        threading.Thread(target=self._read_stdout, daemon=True).start()
         threading.Thread(target=self._read_stderr, daemon=True).start()
+        if self.transport == "listen":
+            self.discovered = self._discover()
+            self.endpoint = Endpoint(self.discovered["endpoint"])
+            threading.Thread(target=self._read_endpoint, daemon=True).start()
+            threading.Thread(target=self._drain_stdout, daemon=True).start()
+        else:
+            threading.Thread(target=self._read_stdout, daemon=True).start()
+
+    def _discover(self) -> Json:
+        """The process's discovery file, once it has written it."""
+        folder = runtime_dir(dict(os.environ), sys.platform, os.geteuid() if hasattr(os, "geteuid") else None)
+        if folder is None:
+            fail("no runtime folder to find the lab's discovery file in")
+        path = folder / f"{self.process.pid}.json"
+        deadline = time.time() + 60
+        while time.time() < deadline:
+            if self.process.poll() is not None:
+                fail(f"`rpc --listen` exited ({self.process.returncode}); stderr: {self.tail()}")
+            with contextlib.suppress(OSError, ValueError):
+                return parse_discovery(path.read_text(encoding="utf-8"), self.process.pid)
+            time.sleep(0.05)
+        fail(f"no discovery file {path} within 60 s; stderr: {self.tail()}")
 
     def _read_stdout(self) -> None:
         assert self.process.stdout is not None
         for line in self.process.stdout:
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                self.lines.put(json.loads(line))
-            except json.JSONDecodeError:
-                self.lines.put({"invalid": line})
+            self._put(line)
         self.lines.put(None)
+
+    def _drain_stdout(self) -> None:
+        """Stdout answers stdin only: a listening session's stdout stays silent, so any line there is a fault."""
+        assert self.process.stdout is not None
+        for line in self.process.stdout:
+            if line.strip():
+                self.lines.put({"invalid": f"(on stdout) {line.strip()}"})
+
+    def _read_endpoint(self) -> None:
+        assert self.endpoint is not None
+        while True:
+            try:
+                line = self.endpoint.readline()
+            except OSError:
+                break
+            if not line:
+                break
+            self._put(line.decode("utf-8"))
+        self.lines.put(None)
+
+    def _put(self, line: str) -> None:
+        line = line.strip()
+        if not line:
+            return
+        try:
+            self.lines.put(json.loads(line))
+        except json.JSONDecodeError:
+            self.lines.put({"invalid": line})
 
     def _read_stderr(self) -> None:
         assert self.process.stderr is not None
@@ -113,6 +237,9 @@ class Client:
 
     def raw(self, message: str) -> Json:
         """Writes a raw line, then reads the next message (an error or a notification)."""
+        if self.endpoint is not None:
+            self.endpoint.write(message)
+            return self._next()
         assert self.process.stdin is not None
         self.process.stdin.write(message + "\n")
         self.process.stdin.flush()
@@ -161,6 +288,8 @@ class Client:
         return answer
 
     def close(self) -> None:
+        if self.endpoint is not None:
+            self.endpoint.close()
         if self.process.stdin is not None:
             self.process.stdin.close()
         try:
@@ -840,6 +969,12 @@ def main() -> int:
         "--phase", action="append", default=[], choices=["session", "values", "inspect", "reload", "jobs"]
     )
     parser.add_argument("--all", action="store_true", help="run every phase in order")
+    parser.add_argument(
+        "--transport",
+        choices=TRANSPORTS,
+        default="stdio",
+        help="speak on stdin/stdout, or start `rpc --listen` and speak on the endpoint its discovery file names",
+    )
     parser.add_argument("--keep", action="store_true")
     parser.add_argument(
         "--allow-dirty",
@@ -866,7 +1001,7 @@ def main() -> int:
     try:
         for phase in phases:
             # Each phase has a session of its own, so one phase's open viewer cannot change the next one's checks.
-            client = Client(options.binary, ROOT)
+            client = Client(options.binary, ROOT, transport=options.transport)
             try:
                 run_phase(client, phase, work, options)
             except CheckError as error:

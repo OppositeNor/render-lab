@@ -1,41 +1,90 @@
-//! The transport: a reader thread hands newline-delimited lines to the command loop, which alone writes to
-//! stdout, applying each request between frames. Job notifications are drained between requests and while the
-//! loop waits, so a long job reports progress without a request asking for it.
+//! The headless transport: a reader thread hands stdin's newline-delimited lines to the command loop, and with
+//! `--listen` the remote endpoint's connections hand theirs too (`crate::remote`); the loop feeds them to one hub,
+//! runs them on the headless host, and writes each answer to the connection that asked. Job notifications are
+//! routed while the loop waits, so a long job reports progress without a request asking for it. Stdin's end ends
+//! the session, whoever else is connected.
 
-use super::protocol::{self, RpcError};
-use serde_json::Value;
+use super::host::Host;
+use super::hub::{ConnId, Dispatch, Hub, STDIO};
+use crate::remote::{Event, Service};
 use std::io::{BufRead, BufReader, Read, Write};
-use std::panic::AssertUnwindSafe;
-use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::time::Duration;
 
-/// What the server calls: a method's dispatcher, the notifications a job produced, and shutdown.
-pub(crate) trait Backend {
-    fn call(&mut self, method: &str, params: Option<&Value>) -> Result<Value, RpcError>;
-    /// Lines to write to the client, already JSON-RPC notifications.
-    fn drain_notifications(&mut self) -> Vec<String> {
-        Vec::new()
-    }
-    /// The client left: stop any job and let go of the GPU.
-    fn shutdown(&mut self) {}
-}
-
-enum Incoming {
-    Line(String),
-    Eof,
-}
-
-/// How long the loop waits for a request before it flushes a running job's notifications.
+/// How long the loop waits for a line before it routes a running job's notifications and checks waiting answers.
 const IDLE: Duration = Duration::from_millis(50);
 
-/// Serves `backend` on `reader`/`writer` until the reader closes.
-pub(crate) fn serve<R, W, B>(reader: R, writer: W, mut backend: B) -> anyhow::Result<()>
+/// Serves `dispatch` on `host` for stdin (`reader`/`writer`) until the reader closes, and for the remote
+/// endpoint's clients when `listen` starts a service on the channel it is given.
+pub(crate) fn serve<R, W, D, H>(
+    reader: R,
+    writer: W,
+    mut dispatch: D,
+    mut host: H,
+    listen: impl FnOnce(Sender<(ConnId, Event)>) -> anyhow::Result<Option<Service>>,
+) -> anyhow::Result<()>
 where
     R: Read + Send + 'static,
     W: Write,
-    B: Backend,
+    D: Dispatch,
+    H: Host,
 {
     let (sender, receiver) = mpsc::channel();
+    let service = listen(sender.clone())?;
+    read_stdin(reader, sender)?;
+    let mut writer = writer;
+    let mut hub = Hub::new();
+    hub.open(STDIO);
+    'serve: loop {
+        let mut next = match receiver.recv_timeout(IDLE) {
+            Ok(event) => Some(event),
+            Err(RecvTimeoutError::Timeout) => None,
+            Err(RecvTimeoutError::Disconnected) => break,
+        };
+        // One line is run before the next is read, as a client that waits for each answer expects.
+        while let Some((conn, event)) = next.take() {
+            match event {
+                Event::Opened => hub.open(conn),
+                Event::Line(line) => hub.push_line(conn, &line),
+                Event::Closed if conn == STDIO => break 'serve,
+                Event::Closed => hub.close(conn, &mut host),
+            }
+            hub.poll(&mut dispatch, &mut host, None);
+            if !write_out(&mut hub, &mut writer, service.as_ref()) {
+                break 'serve;
+            }
+            next = receiver.try_recv().ok();
+        }
+        hub.poll(&mut dispatch, &mut host, None);
+        if !write_out(&mut hub, &mut writer, service.as_ref()) {
+            break;
+        }
+    }
+    drop(service);
+    dispatch.shutdown();
+    host.shutdown();
+    Ok(())
+}
+
+/// Writes the hub's lines: stdin's to `writer`, the others through the service. False when stdout is gone.
+fn write_out(hub: &mut Hub, writer: &mut impl Write, service: Option<&Service>) -> bool {
+    for (conn, line) in hub.take_out() {
+        if conn == STDIO {
+            if write_line(writer, &line).is_err() {
+                return false;
+            }
+        } else if let Some(service) = service {
+            service.write(conn, &line);
+        }
+    }
+    true
+}
+
+/// Hands stdin's lines to the loop, then `Closed` when it ends.
+fn read_stdin<R: Read + Send + 'static>(
+    reader: R,
+    sender: Sender<(ConnId, Event)>,
+) -> anyhow::Result<()> {
     std::thread::Builder::new()
         .name("render-lab-rpc-reader".into())
         .spawn(move || {
@@ -44,86 +93,22 @@ where
             loop {
                 buffer.clear();
                 match reader.read_until(b'\n', &mut buffer) {
-                    Ok(0) => {
-                        let _ = sender.send(Incoming::Eof);
+                    Ok(0) | Err(_) => {
+                        let _ = sender.send((STDIO, Event::Closed));
                         return;
                     }
                     Ok(_) => {
                         let line = String::from_utf8_lossy(&buffer)
                             .trim_end_matches(['\r', '\n'])
                             .to_string();
-                        if sender.send(Incoming::Line(line)).is_err() {
+                        if sender.send((STDIO, Event::Line(line))).is_err() {
                             return;
                         }
-                    }
-                    Err(_) => {
-                        let _ = sender.send(Incoming::Eof);
-                        return;
                     }
                 }
             }
         })?;
-    let mut writer = writer;
-    let mut open = true;
-    while open {
-        match receiver.recv_timeout(IDLE) {
-            Ok(Incoming::Line(line)) => open = handle_line(&mut backend, &line, &mut writer),
-            Ok(Incoming::Eof) | Err(RecvTimeoutError::Disconnected) => break,
-            Err(RecvTimeoutError::Timeout) => {}
-        }
-        for note in backend.drain_notifications() {
-            if write_line(&mut writer, &note).is_err() {
-                open = false;
-                break;
-            }
-        }
-    }
-    backend.shutdown();
     Ok(())
-}
-
-/// Handles one line; false when the client can no longer be written to.
-fn handle_line<B: Backend, W: Write>(backend: &mut B, line: &str, writer: &mut W) -> bool {
-    if line.trim().is_empty() {
-        return true;
-    }
-    let call = match protocol::parse(line) {
-        Ok(call) => call,
-        Err(error) => {
-            if !error.answer {
-                return true;
-            }
-            let id = error.id.unwrap_or(Value::Null);
-            return write_line(writer, &protocol::error_line(&id, &error.error)).is_ok();
-        }
-    };
-    // A panic inside a method must not take the session down: it is answered as an internal error.
-    let outcome = std::panic::catch_unwind(AssertUnwindSafe(|| {
-        backend.call(&call.method, call.params.as_ref())
-    }));
-    let Some(id) = call.id else {
-        // A notification is executed, never answered.
-        return true;
-    };
-    let line = match outcome {
-        Ok(Ok(result)) => protocol::result_line(&id, &result),
-        Ok(Err(error)) => protocol::error_line(&id, &error),
-        Err(panic) => {
-            let message = panic_message(&panic);
-            let error = RpcError::internal(format!("the method panicked: {message}"));
-            protocol::error_line(&id, &error)
-        }
-    };
-    write_line(writer, &line).is_ok()
-}
-
-/// A panic payload as text.
-fn panic_message(panic: &(dyn std::any::Any + Send)) -> String {
-    panic
-        .downcast_ref::<String>()
-        .cloned()
-        .or_else(|| panic.downcast_ref::<&str>().map(|s| (*s).to_string()))
-        .unwrap_or_else(|| "unknown panic".into())
 }
 
 /// One message, one line, flushed.

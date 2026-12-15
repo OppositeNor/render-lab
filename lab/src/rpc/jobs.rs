@@ -3,6 +3,7 @@
 //! process. Each child's lines become `job.progress` notifications; its exit and the files it wrote become the
 //! job's result.
 
+use super::hub::ConnId;
 use super::protocol;
 use crate::platform::process::{Tree, exited};
 use serde_json::{Value, json};
@@ -53,6 +54,8 @@ pub struct Status {
     pub error: Option<String>,
     pub out: PathBuf,
     pub report: Option<PathBuf>,
+    /// The connection that started it, which its notifications go to.
+    pub owner: Option<ConnId>,
 }
 
 impl Status {
@@ -96,6 +99,7 @@ impl Status {
             error: self.error.clone(),
             out: self.out.clone(),
             report: self.report.clone(),
+            owner: self.owner,
         }
     }
 }
@@ -126,7 +130,8 @@ impl Drop for Running {
 
 /// Everything a job's thread and the command loop share.
 type Shared = Arc<Mutex<Status>>;
-type Notes = Arc<Mutex<Vec<String>>>;
+/// Notification lines, each with the connection it goes to (`None`: every connection).
+type Notes = Arc<Mutex<Vec<(Option<ConnId>, String)>>>;
 
 /// The running and finished jobs.
 #[derive(Default)]
@@ -150,18 +155,19 @@ impl Jobs {
     }
 
     /// The notification lines the jobs produced since the last call.
-    pub fn drain_notifications(&mut self) -> Vec<String> {
+    pub fn drain_notifications(&mut self) -> Vec<(Option<ConnId>, String)> {
         std::mem::take(&mut *self.notes.lock().unwrap_or_else(|e| e.into_inner()))
     }
 
-    /// Starts `kind` as a child process with `args`, writing into `out` and (a self-test) `report`; returns its
-    /// id.
+    /// Starts `kind` as a child process with `args`, writing into `out` and (a self-test) `report`, for the
+    /// connection `owner`; returns its id.
     pub fn start(
         &mut self,
         kind: &'static str,
         args: Vec<String>,
         out: PathBuf,
         report: Option<PathBuf>,
+        owner: Option<ConnId>,
     ) -> Result<u64, String> {
         self.prune();
         self.next += 1;
@@ -213,6 +219,7 @@ impl Jobs {
             error: None,
             out,
             report,
+            owner,
         }));
         let job = status.clone();
         let notes = self.notes.clone();
@@ -329,13 +336,15 @@ fn read_lines(
                         status.lines.pop_front();
                     }
                     status.lines.push_back(line.clone());
+                    let owner = status.owner;
                     drop(status);
-                    notes.lock().unwrap_or_else(|e| e.into_inner()).push(
+                    notes.lock().unwrap_or_else(|e| e.into_inner()).push((
+                        owner,
                         protocol::notification_line(
                             "job.progress",
                             &json!({"job": id, "kind": kind, "stream": stream, "line": line}),
                         ),
-                    );
+                    ));
                 }
             }
         }
@@ -417,8 +426,12 @@ fn finish(job: &Shared, kind: &str, notes: &Notes) {
             "durationMs": status.duration_ms(),
         }),
     );
+    let owner = status.owner;
     drop(status);
-    notes.lock().unwrap_or_else(|e| e.into_inner()).push(note);
+    notes
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .push((owner, note));
 }
 
 /// An experiment's results, as `job.status` reports them: its manifest and summary, when the run wrote them.

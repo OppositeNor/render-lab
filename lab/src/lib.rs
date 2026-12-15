@@ -78,6 +78,7 @@ pub mod quiz;
 pub mod ray_tracing;
 pub mod readback;
 pub mod record;
+pub mod remote;
 pub mod renderer;
 pub mod research;
 pub mod resources;

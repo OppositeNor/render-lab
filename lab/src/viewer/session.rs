@@ -408,75 +408,9 @@ impl Session {
         })
     }
 
-    /// The open investigation's values: the keys its dock, timelines, and stories set.
-    pub fn values(&self) -> Result<Vec<&'static crate::values::Entry>, SessionError> {
-        if self.open.is_none() {
-            return Err(SessionError::NotOpen);
-        }
-        Ok(crate::values::list())
-    }
-
-    /// The last frame's GPU time per pass (and the recent frames' totals); `timestamps` is false when the GPU
-    /// has no timestamp queries.
-    pub fn performance(&mut self) -> Result<crate::ui::PerformanceView, SessionError> {
-        let Some(app) = self.app.as_mut() else {
-            return Err(SessionError::NotOpen);
-        };
-        let Some(renderer) = app.renderer.as_mut() else {
-            return Err(SessionError::NotOpen);
-        };
-        if let Some(timing) = renderer.timing.as_mut() {
-            timing.finish(&renderer.gpu.device);
-        }
-        Ok(renderer.performance_view())
-    }
-
-    /// Sets values with the dock's own path (`App::set_value`), validating each key, type, and range; returns
-    /// what every input key reads back as.
-    pub fn set_values(
-        &mut self,
-        values: &serde_json::Map<String, serde_json::Value>,
-    ) -> Result<serde_json::Map<String, serde_json::Value>, SessionError> {
-        let Some(app) = self.app.as_mut() else {
-            return Err(SessionError::NotOpen);
-        };
-        apply_values(app, values)
-    }
-
-    /// The main and free cameras the frame shows.
-    pub fn cameras(
-        &self,
-    ) -> Result<(crate::camera::OrbitCamera, crate::camera::FreeCamera), SessionError> {
-        let Some(app) = self.app.as_ref() else {
-            return Err(SessionError::NotOpen);
-        };
-        Ok(app.cameras())
-    }
-
-    /// Places the main and/or free camera, from the fields each given object names; returns the cameras after.
-    pub fn set_camera(
-        &mut self,
-        main: Option<&serde_json::Map<String, serde_json::Value>>,
-        free: Option<&serde_json::Map<String, serde_json::Value>>,
-    ) -> Result<(crate::camera::OrbitCamera, crate::camera::FreeCamera), SessionError> {
-        let Some(app) = self.app.as_mut() else {
-            return Err(SessionError::NotOpen);
-        };
-        // Both sides are validated before either is placed: a refused free camera must not move the main one.
-        let (mut camera, mut free_camera) = app.cameras();
-        if let Some(fields) = main {
-            camera = camera_from(fields, camera, "camera")?;
-        }
-        if let Some(fields) = free {
-            free_camera = free_camera_from(fields, free_camera, "freeCamera")?;
-        }
-        if main.is_some() {
-            app.place_camera(camera);
-        }
-        if free.is_some() {
-            app.place_free_camera(free_camera);
-        }
-        Ok(app.cameras())
+    /// The open viewer.
+    pub fn app_mut(&mut self) -> Result<&mut App, SessionError> {
+        self.app.as_mut().ok_or(SessionError::NotOpen)
     }
 
     /// Cooks the checkout's packages and reads edited content again (shaders, text, scripts, scenes), then opens
@@ -614,6 +548,41 @@ impl Session {
         self.open = None;
         self.gpu = None;
     }
+}
+
+/// The last frame's GPU time per pass (and the recent frames' totals); `timestamps` is false when the GPU has no
+/// timestamp queries.
+pub fn performance(app: &mut App) -> Result<crate::ui::PerformanceView, SessionError> {
+    let Some(renderer) = app.renderer.as_mut() else {
+        return Err(SessionError::NotOpen);
+    };
+    if let Some(timing) = renderer.timing.as_mut() {
+        timing.finish(&renderer.gpu.device);
+    }
+    Ok(renderer.performance_view())
+}
+
+/// Places the main and/or free camera, from the fields each given object names; returns the cameras after.
+pub fn set_camera(
+    app: &mut App,
+    main: Option<&serde_json::Map<String, serde_json::Value>>,
+    free: Option<&serde_json::Map<String, serde_json::Value>>,
+) -> Result<(crate::camera::OrbitCamera, crate::camera::FreeCamera), SessionError> {
+    // Both sides are validated before either is placed: a refused free camera must not move the main one.
+    let (mut camera, mut free_camera) = app.cameras();
+    if let Some(fields) = main {
+        camera = camera_from(fields, camera, "camera")?;
+    }
+    if let Some(fields) = free {
+        free_camera = free_camera_from(fields, free_camera, "freeCamera")?;
+    }
+    if main.is_some() {
+        app.place_camera(camera);
+    }
+    if free.is_some() {
+        app.place_free_camera(free_camera);
+    }
+    Ok(app.cameras())
 }
 
 /// What `reload` did.
@@ -808,7 +777,7 @@ pub(crate) fn resolve_values(
 
 /// Applies `values` to `app` as the dock does: each key is resolved and range-checked (`resolve_values`), then set
 /// through `App::set_value` (the dock's own path), and every input key is read back.
-pub(crate) fn apply_values(
+pub fn apply_values(
     app: &mut App,
     map: &serde_json::Map<String, serde_json::Value>,
 ) -> Result<serde_json::Map<String, serde_json::Value>, SessionError> {
