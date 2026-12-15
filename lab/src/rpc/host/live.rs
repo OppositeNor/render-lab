@@ -1,8 +1,9 @@
 //! The live host: the desktop lab's window, which the user started and is watching. Each poll
 //! (`crate::remote::live`) lends it the viewer's `App`, or nothing on the homepage. What the window does on its
 //! own clock is answered later: `step` waits for the frames it draws, a `read` of the frame or a view for the next
-//! frame drawn with a readback, and `open` for the navigation and the scene's loading. A read of an inspected
-//! resource draws its two renders inside the poll, never presented.
+//! frame drawn with a readback, and `open` for the navigation and the scene's loading. An `open` that a later one
+//! replaced, or whose demonstration the window left for another, is refused rather than left waiting. A read of an
+//! inspected resource draws its two renders inside the poll, never presented.
 
 use super::{Host, HostKind, OpenRequest, ReadRequest, Target, open_json, read_json};
 use crate::investigation::Investigation;
@@ -22,12 +23,25 @@ pub struct Navigate {
     pub demo: DemoId,
 }
 
-/// A demonstration an `open` waits for, and the viewer's frame count when it was asked (None: in a viewer still
-/// to come).
+/// How many frames a loaded viewer may show another demonstration than an `open` asked for before the `open` is
+/// refused: the user went elsewhere.
+const MOVED_ON_AFTER: u64 = 30;
+
+/// A demonstration an `open` waits for: the viewer's frame count when it was asked (None: in a viewer still to
+/// come), whether the viewer it was asked in has closed since, and whether a later `open` replaced it.
 struct Wanted {
     investigation: &'static dyn Investigation,
     demo: DemoId,
     asked: Option<u64>,
+    left: bool,
+    replaced: bool,
+}
+
+/// Frames a `step` or `wait` waits for: the viewer's frame count when it was asked, how many, and the answer.
+struct Step {
+    asked: u64,
+    frames: u64,
+    result: Value,
 }
 
 /// A frame read back after a redraw, and the viewer's frame count after it.
@@ -43,6 +57,7 @@ pub struct LiveState {
     next: u64,
     reads: BTreeMap<u64, (ReadRequest, u64)>,
     opens: BTreeMap<u64, Wanted>,
+    steps: BTreeMap<u64, Step>,
     navigate: Option<Navigate>,
     buffer: Option<(wgpu::Buffer, [u32; 2])>,
     drawn: Option<Drawn>,
@@ -95,8 +110,12 @@ impl LiveState {
         for (_, asked) in self.reads.values_mut() {
             *asked = 0;
         }
+        for step in self.steps.values_mut() {
+            step.asked = 0;
+        }
         for wanted in self.opens.values_mut() {
             wanted.asked = None;
+            wanted.left = true;
         }
         self.drawn = None;
         self.buffer = None;
@@ -159,6 +178,16 @@ fn opened(app: &App, wanted: &Wanted) -> Value {
     answer
 }
 
+/// Why an `open` stopped waiting: `why`.
+fn moved_on(why: &str) -> RpcError {
+    RpcError::app(
+        code::APP_UNAVAILABLE,
+        "moved-on",
+        format!("the demonstration was not opened: {why}"),
+        Value::Null,
+    )
+}
+
 /// The part of `drawn` (a frame of `app`) that `target` names.
 fn crop(app: &App, drawn: &Drawn, target: &Target) -> Result<Image, SessionError> {
     match target {
@@ -184,20 +213,52 @@ impl Live<'_> {
         }
     }
 
-    /// The answer of the `open` that `token` names, once its demonstration is on screen.
+    /// The answer of the `open` that `token` names, once its demonstration is on screen; refused once a later
+    /// `open` replaced it, or once the viewer it waits in has shown another demonstration for a while.
     fn complete_open(&mut self, token: u64) -> Option<Result<Value, RpcError>> {
         let wanted = self.state.opens.get(&token)?;
+        if wanted.replaced {
+            self.state.opens.remove(&token);
+            return Some(Err(moved_on("a later `open` replaced it")));
+        }
         let app = self.app.as_deref()?;
-        let shown = !app.is_loading()
-            && same(crate::investigation::current(), wanted.investigation)
-            && app.state.demo == wanted.demo
-            && app.frame_count() > wanted.asked.unwrap_or(0);
-        if !shown {
+        if app.is_loading() {
+            return None;
+        }
+        let matches = same(crate::investigation::current(), wanted.investigation)
+            && app.state.demo == wanted.demo;
+        // The viewer it was asked in counts from `asked`; one opened after the old one closed, from zero.
+        let since = wanted.asked.or(wanted.left.then_some(0));
+        if !matches {
+            let gone = since.is_some_and(|since| app.frame_count() > since + MOVED_ON_AFTER);
+            if gone {
+                self.state.opens.remove(&token);
+                return Some(Err(moved_on(
+                    "the window shows another demonstration (the user went elsewhere)",
+                )));
+            }
+            return None;
+        }
+        if app.frame_count() <= wanted.asked.unwrap_or(0) {
             return None;
         }
         let answer = opened(app, wanted);
         self.state.opens.remove(&token);
         Some(Ok(answer))
+    }
+
+    /// The answer of the `step` or `wait` that `token` names, once the viewer has drawn its frames.
+    fn complete_step(&mut self, token: u64) -> Option<Result<Value, RpcError>> {
+        let step = self.state.steps.get(&token)?;
+        let app = self.app.as_deref()?;
+        let frame = app.frame_count();
+        if app.is_loading() || frame < step.asked + step.frames {
+            return None;
+        }
+        let mut result = step.result.clone();
+        result["frame"] = Value::from(frame);
+        self.state.steps.remove(&token);
+        Some(Ok(result))
     }
 
     /// The answer of the `read` that `token` names, once a frame has been read back after it was asked.
@@ -252,6 +313,10 @@ impl Host for Live<'_> {
         let investigation = request.investigation;
         let demo = demo_of(investigation, request.demo.as_deref()).map_err(session_error)?;
         let token = self.state.token();
+        // Only the latest `open` is followed: the ones still waiting are refused on the next poll.
+        for earlier in self.state.opens.values_mut() {
+            earlier.replaced = true;
+        }
         // The same investigation's viewer selects the demonstration; any other goes through the homepage.
         let asked = match self.app.as_deref_mut() {
             Some(app)
@@ -271,23 +336,37 @@ impl Host for Live<'_> {
                 None
             }
         };
+        let left = self.app.is_none();
         self.state.opens.insert(
             token,
             Wanted {
                 investigation,
                 demo,
                 asked,
+                left,
+                replaced: false,
             },
         );
         Ok(Reply::Later(Pending::Host { token }))
     }
 
     fn step(&mut self, frames: u32) -> Result<Reply, RpcError> {
-        let frame = self.loaded().map_err(session_error)?.frame_count();
-        Ok(Reply::Later(Pending::Frames {
-            until: frame + u64::from(frames),
-            result: json!({"rendered": frames}),
-        }))
+        self.wait_frames(frames, json!({"rendered": frames}))
+    }
+
+    fn wait_frames(&mut self, frames: u32, result: Value) -> Result<Reply, RpcError> {
+        let asked = self.loaded().map_err(session_error)?.frame_count();
+        let token = self.state.token();
+        let frames = u64::from(frames);
+        self.state.steps.insert(
+            token,
+            Step {
+                asked,
+                frames,
+                result,
+            },
+        );
+        Ok(Reply::Later(Pending::Host { token }))
     }
 
     fn read(&mut self, request: ReadRequest) -> Result<Reply, RpcError> {
@@ -338,11 +417,15 @@ impl Host for Live<'_> {
         if self.state.reads.contains_key(&token) {
             return self.complete_read(token);
         }
+        if self.state.steps.contains_key(&token) {
+            return self.complete_step(token);
+        }
         self.complete_open(token)
     }
 
     fn forget(&mut self, token: u64) {
         self.state.reads.remove(&token);
+        self.state.steps.remove(&token);
         self.state.opens.remove(&token);
     }
 }
@@ -403,8 +486,18 @@ mod tests {
             size: [1, 1],
             frame: 901,
         });
+        let step = state.token();
+        state.steps.insert(
+            step,
+            Step {
+                asked: 900,
+                frames: 2,
+                result: json!({}),
+            },
+        );
         state.left_viewer();
         assert_eq!(state.reads[&token].1, 0);
+        assert_eq!(state.steps[&step].asked, 0);
         assert!(state.drawn.is_none());
         // A forgotten call is gone.
         let mut host = Live {
@@ -412,6 +505,8 @@ mod tests {
             state: &mut state,
         };
         host.forget(token);
+        host.forget(step);
         assert!(host.state.reads.is_empty());
+        assert!(host.state.steps.is_empty());
     }
 }

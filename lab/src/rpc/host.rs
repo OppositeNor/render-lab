@@ -110,6 +110,9 @@ pub trait Host {
     fn open(&mut self, request: OpenRequest) -> Result<Reply, RpcError>;
     /// Draws (or waits for) `frames` frames.
     fn step(&mut self, frames: u32) -> Result<Reply, RpcError>;
+    /// Waits for the window to draw `frames` frames, answering `result` with `frame` set (`wait`); a host that
+    /// draws only on `step` refuses it.
+    fn wait_frames(&mut self, frames: u32, result: Value) -> Result<Reply, RpcError>;
     fn read(&mut self, request: ReadRequest) -> Result<Reply, RpcError>;
     fn reload(&mut self) -> Result<Reply, RpcError>;
     /// The answer of the work `token` names (`Pending::Host`), once it is ready.

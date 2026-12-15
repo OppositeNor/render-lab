@@ -38,6 +38,11 @@ pub struct Tree {
 unsafe impl Send for Tree {}
 
 impl Tree {
+    /// Windows has no terminal process group to keep: the job ends the tree when the lab exits.
+    pub fn spawn_foreground(command: &mut Command) -> io::Result<(Child, Tree)> {
+        Tree::spawn(command)
+    }
+
     pub fn spawn(command: &mut Command) -> io::Result<(Child, Tree)> {
         command.creation_flags(CREATE_SUSPENDED | CREATE_NO_WINDOW);
         let mut child = command.spawn()?;

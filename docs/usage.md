@@ -127,7 +127,8 @@ printf '%s\n' \
   at the bottom of the scene area, after the word "Agent"; `values.animate` and `camera.animate` move values or a
   camera from where they are over `seconds` (`easing` smooth or linear; whole numbers, flags, and choices jump at
   the end; a yaw turns the short way; the user's own drag stops a camera animation), answering their id at once or,
-  with `wait`, when they end; `animate.cancel` stops one; `wait` answers after `frames` drawn or `seconds` passed;
+  with `wait`, when they end; `animate.cancel` stops one; `wait` answers after `frames` drawn (on the window; a
+  headless session draws only on `step`, and refuses it) or `seconds` passed;
   `ui.open` opens a dock tab, the panel, or the inspector on `<node>.<resource>`; `timeline.play`/`timeline.pause`
   drive a timeline the viewer has loaded.
 - **Checks:** `python3 tools/rpc_check.py --all` (GPU) drives a session and compares its frames with the CLI's own
@@ -148,7 +149,9 @@ set its values and camera, read what the window draws, and show you captions and
 offer: on the window, `experiment` and `selftest` (they would start a second GPU process) and `reload` (the window
 reloads edited shaders by itself). On the window, `open` answers once the demonstration is on screen (another
 investigation goes through the homepage, which is not drawn in between), `step` waits for the frames the window
-draws, and `read` answers with the next frame drawn; `width`, `height`, and `uiScale` are the window's.
+draws, and `read` answers with the next frame drawn; `width`, `height`, and `uiScale` are the window's. An `open`
+that a later one replaced, or whose demonstration the window left for another (you went elsewhere), is refused
+(`moved-on`) rather than left waiting.
 
 - **Where:** a local socket in the user's runtime folder (`$XDG_RUNTIME_DIR/render-lab/<pid>.sock`, mode 600, in a
   folder of mode 700) or, on Windows, a named pipe only the user's account can open
@@ -156,7 +159,9 @@ draws, and `read` answers with the next frame drawn; `width`, `height`, and `uiS
   `<runtime>/<pid>.json`, names the endpoint, the host, the version, the protocol, the root, and the start time; a
   lab that has ended has its file removed by the next one. A connection from another user is refused.
 - **What you see:** while an agent is connected, a badge at the top of the window says so; a click on it disconnects
-  every agent. The agent's calls run between the window's frames, so your own input is never blocked.
+  every agent. The agent's calls run between the window's frames, so your own input is never blocked, and its
+  answers are written by a thread of their own: an agent that stops reading them is disconnected. Once no agent is
+  connected, its caption and animations end.
 - **The setting:** Config → Agents → *Let agents control the lab* (on by default); `home --remote on|off` overrides it
   for one run. Snapshots and autotests never listen.
 - **Headless:** `render-lab rpc --listen` also serves the endpoint, sharing its one session with stdin, whose end

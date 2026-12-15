@@ -5,10 +5,10 @@ use super::{Host, HostKind, OpenRequest, ReadRequest, Target, open_json, read_js
 use crate::investigation::Investigation;
 use crate::rpc::backend::session_error;
 use crate::rpc::hub::Reply;
-use crate::rpc::protocol::RpcError;
+use crate::rpc::protocol::{RpcError, code};
 use crate::viewer::App;
 use crate::viewer::session::{Session, SessionError};
-use serde_json::json;
+use serde_json::{Value, json};
 
 /// The offscreen session.
 #[derive(Default)]
@@ -64,6 +64,15 @@ impl Host for Headless {
     fn step(&mut self, frames: u32) -> Result<Reply, RpcError> {
         let frame = self.session.step(frames).map_err(session_error)?;
         Ok(Reply::Now(json!({"frame": frame, "rendered": frames})))
+    }
+
+    fn wait_frames(&mut self, _frames: u32, _result: Value) -> Result<Reply, RpcError> {
+        Err(RpcError::app(
+            code::APP_UNAVAILABLE,
+            "unavailable",
+            "a headless session draws frames only on `step`; wait for them with `step`",
+            Value::Null,
+        ))
     }
 
     fn read(&mut self, request: ReadRequest) -> Result<Reply, RpcError> {

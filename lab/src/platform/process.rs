@@ -27,6 +27,13 @@ impl Tree {
 
     /// Ends `child` (the one `spawn` started) and everything it started, and reaps it; it returns once the tree's
     /// processes have exited (on Windows, waiting up to two seconds).
+    /// Starts `command` like `spawn`, but on Unix in the lab's own process group, so a terminal's Ctrl+C ends it
+    /// with the lab; `kill` then ends the child alone.
+    pub fn spawn_foreground(command: &mut Command) -> io::Result<(Child, Tree)> {
+        let (child, imp) = imp::Tree::spawn_foreground(command)?;
+        Ok((child, Tree { imp }))
+    }
+
     pub fn kill(&self, child: &mut Child) {
         self.imp.kill(child);
         let _ = child.kill();

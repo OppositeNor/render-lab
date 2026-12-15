@@ -1,8 +1,9 @@
 //! The remote endpoint's service: a lab listens on a local socket (`platform::endpoint`) where agents of the same
 //! user connect, and says where in a discovery file (`<runtime dir>/<pid>.json`). An accept thread takes each
 //! client, refuses one of another user, and starts a reader thread that hands its lines to whoever polls the hub
-//! (`Event`s on a channel); the poller writes the answers back through `Service::write`. The service knows nothing
-//! of the methods: lines in, lines out.
+//! (`Event`s on a channel); the poller hands the answers back through `Service::write` to the client's writer
+//! thread, so a client that stops reading never blocks the poller (its queue fills and it is let go). The service
+//! knows nothing of the methods: lines in, lines out.
 
 pub mod caption;
 pub mod discovery;
@@ -18,7 +19,7 @@ use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::Sender;
+use std::sync::mpsc::{self, Sender, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
@@ -33,8 +34,18 @@ pub enum Event {
     Closed,
 }
 
-/// The connections, shared by the accept thread, the readers, and the poller.
-type Connections = Arc<Mutex<BTreeMap<ConnId, Connection>>>;
+/// The most lines a client's writer holds; a client that lets more wait is not reading, and is let go.
+const QUEUED_LINES: usize = 256;
+
+/// A connected client: its connection, and the queue its writer thread writes from.
+#[derive(Clone)]
+struct Client {
+    connection: Connection,
+    out: SyncSender<String>,
+}
+
+/// The clients, shared by the accept thread, the readers, and the poller.
+type Connections = Arc<Mutex<BTreeMap<ConnId, Client>>>;
 
 /// A listening endpoint and its clients; stopped when dropped.
 pub struct Service {
@@ -94,15 +105,15 @@ impl Service {
         &self.name
     }
 
-    /// Writes `line` to `conn`; a connection that cannot be written to is closed (its reader then sends `Closed`).
+    /// Queues `line` for `conn`'s writer, without waiting; a client whose queue is full is closed (its reader
+    /// then sends `Closed`).
     pub fn write(&self, conn: ConnId, line: &str) {
-        let connection = lock(&self.connections).get(&conn).cloned();
-        if let Some(mut connection) = connection
-            && writeln!(connection, "{line}")
-                .and_then(|_| connection.flush())
-                .is_err()
+        let client = lock(&self.connections).get(&conn).cloned();
+        if let Some(client) = client
+            && let Err(TrySendError::Full(_)) = client.out.try_send(line.to_string())
         {
-            connection.close();
+            log::warn!("remote: a client stopped reading its answers; it is let go");
+            client.connection.close();
         }
     }
 
@@ -113,8 +124,8 @@ impl Service {
 
     /// Closes every client's connection; the endpoint keeps listening.
     pub fn drop_all(&self) {
-        for connection in lock(&self.connections).values() {
-            connection.close();
+        for client in lock(&self.connections).values() {
+            client.connection.close();
         }
     }
 
@@ -170,7 +181,23 @@ fn accept_loop(
             continue;
         }
         let conn = ConnId(NEXT.fetch_add(1, Ordering::Relaxed));
-        lock(&connections).insert(conn, connection.clone());
+        let (out, queued) = mpsc::sync_channel(QUEUED_LINES);
+        let writer = {
+            let connection = connection.clone();
+            std::thread::Builder::new()
+                .name(format!("render-lab-remote-{}-out", conn.0))
+                .spawn(move || write_loop(connection, queued))
+        };
+        if writer.is_err() {
+            log::warn!("remote: could not start a connection's writer");
+            connection.close();
+            continue;
+        }
+        let client = Client {
+            connection: connection.clone(),
+            out,
+        };
+        lock(&connections).insert(conn, client);
         if sink.send((conn, Event::Opened)).is_err() {
             return;
         }
@@ -180,6 +207,20 @@ fn accept_loop(
             .spawn(move || read_loop(conn, connection, connections, sink));
         if started.is_err() {
             log::warn!("remote: could not start a connection's reader");
+        }
+    }
+}
+
+/// Writes a client's queued lines until the service drops its queue or a write fails (the connection is then
+/// closed, and its reader sends `Closed`).
+fn write_loop(mut connection: Connection, queued: mpsc::Receiver<String>) {
+    while let Ok(line) = queued.recv() {
+        if writeln!(connection, "{line}")
+            .and_then(|_| connection.flush())
+            .is_err()
+        {
+            connection.close();
+            return;
         }
     }
 }

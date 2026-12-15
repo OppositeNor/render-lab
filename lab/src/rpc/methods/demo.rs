@@ -114,7 +114,9 @@ pub(super) fn values_animate_handler(
                 .try_get_scoped(&key)
                 .and_then(|value| value.components().first().copied())
                 .unwrap_or(to);
-            let snaps = crate::values::entry(&key).is_none_or(|entry| entry.ty.snaps());
+            // A view's own value (`view.<name>.<key>`) moves as its key does.
+            let entry_key = crate::shot::view_key(&key).map_or(key.as_str(), |(_, inner)| inner);
+            let snaps = crate::values::entry(entry_key).is_none_or(|entry| entry.ty.snaps());
             Channel {
                 key,
                 from,
@@ -182,13 +184,9 @@ pub(super) fn wait_handler(cx: &mut Ctx, params: Option<&Value>) -> Result<Reply
     let frames = bounded_u32(map, "frames", 0, 100_000)?;
     let seconds = bounded_f32(map, "seconds", 0.0, MOST_SECONDS)?;
     match (frames, seconds) {
-        (Some(frames), None) => {
-            cx.host.app().map_err(session_error)?;
-            Ok(Reply::Later(Pending::Frames {
-                until: cx.host.frame_count() + u64::from(frames),
-                result: json!({"waited": {"frames": frames}}),
-            }))
-        }
+        (Some(frames), None) => cx
+            .host
+            .wait_frames(frames, json!({"waited": {"frames": frames}})),
         (None, Some(seconds)) => Ok(Reply::Later(Pending::Seconds {
             until: Instant::now() + Duration::from_secs_f32(seconds),
             // The number as it was given, not as an f32 holds it.

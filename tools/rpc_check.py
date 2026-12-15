@@ -36,7 +36,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, NoReturn
 
 import numpy as np
@@ -69,9 +69,12 @@ TRANSPORTS = ["stdio", "listen"]
 def runtime_dir(env: dict[str, str], platform: str, uid: int | None) -> Path | None:
     """The folder of running labs' discovery files, as the lab finds it (`platform::dirs::runtime_dir`)."""
 
+    # Absolute as the platform named reads paths, whichever system runs the check.
+    pure = PureWindowsPath if platform == "win32" else PurePosixPath
+
     def absolute(name: str) -> Path | None:
         value = env.get(name)
-        if value and (Path(value).is_absolute() or (platform == "win32" and len(value) > 2 and value[1] == ":")):
+        if value and pure(value).is_absolute():
             return Path(value)
         return None
 
@@ -102,10 +105,13 @@ def parse_discovery(text: str, pid: int) -> Json:
 
 
 class Endpoint:
-    """A connection to a lab's endpoint: a Unix domain socket, or a named pipe on Windows."""
+    """A connection to a lab's endpoint: a Unix domain socket, or a named pipe on Windows. A pipe opened by `open`
+    is synchronous: a write waits behind a read in progress, so a pipe's reader reads only the bytes already there
+    (`PeekNamedPipe`), never blocking in a read."""
 
     def __init__(self, name: str) -> None:
         self.socket: socket.socket | None = None
+        self.pending = b""
         if sys.platform == "win32":
             self.pipe: Any = open(name, "r+b", buffering=0)  # noqa: SIM115 (kept open for the session)
             self.reader = self.pipe
@@ -125,7 +131,30 @@ class Endpoint:
                 self.pipe.write(data)
 
     def readline(self) -> bytes:
-        return self.reader.readline()
+        if self.pipe is None:
+            return self.reader.readline()
+        return self.pipe_readline()
+
+    def pipe_readline(self) -> bytes:
+        import ctypes
+        import msvcrt
+        from ctypes import wintypes
+
+        peek = ctypes.windll.kernel32.PeekNamedPipe  # type: ignore[attr-defined]
+        handle = msvcrt.get_osfhandle(self.pipe.fileno())  # type: ignore[attr-defined]
+        while b"\n" not in self.pending:
+            available = wintypes.DWORD(0)
+            # A closed pipe (the lab left) fails the peek: what is left is the last line.
+            if not peek(handle, None, 0, None, ctypes.byref(available), None):
+                line, self.pending = self.pending, b""
+                return line
+            if available.value == 0:
+                time.sleep(0.005)
+                continue
+            with self.lock:
+                self.pending += os.read(self.pipe.fileno(), available.value)
+        line, _, self.pending = self.pending.partition(b"\n")
+        return line + b"\n"
 
     def close(self) -> None:
         with contextlib.suppress(OSError):
@@ -1012,6 +1041,10 @@ def check_demo(client: Client, out: Path, package: str | None) -> None:
     waited = client.request("wait", {"seconds": 0.1})
     if waited.get("waited") != {"seconds": 0.1}:
         fail(f"wait answered {waited}")
+    # A headless session draws only on `step`: a wait for frames would never end, and is refused.
+    answer = client.call("wait", {"frames": 1})
+    if answer.get("error", {}).get("code") != -32012:
+        fail(f"a headless wait for frames answered {answer}")
     opened = client.request("ui.open", {"panel": "graph"})
     if opened["panel"] != "graph":
         fail(f"ui.open answered {opened}")
@@ -1049,7 +1082,10 @@ def check_attach(client: Client, package: str | None) -> None:
         stepped = client.request("step", {"frames": 3})
         if stepped["frame"] < opened["frame"] + 3:
             fail(f"{demo}: step answered at frame {stepped['frame']}, opened at {opened['frame']}")
-        note(f"{demo}: opened in the window, its frame and viewport read, step waited for its frames")
+        waited = client.request("wait", {"frames": 2})
+        if waited["frame"] < stepped["frame"] + 2 or waited.get("waited") != {"frames": 2}:
+            fail(f"{demo}: wait for 2 frames answered {waited} after frame {stepped['frame']}")
+        note(f"{demo}: opened in the window, its frame and viewport read, step and wait waited for its frames")
     answer = client.call("experiment", {"file": "none.toml"})
     if answer.get("error", {}).get("code") != -32012:
         fail(f"experiment on the window answered {answer}, not -32012")

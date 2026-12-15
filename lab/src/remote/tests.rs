@@ -72,6 +72,21 @@ fn dropping_all_closes_every_client() {
 }
 
 #[test]
+fn a_client_that_stops_reading_is_let_go_without_blocking_the_writer() {
+    let (service, events) = started(None);
+    let _client = connect(service.endpoint()).unwrap();
+    let (conn, _) = next(&events);
+    // Far more than the socket's buffer and the writer's queue hold, never read.
+    let line = "x".repeat(64 * 1024);
+    let started = std::time::Instant::now();
+    for _ in 0..QUEUED_LINES * 2 {
+        service.write(conn, &line);
+    }
+    assert!(started.elapsed() < Duration::from_secs(5));
+    assert_eq!(next(&events), (conn, Event::Closed));
+}
+
+#[test]
 fn stopping_removes_the_discovery_file() {
     let dir = std::env::temp_dir().join(format!("render-lab-service-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();

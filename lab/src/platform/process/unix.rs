@@ -1,18 +1,30 @@
-//! Unix process trees: the child leads a process group of its own, and the group is killed.
+//! Unix process trees: the child leads a process group of its own, and the group is killed; a foreground child
+//! stays in the lab's group, so the terminal's Ctrl+C reaches it too, and is ended alone.
 
 use std::io;
 use std::os::unix::process::CommandExt;
 use std::process::{Child, Command};
 
-pub struct Tree;
+/// Whether the child leads a group of its own (`spawn`) or stays in the lab's (`spawn_foreground`).
+pub struct Tree {
+    group: bool,
+}
 
 impl Tree {
     pub fn spawn(command: &mut Command) -> io::Result<(Child, Tree)> {
         command.process_group(0);
-        Ok((command.spawn()?, Tree))
+        Ok((command.spawn()?, Tree { group: true }))
+    }
+
+    pub fn spawn_foreground(command: &mut Command) -> io::Result<(Child, Tree)> {
+        Ok((command.spawn()?, Tree { group: false }))
     }
 
     pub fn kill(&self, child: &Child) {
+        // A child in the lab's group is ended alone, by the caller's `Child::kill`.
+        if !self.group {
+            return;
+        }
         // SAFETY: `killpg` takes no pointers; the group's id is the child's pid, which stays its own while the
         // child is unreaped.
         let _ = unsafe { libc::killpg(child.id() as i32, libc::SIGKILL) };

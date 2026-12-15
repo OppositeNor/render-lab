@@ -1,7 +1,8 @@
 //! The desktop lab's remote control: while the setting is on (`Config::remote`, `home --remote`), the service
 //! listens and its calls run on the window the user watches. The homepage and the viewer poll it once per redraw
 //! (`poll_home`, `poll_viewer`), lending it what they show; a call that waits for the window (a frame drawn, a
-//! scene loaded) is answered on a later poll. The badge says agents are connected, and a click on it lets them go.
+//! scene loaded) is answered on a later poll. The badge says agents are connected, and a click on it lets them go;
+//! once none is connected, their caption and animations end.
 
 use super::{Event, Service};
 use crate::i18n::{args, tr, tr_with};
@@ -69,6 +70,7 @@ pub fn set_enabled(on: bool) {
             }
         }
         CONNECTED.store(0, Ordering::Relaxed);
+        super::caption::clear(None);
         return;
     }
     let (sender, events) = mpsc::channel();
@@ -133,6 +135,11 @@ fn poll(app: Option<&mut App>) -> Option<wgpu::Buffer> {
             Event::Line(line) => hub.push_line(conn, &line),
             Event::Closed => hub.close(conn, &mut host),
         }
+    }
+    // With every agent gone (left, or let go by the badge), what they put on screen goes too.
+    if hub.connections() == 0 {
+        super::caption::clear(None);
+        lab.animations.clear();
     }
     hub.poll(lab, &mut host, Some(BUDGET));
     for (conn, line) in hub.take_out() {

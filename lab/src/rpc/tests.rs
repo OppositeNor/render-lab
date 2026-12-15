@@ -145,6 +145,12 @@ impl Host for FakeHost {
             result: json!({"rendered": frames}),
         }))
     }
+    fn wait_frames(&mut self, frames: u32, result: Value) -> Result<Reply, RpcError> {
+        Ok(Reply::Later(Pending::Frames {
+            until: self.frames + u64::from(frames),
+            result,
+        }))
+    }
     fn read(&mut self, _: ReadRequest) -> Result<Reply, RpcError> {
         Err(RpcError::internal("no"))
     }

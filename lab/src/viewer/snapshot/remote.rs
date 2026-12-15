@@ -18,6 +18,7 @@ fn calls(package: &str, demo: &str) -> Vec<Value> {
         json!({"method": "read", "params": {"target": "frame", "format": "raw"}}),
         json!({"method": "read", "params": {"target": "view:nowhere"}}),
         json!({"method": "experiment", "params": {"file": "none.toml"}}),
+        json!({"method": "wait", "params": {"frames": 2}}),
     ]
 }
 
@@ -122,11 +123,16 @@ fn check(
             error(5)["message"]
         ),
     )?;
+    check(
+        result(6)["waited"] == json!({"frames": 2})
+            && result(6)["frame"].as_u64() >= result(2)["frame"].as_u64().map(|f| f + 2),
+        format!("wait waits for the window's frames: {}", result(6)),
+    )?;
     Ok(held)
 }
 
 /// The viewer offscreen, served to a client on the remote endpoint: it opens the investigation's last
-/// demonstration, steps, reads the frame, and is refused an unknown view and an experiment; the PNG is the last
+/// demonstration, steps, reads the frame, is refused an unknown view and an experiment, and waits for frames; the PNG is the last
 /// frame drawn (`home --snapshot … --page viewer-remote`).
 pub fn snapshot_remote(options: ViewerOptions, png: &std::path::Path) -> Result<()> {
     let (mut app, gpu, size) = offscreen_app(
