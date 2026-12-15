@@ -143,7 +143,7 @@ fn package(m: &Package, status: Value, unusable: &[String]) -> Value {
         .iter()
         .map(|d| json!({"name": d.name, "available": available(d)}))
         .collect();
-    let mut out = json!({"dependencies": dependencies, "optional-import": optional, "name": m.name, "author": m.author, "contact": m.contact, "license": m.license, "manifest": m.manifest, "import": m.imports, "export": m.exports, "library": library, "demos": demos, "fields": fields, "field": m.field});
+    let mut out = json!({"dependencies": dependencies, "name": m.name, "author": m.author, "contact": m.contact, "license": m.license, "manifest": m.manifest, "import": {"required": m.imports, "optional": optional}, "export": m.exports, "library": library, "demos": demos, "fields": fields, "field": m.field});
     if let (Some(out), Value::Object(status)) = (out.as_object_mut(), status) {
         out.extend(status);
     }

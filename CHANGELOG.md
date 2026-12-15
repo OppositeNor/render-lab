@@ -27,7 +27,7 @@ Notable changes to Render Lab. The format follows [Keep a Changelog](https://kee
 - Optional dependencies: a manifest's `[[dependency]]` (a name and an https url) names a package it can do without.
   The negotiation (interface version 3) tells the library which, and which optional imports, are unavailable; `lab::negotiate!`'s
   `optional [..]` names those it does without, and it answers `WAIT` for any other, so its package waits.
-- Optional imports: a manifest's `optional-import` lists packages it uses when they are installed. An installed one
+- Optional imports: a manifest's `[import]` `optional` list names packages it uses when they are installed. An installed one
   orders the package as an import does; while it is active, the package's content may name its exported keys and
   its library resolve its C functions (`negotiate!`'s `optional imports [..]`, read with `Import::try_get`).
   Unavailable, it is a missing name in the negotiation, and the package still loads.
@@ -39,6 +39,10 @@ Notable changes to Render Lab. The format follows [Keep a Changelog](https://kee
 
 ### Changed
 
+- A manifest's imports are a table, `[import]`, after its top-level keys: `required`, the packages it imports (what
+  `import = [..]` was, a list that may be empty), and `optional`, if given, its optional imports. The old
+  `import = [..]` is refused; a built manifest writes it inline (`import = { required = [..], optional = [..] }`),
+  and `render-lab packages --json` gives each package's `import` as `{ required, optional }`.
 - An investigation's narration is an optional dependency of its package (`[[dependency]] name = "<p>_narration"`),
   replacing the manifest's `narration-url`.
 - `Investigation::click` selects nothing by default, so an investigation whose clicks are its scripts' needs no

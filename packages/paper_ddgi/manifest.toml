@@ -7,7 +7,6 @@ author = "OppositeNor"
 license = "MIT"
 # A line on what it holds, on the homepage's Packages page (lab/src/packages.rs).
 description-text = "package-description"
-import = ["render_lab"]
 # Its code (src/, Cargo.toml): the library the lab opens, and its negotiation
 # function, which hands the lab the package's investigations (lab/src/plugin.rs).
 library = "paper_ddgi"
@@ -18,6 +17,10 @@ export = []
 credit-text = "notice-credit"
 # The homepage folder its investigation is in (lab/src/packages/fields.rs).
 field = "render_lab.computer-graphics"
+
+[import]
+required = ["render_lab"]
+
 # Its narration package, which it can do without (its library names it `optional`, src/lib.rs): published with
 # each release, and the homepage offers to download it when it is missing.
 [[dependency]]

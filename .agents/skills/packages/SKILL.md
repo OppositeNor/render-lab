@@ -62,8 +62,6 @@ name = "my_feature"                  # = the directory's name: lower-case words 
 author = "Your Name"
 contact = "you@example.com"          # optional
 license = "MIT"                      # the package's own content; each resource also names its source's license
-import = ["render_lab"]              # the packages whose resources it names (a list, may be empty)
-optional-import = ["other_feature"]  # optional: packages it uses when they are installed (below)
 export = ["scene/garden"]            # its own keys other packages may name (a list, may be empty)
 library = "my_feature"               # optional, with `negotiate`: its code (section 5)
 negotiate = "my_feature_negotiate"
@@ -71,6 +69,10 @@ credit-text = "notice-credit"        # optional: a short copyright and license l
 requires = ["ray-tracing"]           # optional: what its investigations need of the lab (lab/src/packages.rs `REQUIREMENTS`)
 field = "render_lab.computer-graphics"   # optional: the field of study (homepage folder) its investigations are in
 description-text = "package-description" # optional: a key of its text tables, a line on what it holds (the Packages page)
+
+[import]                             # after the top-level keys, before the first table
+required = ["render_lab"]            # the packages whose resources it names (a list, may be empty)
+optional = ["other_feature"]         # optional: packages it uses when they are installed (below)
 
 [[dependency]]                       # optional: a package it can use when it is installed (below)
 name = "my_feature_narration"
@@ -93,7 +95,7 @@ type = "series"                      # investigations told one after another as 
 key = "indirect-lighting"            # letters, digits, `-`, `_`; unique in the package
 title = { en = "Indirect lighting in Godot", zh-CN = "Godot 中的间接光照" }   # by language, `en` required
 summary = { en = "Three parts, from the simplest to the most involved: …" }
-parts = ["godot_ssr", "godot_sdfgi", "godot_voxelgi"]   # in order; each a package `import` lists
+parts = ["godot_ssr", "godot_sdfgi", "godot_voxelgi"]   # in order; each a package `[import]` requires
 
 [[provides]]
 type = "field"                       # a field of study: a folder on the homepage's fields page
@@ -131,7 +133,7 @@ package's shaders still validate in its build (the lab validates with the ray-qu
   dependency may import its dependent (a narration package imports its investigation). It is available when it is
   installed and its manifest reads. A package without a library waits until all are; one with a library decides in
   its negotiation (section 5). It may not also be an import, or the package itself.
-- An **`optional-import`** is a package it uses when it is installed: installed, it orders the package as an import
+- An **optional import** (`[import]`'s `optional`) is a package it uses when it is installed: installed, it orders the package as an import
   does (a cycle through it waits); it is **available** when it is active. Then the package's content may name its
   exported keys, from a Lamlet collection's `some` branch (section 3), and its library is handed the optional
   import's library (`optional imports [..]`, section 5). Unavailable (not installed, waiting, refused, or its library
@@ -192,7 +194,7 @@ parts = ["render_lab.shader/scene", "wgsl/my-shading"]
   `lab::resources::get("my_feature.scene/garden")`.
 - **References** in a package's content (shader `parts`, `override`, a demo's `timeline` and `audio`, a
   demonstration's `scene` and the presets it `include`s): a plain key is the package's own (a preset by its name,
-  `"wide-camera"`); `<package>.<key>` must name a package in `import` and a
+  `"wide-camera"`); `<package>.<key>` must name a package in `[import]` and a
   key that package exports (`render_lab.demo-preset/room-camera`, the study room's overview camera several
   investigations share). Anything else is an error that names the manifest and the rule.
 - **Kinds.** `file` is the source's bytes as they are; `directory` is a folder of files read where they are (the
@@ -344,7 +346,7 @@ for code that is one package's and that another uses.
   `lab::negotiate!(sym, [handles], imports [iface::LTC_DIFFUSE, …])`. They are resolved before any handle is
   registered; a missing symbol or another signature refuses the package at load. `render-lab packages` lists what
   each library `resolved`.
-- **An optional importer** lists the package in `optional-import` and names the statics under `optional imports
+- **An optional importer** lists the package in `[import]`'s `optional` and names the statics under `optional imports
   [iface::CONE_TRACE, …]`: each is resolved when the loader hands that package's library and stays empty otherwise.
   It calls one through `Import::try_get()`, an `Option` of the function (`get()` is for required imports), and names
   the package in `optional [..]` to load without it.
@@ -394,7 +396,7 @@ instead of `packages/` beside the binary.
 
 | Message | Meaning |
 |---|---|
-| `` waits: `x` is not installed `` | the package waits for an import (or, without a library, a dependency): install `x`, or fix `import` |
+| `` waits: `x` is not installed `` | the package waits for an import (or, without a library, a dependency): install `x`, or fix `[import]` |
 | `` waits: `x` waits `` / `` `x` was refused `` | the import waits or was refused itself: fix that one first |
 | `` waits: `b` closes an import cycle: a -> b -> a `` | packages import each other, directly or not: the path |
 | `` library waits: `x` is not available, and its library needs it `` | a missing dependency its `negotiate!` does not name `optional` |
@@ -402,7 +404,7 @@ instead of `packages/` beside the binary.
 | `imports `x`, whose library was not loaded: …` | the imported package's library was refused (the reason follows): fix that one |
 | `it could not resolve an import: … exports no …` / `… has another signature` | the exporter lacks the symbol, or its interface changed: rebuild both against the same interface crate |
 | `` `p.k`: the package `p` does not export `k` `` | add `k` to `p`'s `export`, or name another key |
-| `` names the package `p`, which `import` does not list `` | add `p` to `import` (or `optional-import`) |
+| `` names the package `p`, which `import` does not list `` | add `p` to `[import]`'s `required` (or `optional`) |
 | `` names the optional import `p`, which is not available `` | a key of an optional import outside a Lamlet collection's `some` branch |
 | `` names the optional import `p`: only a Lamlet collection names its keys `` | a TOML collection, demo, or field names an optional import's key: move it into a `.lam` collection |
 | `` `…` names another resource when the optional imports differ `` | a Lamlet collection gives one id two resources: give each its own id |

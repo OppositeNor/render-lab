@@ -111,7 +111,7 @@ pub type FeaturesFn = fn() -> &'static [&'static dyn crate::feature::Feature];
 /// resolved from the loader's handles before any handle is registered, and
 /// the first that fails refuses the negotiation with its reason. Then
 /// `optional imports [C, D]` names the `Import` statics of its optional
-/// imports (`optional-import`): each is resolved when the loader hands that
+/// imports (`[import]`'s `optional`): each is resolved when the loader hands that
 /// package's library, and stays empty otherwise (`Import::try_get`). Then
 /// `optional ["name", …]` names the dependencies and optional imports it can
 /// do without when they are missing; it waits for any other that is missing.

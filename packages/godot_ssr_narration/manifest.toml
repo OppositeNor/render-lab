@@ -5,8 +5,10 @@
 name = "godot_ssr_narration"
 author = "OppositeNor"
 license = "MIT"
-import = ["godot_ssr"]
 export = []
+
+[import]
+required = ["godot_ssr"]
 
 [[provides]]
 type = "resource"

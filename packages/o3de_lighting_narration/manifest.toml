@@ -5,8 +5,10 @@
 name = "o3de_lighting_narration"
 author = "OppositeNor"
 license = "MIT"
-import = ["o3de_lighting"]
 export = []
+
+[import]
+required = ["o3de_lighting"]
 
 [[provides]]
 type = "resource"

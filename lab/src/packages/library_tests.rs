@@ -8,7 +8,12 @@ use crate::plugin::abi::{RL_OK, RlBuffer, RlStatus};
 /// A packages directory with the exporter and an importer that negotiates
 /// with `negotiate`, each package's `lib/` linking to the example's library.
 fn directory(test: &str, negotiate: &str) -> PathBuf {
-    packages_with(test, negotiate, "import = [\"abi_exporter\"]", true)
+    packages_with(
+        test,
+        negotiate,
+        "import.required = [\"abi_exporter\"]",
+        true,
+    )
 }
 
 /// A packages directory with an importer that negotiates with `negotiate`, its manifest naming the exporter with
@@ -17,7 +22,11 @@ fn packages_with(test: &str, negotiate: &str, naming: &str, exporter: bool) -> P
     let dir = std::env::temp_dir().join(format!("render-lab-abi-{test}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     let both = [
-        ("abi_exporter", "import = []", "abi_exporter_negotiate"),
+        (
+            "abi_exporter",
+            "import.required = []",
+            "abi_exporter_negotiate",
+        ),
         ("abi_importer", naming, negotiate),
     ];
     for (name, import, symbol) in both.into_iter().skip(usize::from(!exporter)) {
@@ -117,7 +126,7 @@ fn another_signature_refuses_the_importer() {
 fn an_optional_import_resolves_only_when_its_library_is_handed() {
     type OptionalFn = unsafe extern "C" fn(*mut i32, *mut RlBuffer) -> RlStatus;
     // One test, in order: the importer's statics are shared by every load of its library.
-    let naming = "import = []\noptional-import = [\"abi_exporter\"]";
+    let naming = "import.required = []\nimport.optional = [\"abi_exporter\"]";
     let resolved = |exporter: bool| {
         let dir = packages_with(
             "optional",

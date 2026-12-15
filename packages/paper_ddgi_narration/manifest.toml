@@ -5,8 +5,10 @@
 name = "paper_ddgi_narration"
 author = "OppositeNor"
 license = "MIT"
-import = ["paper_ddgi"]
 export = []
+
+[import]
+required = ["paper_ddgi"]
 
 [[provides]]
 type = "resource"
