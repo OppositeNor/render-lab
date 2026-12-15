@@ -8,7 +8,10 @@ use std::os::windows::io::AsRawHandle;
 use std::os::windows::process::CommandExt;
 use std::process::{Child, Command};
 use std::time::{Duration, Instant};
-use windows_sys::Win32::Foundation::{CloseHandle, ERROR_MORE_DATA, HANDLE, INVALID_HANDLE_VALUE};
+use windows_sys::Win32::Foundation::{
+    CloseHandle, ERROR_ACCESS_DENIED, ERROR_MORE_DATA, GetLastError, HANDLE, INVALID_HANDLE_VALUE,
+    WAIT_FAILED, WAIT_TIMEOUT,
+};
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
 };
@@ -326,18 +329,24 @@ pub fn exited(child: &mut Child) -> io::Result<bool> {
 }
 
 pub fn process_alive(pid: u32) -> bool {
-    use windows_sys::Win32::Foundation::STILL_ACTIVE;
-    use windows_sys::Win32::System::Threading::GetExitCodeProcess;
+    use windows_sys::Win32::System::Threading::WaitForSingleObject;
     // SAFETY: opening a process by id takes no pointers; the handle is closed below.
-    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    let process = unsafe {
+        OpenProcess(
+            PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION,
+            0,
+            pid,
+        )
+    };
     if process.is_null() {
-        return false;
+        // A process we may not open is still there; the kernel only hides it.
+        return unsafe { GetLastError() } == ERROR_ACCESS_DENIED;
     }
-    let mut code = 0u32;
-    // SAFETY: `process` is live and `code` receives its exit code.
-    let got = unsafe { GetExitCodeProcess(process, &mut code) };
+    // SAFETY: `process` was opened with SYNCHRONIZE and is live until closed below.
+    let waited = unsafe { WaitForSingleObject(process, 0) };
     unsafe { CloseHandle(process) };
-    got != 0 && code == STILL_ACTIVE as u32
+    // Only a signalled process is known to have ended; a failed wait is treated as alive.
+    waited == WAIT_TIMEOUT || waited == WAIT_FAILED
 }
 
 pub fn no_console(command: &mut Command) {
@@ -450,6 +459,18 @@ mod tests {
         assert!(
             all_exited(processes),
             "the whole tree, past one wait, has exited when the kill returns"
+        );
+    }
+
+    #[test]
+    fn an_exit_code_of_still_active_is_not_a_running_process() {
+        let (mut child, tree) = a_tree("exit 259");
+        let pid = child.id();
+        child.wait().expect("the child exits");
+        drop(tree);
+        assert!(
+            !process_alive(pid),
+            "exit code 259 is not a running process"
         );
     }
 }

@@ -172,7 +172,9 @@ impl Dispatch for Lab {
             investigation.path()
         );
         if let Ok(app) = host.app() {
-            self.animations.tick(app, &id, std::time::Instant::now());
+            let instance = app.demo_instance();
+            self.animations
+                .tick(app, &id, instance, std::time::Instant::now());
         }
     }
 

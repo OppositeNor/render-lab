@@ -13,7 +13,7 @@ pub mod tag;
 #[cfg(test)]
 mod tests;
 
-use crate::platform::endpoint::{self, Connection, EndpointName, Listener};
+use crate::platform::endpoint::{Connection, EndpointName, Listener};
 use crate::rpc::host::HostKind;
 use crate::rpc::hub::ConnId;
 use std::collections::BTreeMap;
@@ -47,6 +47,10 @@ const STOP_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 /// The most lines a client's writer holds; a client that lets more wait is not reading, and is let go.
 const QUEUED_LINES: usize = 256;
 
+/// How long the accept thread, or a sender waiting for room in the inbound queue, waits before checking whether the
+/// service is stopping.
+const ACCEPT_WAIT: std::time::Duration = std::time::Duration::from_millis(2);
+
 /// What a client's writer does next: write a line, or close the connection after the lines before.
 enum Out {
     Line(String),
@@ -68,6 +72,8 @@ pub struct Service {
     name: EndpointName,
     discovery: Option<PathBuf>,
     stopping: Arc<AtomicBool>,
+    /// Bumped by every `drop_all`: a client accepted while it ran is closed rather than announced.
+    epoch: Arc<AtomicU64>,
     connections: Connections,
     accept: Option<JoinHandle<()>>,
 }
@@ -95,17 +101,22 @@ impl Service {
         sink: SyncSender<(ConnId, Event)>,
     ) -> std::io::Result<Service> {
         let listener = Listener::bind(&name)?;
+        // `accept` returns `WouldBlock` when no client waits: the accept thread polls, so stopping never depends on
+        // a client arriving to wake it.
+        listener.set_nonblocking_accept(true)?;
         let discovery = match discovery {
             Some((dir, entry)) => Some(discovery::write_in(dir, entry)?),
             None => None,
         };
         let stopping = Arc::new(AtomicBool::new(false));
+        let epoch = Arc::new(AtomicU64::new(0));
         let connections: Connections = Arc::default();
         let accept = {
-            let (stopping, connections) = (stopping.clone(), connections.clone());
+            let (stopping, connections, epoch) =
+                (stopping.clone(), connections.clone(), epoch.clone());
             std::thread::Builder::new()
                 .name("render-lab-remote-accept".into())
-                .spawn(move || accept_loop(listener, stopping, connections, sink))
+                .spawn(move || accept_loop(listener, stopping, connections, epoch, sink))
         };
         // A service that cannot accept does not stay advertised.
         let accept = match accept {
@@ -121,6 +132,7 @@ impl Service {
             name,
             discovery,
             stopping,
+            epoch,
             connections,
             accept: Some(accept),
         })
@@ -167,7 +179,10 @@ impl Service {
 
     /// Closes every client's connection; the endpoint keeps listening.
     pub fn drop_all(&self) {
-        for client in lock(&self.connections).values() {
+        let connections = lock(&self.connections);
+        // Bumped under the lock an accept takes to insert: a client accepted now is seen as dropped.
+        self.epoch.fetch_add(1, Ordering::SeqCst);
+        for client in connections.values() {
             client.connection.close();
         }
     }
@@ -186,23 +201,10 @@ impl Service {
         if let Some(path) = self.discovery.take() {
             let _ = std::fs::remove_file(path);
         }
-        // The accept thread waits in `accept`: a connection of our own (from a thread, in case connecting
-        // waits) wakes it to see `stopping`.
-        let name = self.name.clone();
-        let _ = std::thread::Builder::new()
-            .name("render-lab-remote-wake".into())
-            .spawn(move || {
-                if let Ok(waker) = endpoint::connect(&name) {
-                    waker.close();
-                }
-            });
+        // The accept thread polls with a short wait and sees `stopping`: joining it releases the listener before
+        // `stop` returns, so the same name can be listened on again at once.
         if let Some(accept) = self.accept.take() {
-            wait_for(|| accept.is_finished());
-            if accept.is_finished() {
-                let _ = accept.join();
-            } else {
-                log::warn!("remote: the accept thread did not stop; it is left behind");
-            }
+            let _ = accept.join();
         }
         // Every client, those accepted while stopping too, is closed after its queued lines.
         for conn in self.ids() {
@@ -236,17 +238,31 @@ fn accept_loop(
     listener: Listener,
     stopping: Arc<AtomicBool>,
     connections: Connections,
+    epoch: Arc<AtomicU64>,
     sink: SyncSender<(ConnId, Event)>,
 ) {
     static NEXT: AtomicU64 = AtomicU64::new(1);
     loop {
-        let accepted = listener.accept();
         if stopping.load(Ordering::SeqCst) {
             return;
         }
-        let Ok(connection) = accepted else {
-            continue;
+        let before = epoch.load(Ordering::SeqCst);
+        let connection = match listener.accept() {
+            Ok(connection) => connection,
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                std::thread::sleep(ACCEPT_WAIT);
+                continue;
+            }
+            Err(e) => {
+                log::debug!("remote: accept: {e}");
+                std::thread::sleep(ACCEPT_WAIT);
+                continue;
+            }
         };
+        if stopping.load(Ordering::SeqCst) {
+            connection.close();
+            return;
+        }
         // Another user's client is closed at once, whatever the socket's permissions let through.
         if !connection.peer().is_ok_and(|peer| peer.same_user) {
             log::warn!("remote: refused a connection from another user");
@@ -271,25 +287,40 @@ fn accept_loop(
             out,
         };
         lock(&connections).insert(conn, client);
-        if sink.send((conn, Event::Opened)).is_err() {
+        // Disconnect-all ran while this client was being accepted: close it without announcing it.
+        if epoch.load(Ordering::SeqCst) != before {
+            lock(&connections).remove(&conn);
+            connection.close();
+            continue;
+        }
+        if !send_event(&sink, &stopping, (conn, Event::Opened)) {
             // No one polls any more: the client is let go.
             lock(&connections).remove(&conn);
             connection.close();
             return;
         }
+        // Disconnect-all ran after the `Opened` was queued: tell the poller at once, and start no reader that
+        // could queue a call for a client that has already been disconnected.
+        if epoch.load(Ordering::SeqCst) != before {
+            lock(&connections).remove(&conn);
+            connection.close();
+            let _ = send_event(&sink, &stopping, (conn, Event::Closed));
+            continue;
+        }
         let reader = {
             let (connection, connections, sink) =
                 (connection.clone(), connections.clone(), sink.clone());
+            let stopping = stopping.clone();
             std::thread::Builder::new()
                 .name(format!("render-lab-remote-{}", conn.0))
-                .spawn(move || read_loop(conn, connection, connections, sink))
+                .spawn(move || read_loop(conn, connection, connections, sink, stopping))
         };
         // Without a reader nothing would notice it leave: it is closed and its registration undone.
         if reader.is_err() {
             log::warn!("remote: could not start a connection's reader");
             lock(&connections).remove(&conn);
             connection.close();
-            let _ = sink.send((conn, Event::Closed));
+            let _ = send_event(&sink, &stopping, (conn, Event::Closed));
         }
     }
 }
@@ -318,6 +349,7 @@ fn read_loop(
     connection: Connection,
     connections: Connections,
     sink: SyncSender<(ConnId, Event)>,
+    stopping: Arc<AtomicBool>,
 ) {
     let mut reader = BufReader::new(connection.clone());
     let mut buffer = Vec::new();
@@ -335,7 +367,7 @@ fn read_loop(
                 let line = String::from_utf8_lossy(&buffer)
                     .trim_end_matches(['\r', '\n'])
                     .to_string();
-                if sink.send((conn, Event::Line(line))).is_err() {
+                if !send_event(&sink, &stopping, (conn, Event::Line(line))) {
                     break;
                 }
             }
@@ -343,5 +375,27 @@ fn read_loop(
     }
     lock(&connections).remove(&conn);
     connection.close();
-    let _ = sink.send((conn, Event::Closed));
+    let _ = send_event(&sink, &stopping, (conn, Event::Closed));
+}
+
+/// Hands `event` to the poller, waiting while the inbound queue is full; false once the service is stopping or no
+/// one polls any more. A full queue never holds up stopping.
+fn send_event(
+    sink: &SyncSender<(ConnId, Event)>,
+    stopping: &AtomicBool,
+    mut event: (ConnId, Event),
+) -> bool {
+    loop {
+        if stopping.load(Ordering::SeqCst) {
+            return false;
+        }
+        match sink.try_send(event) {
+            Ok(()) => return true,
+            Err(TrySendError::Full(returned)) => {
+                event = returned;
+                std::thread::sleep(ACCEPT_WAIT);
+            }
+            Err(TrySendError::Disconnected(_)) => return false,
+        }
+    }
 }

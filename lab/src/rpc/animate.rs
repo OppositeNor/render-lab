@@ -141,10 +141,15 @@ pub struct Animation {
     pub id: u64,
     /// The investigation it was started on (`<package>/<path>`): another one's viewer ends it.
     pub investigation: String,
+    /// The demonstration instance it was started on: the same demonstration opened again ends it, as another
+    /// demonstration does.
+    pub instance: u64,
     pub started: Instant,
     pub seconds: f32,
     pub easing: Easing,
     pub track: Track,
+    /// Whether the timeline's playback took the main camera this track wanted.
+    interrupted: bool,
 }
 
 /// The animations running, and how those a call waits for ended.
@@ -166,8 +171,9 @@ impl Animations {
         self.waited.insert(id);
     }
 
-    /// How animation `id` ended, once it has: finished, cancelled, replaced, stopped (its viewer went), or moved
-    /// (the user took its camera); once.
+    /// How animation `id` ended, once it has: finished, cancelled, replaced, stopped (its demonstration or viewer
+    /// changed), interrupted (the timeline's playback took its values or main camera), or moved (the user took its
+    /// camera); once.
     pub fn outcome(&mut self, id: u64) -> Option<&'static str> {
         let how = self.ended.remove(&id)?;
         self.waited.remove(&id);
@@ -190,16 +196,20 @@ impl Animations {
     }
 
     /// Starts an animation; its id. A camera animation replaces one of the same camera, a value animation the
-    /// channels another one moves.
+    /// channels another one moves, on the same demonstration instance.
     pub fn start(
         &mut self,
         investigation: String,
+        instance: u64,
         seconds: f32,
         easing: Easing,
         track: Track,
     ) -> u64 {
         self.next += 1;
         for running in &mut self.running {
+            if running.investigation != investigation || running.instance != instance {
+                continue;
+            }
             match (&mut running.track, &track) {
                 (Track::Values(old), Track::Values(new)) => {
                     old.retain(|c| new.iter().all(|n| n.key != c.key));
@@ -223,10 +233,12 @@ impl Animations {
         self.running.push(Animation {
             id: self.next,
             investigation,
+            instance,
             started: Instant::now(),
             seconds: seconds.max(0.0),
             easing,
             track,
+            interrupted: false,
         });
         // An animation left with nothing to move was replaced.
         let mut replaced = Vec::new();
@@ -261,12 +273,47 @@ impl Animations {
         self.end(stopped);
     }
 
-    /// Moves each animation of `investigation` to where it is at `now` on `app`; the others, and the finished,
-    /// end.
-    pub fn tick(&mut self, app: &mut App, investigation: &str, now: Instant) {
+    /// The timeline's playback took the shot on `investigation` and demonstration `instance`: their value tracks end
+    /// interrupted, and their camera tracks let go of their main camera (the playback owns it), ending if their free
+    /// camera was all they had. An animation of another investigation or demonstration ends stopped instead.
+    pub fn playback_started(&mut self, investigation: &str, instance: u64) {
         let mut ended = Vec::new();
         self.running.retain_mut(|animation| {
-            if animation.investigation != investigation {
+            if animation.investigation != investigation || animation.instance != instance {
+                ended.push((animation.id, "stopped"));
+                return false;
+            }
+            match &mut animation.track {
+                Track::Values(_) => {
+                    ended.push((animation.id, "interrupted"));
+                    false
+                }
+                Track::Camera { main, free, .. } => {
+                    if main.is_some() {
+                        *main = None;
+                        animation.interrupted = true;
+                    }
+                    if free.is_none() {
+                        ended.push((animation.id, "interrupted"));
+                        return false;
+                    }
+                    true
+                }
+            }
+        });
+        self.end(ended);
+    }
+
+    /// Moves each animation of `investigation` and demonstration `instance` to where it is at `now` on `app`;
+    /// the others, and the finished, end.
+    pub fn tick(&mut self, app: &mut App, investigation: &str, instance: u64, now: Instant) {
+        // Playback owns the values and the main camera from when it starts, whichever started it.
+        if app.timeline_playing() {
+            self.playback_started(investigation, instance);
+        }
+        let mut ended = Vec::new();
+        self.running.retain_mut(|animation| {
+            if animation.investigation != investigation || animation.instance != instance {
                 ended.push((animation.id, "stopped"));
                 return false;
             }
@@ -304,7 +351,14 @@ impl Animations {
                         *free = None;
                     }
                     if main.is_none() && free.is_none() {
-                        ended.push((animation.id, "moved"));
+                        ended.push((
+                            animation.id,
+                            if animation.interrupted {
+                                "interrupted"
+                            } else {
+                                "moved"
+                            },
+                        ));
                         return false;
                     }
                     if let Some((from, to)) = main {
@@ -319,7 +373,14 @@ impl Animations {
                 }
             }
             if t >= 1.0 {
-                ended.push((animation.id, "finished"));
+                ended.push((
+                    animation.id,
+                    if animation.interrupted {
+                        "interrupted"
+                    } else {
+                        "finished"
+                    },
+                ));
             }
             t < 1.0
         });
@@ -381,12 +442,14 @@ mod tests {
         };
         let first = animations.start(
             "p/a".into(),
+            1,
             1.0,
             Easing::Linear,
             Track::Values(vec![channel("x")]),
         );
         let second = animations.start(
             "p/a".into(),
+            1,
             1.0,
             Easing::Linear,
             Track::Values(vec![channel("x"), channel("y")]),
@@ -408,18 +471,150 @@ mod tests {
                 snaps: false,
             }])
         };
-        let first = animations.start("p/a".into(), 1.0, Easing::Linear, values());
+        let first = animations.start("p/a".into(), 1, 1.0, Easing::Linear, values());
         animations.wait_for(first);
         assert_eq!(animations.outcome(first), None);
-        let second = animations.start("p/a".into(), 1.0, Easing::Linear, values());
+        let second = animations.start("p/a".into(), 1, 1.0, Easing::Linear, values());
         animations.wait_for(second);
         assert_eq!(animations.outcome(first), Some("replaced"));
         animations.cancel(second);
         assert_eq!(animations.outcome(second), Some("cancelled"));
         // An outcome is answered once; one no call waits for is not kept.
         assert_eq!(animations.outcome(second), None);
-        let third = animations.start("p/a".into(), 1.0, Easing::Linear, values());
+        let third = animations.start("p/a".into(), 1, 1.0, Easing::Linear, values());
         animations.cancel(third);
         assert_eq!(animations.outcome(third), None);
+    }
+
+    #[test]
+    fn a_demonstration_opened_again_does_not_take_the_old_ones_channels() {
+        let mut animations = Animations::default();
+        let values = || {
+            Track::Values(vec![Channel {
+                key: "x".into(),
+                from: 0.0,
+                to: 1.0,
+                snaps: false,
+            }])
+        };
+        let first = animations.start("p/a".into(), 1, 1.0, Easing::Linear, values());
+        let second = animations.start("p/a".into(), 2, 1.0, Easing::Linear, values());
+        // The second is a new viewer of the same demonstration: the first keeps its channel.
+        assert_eq!(animations.running.len(), 2);
+        animations.wait_for(first);
+        assert!(animations.cancel(first));
+        assert_eq!(animations.outcome(first), Some("cancelled"));
+        assert!(animations.cancel(second));
+    }
+
+    #[test]
+    fn playback_interrupts_value_tracks_and_the_main_camera_and_keeps_the_free_one() {
+        let mut animations = Animations::default();
+        let values = Track::Values(vec![Channel {
+            key: "x".into(),
+            from: 0.0,
+            to: 1.0,
+            snaps: false,
+        }]);
+        let values = animations.start("p/a".into(), 1, 1.0, Easing::Linear, values);
+        animations.wait_for(values);
+        let main = animations.start(
+            "p/a".into(),
+            1,
+            1.0,
+            Easing::Linear,
+            Track::Camera {
+                main: Some((
+                    Pose::of_main(&OrbitCamera::default()),
+                    Pose::of_main(&OrbitCamera::default()),
+                )),
+                free: None,
+                left_main: OrbitCamera::default(),
+                left_free: FreeCamera::default(),
+            },
+        );
+        animations.wait_for(main);
+        let free = animations.start(
+            "p/a".into(),
+            1,
+            1.0,
+            Easing::Linear,
+            Track::Camera {
+                main: None,
+                free: Some((
+                    Pose::of_free(&FreeCamera::default()),
+                    Pose::of_free(&FreeCamera::default()),
+                )),
+                left_main: OrbitCamera::default(),
+                left_free: FreeCamera::default(),
+            },
+        );
+        animations.wait_for(free);
+        animations.playback_started("p/a", 1);
+        assert_eq!(animations.outcome(values), Some("interrupted"));
+        assert_eq!(animations.outcome(main), Some("interrupted"));
+        assert_eq!(animations.outcome(free), None);
+        assert_eq!(animations.running.len(), 1);
+        assert!(animations.cancel(free));
+    }
+
+    #[test]
+    fn playback_does_not_interrupt_another_demonstrations_animations() {
+        let mut animations = Animations::default();
+        let values = || {
+            Track::Values(vec![Channel {
+                key: "x".into(),
+                from: 0.0,
+                to: 1.0,
+                snaps: false,
+            }])
+        };
+        let earlier = animations.start("p/a".into(), 1, 1.0, Easing::Linear, values());
+        animations.wait_for(earlier);
+        let current = animations.start("p/a".into(), 2, 1.0, Easing::Linear, values());
+        animations.wait_for(current);
+        animations.playback_started("p/a", 2);
+        assert_eq!(animations.outcome(earlier), Some("stopped"));
+        assert_eq!(animations.outcome(current), Some("interrupted"));
+        assert!(animations.running.is_empty());
+    }
+
+    #[test]
+    fn playback_keeps_the_free_camera_of_a_track_that_also_moved_the_main_one() {
+        let mut animations = Animations::default();
+        let both = animations.start(
+            "p/a".into(),
+            1,
+            1.0,
+            Easing::Linear,
+            Track::Camera {
+                main: Some((
+                    Pose::of_main(&OrbitCamera::default()),
+                    Pose::of_main(&OrbitCamera::default()),
+                )),
+                free: Some((
+                    Pose::of_free(&FreeCamera::default()),
+                    Pose::of_free(&FreeCamera::default()),
+                )),
+                left_main: OrbitCamera::default(),
+                left_free: FreeCamera::default(),
+            },
+        );
+        animations.wait_for(both);
+        animations.playback_started("p/a", 1);
+        assert_eq!(animations.outcome(both), None);
+        assert_eq!(animations.running.len(), 1);
+        let animation = &animations.running[0];
+        assert!(animation.interrupted);
+        assert!(matches!(
+            &animation.track,
+            Track::Camera {
+                main: None,
+                free: Some(_),
+                ..
+            }
+        ));
+        assert!(animations.cancel(both));
+        assert_eq!(animations.outcome(both), Some("cancelled"));
     }
 }

@@ -9,9 +9,9 @@ use crate::viewer::App;
 use crate::viewer::session::SessionError;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
-use std::io::Cursor;
-use std::sync::Arc;
+use std::io::{Cursor, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 #[test]
@@ -232,6 +232,30 @@ fn request(id: u64, method: &str) -> String {
     json!({"jsonrpc": "2.0", "id": id, "method": method}).to_string()
 }
 
+/// A writer the test reads after `serve` returns, since `serve` moves its writer into the stdout thread.
+#[derive(Clone, Default)]
+struct SharedOutput(Arc<Mutex<Vec<u8>>>);
+
+impl Write for SharedOutput {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl SharedOutput {
+    fn text(&self) -> String {
+        String::from_utf8(self.0.lock().unwrap_or_else(|e| e.into_inner()).clone()).expect("UTF-8")
+    }
+}
+
 /// The hub's lines, parsed, by connection.
 fn lines_by_conn(hub: &mut Hub) -> Vec<(ConnId, Value)> {
     hub.take_out()
@@ -257,16 +281,16 @@ fn the_loop_answers_requests_and_ignores_notifications() {
         r#"{"jsonrpc":"2.0","id":5,"method":"no.such.method"}"#,
         "\n",
     );
-    let mut output = Vec::new();
+    let output = SharedOutput::default();
     serve(
         Cursor::new(input.as_bytes().to_vec()),
-        &mut output,
+        output.clone(),
         Mock::default(),
         FakeHost::default(),
         |_| Ok(None),
     )
     .expect("the loop");
-    let text = String::from_utf8(output).expect("UTF-8");
+    let text = output.text();
     let lines: Vec<Value> = text
         .lines()
         .map(|line| serde_json::from_str(line).unwrap_or_else(|e| panic!("{line}: {e}")))
@@ -317,18 +341,18 @@ fn the_loop_answers_requests_and_ignores_notifications() {
 
 #[test]
 fn shutdown_runs_when_the_client_leaves() {
-    let mut output = Vec::new();
+    let output = SharedOutput::default();
     let (dispatch, host) = (Mock::default(), FakeHost::default());
     let (dispatch_down, host_down) = (dispatch.shut_down.clone(), host.shut_down.clone());
     serve(
         Cursor::new(Vec::<u8>::new()),
-        &mut output,
+        output.clone(),
         dispatch,
         host,
         |_| Ok(None),
     )
     .expect("the loop");
-    assert!(output.is_empty());
+    assert!(output.text().is_empty());
     assert!(dispatch_down.load(Ordering::SeqCst) && host_down.load(Ordering::SeqCst));
 }
 
@@ -361,6 +385,7 @@ fn two_connections_each_get_only_their_own_answers() {
 #[test]
 fn a_waiting_answer_comes_on_a_later_poll() {
     let (mut hub, mut mock, mut host) = (Hub::new(), Mock::default(), FakeHost::default());
+    hub.open(STDIO);
     hub.push_line(
         STDIO,
         &json!({"jsonrpc": "2.0", "id": 7, "method": "later", "params": {"token": 9}}).to_string(),
@@ -401,6 +426,7 @@ fn a_closed_connections_waiting_answer_is_dropped() {
 #[test]
 fn a_poll_stops_at_its_budget() {
     let (mut hub, mut mock, mut host) = (Hub::new(), Mock::default(), FakeHost::default());
+    hub.open(STDIO);
     for id in 1..=5 {
         hub.push_line(STDIO, &request(id, "slow"));
     }
@@ -447,6 +473,30 @@ fn a_malformed_line_is_answered_on_its_connection_only() {
     assert_eq!(lines.len(), 1);
     assert_eq!(lines[0].0, b);
     assert_eq!(lines[0].1["error"]["code"], code::PARSE);
+}
+
+#[test]
+fn a_buffered_line_does_not_reopen_a_closed_connection() {
+    let (mut hub, mut mock, mut host) = (Hub::new(), Mock::default(), FakeHost::default());
+    let a = ConnId(1);
+    hub.open(a);
+    hub.close(a, &mut mock, &mut host);
+    hub.push_line(a, &request(1, "echo"));
+    hub.poll(&mut mock, &mut host, None);
+    assert!(hub.take_out().is_empty());
+    assert_eq!(hub.connections(), 0);
+}
+
+#[test]
+fn a_buffered_open_does_not_reopen_a_connection_disconnected_first() {
+    let (mut hub, mut mock, mut host) = (Hub::new(), Mock::default(), FakeHost::default());
+    let a = ConnId(1);
+    hub.close(a, &mut mock, &mut host);
+    hub.open(a);
+    hub.push_line(a, &request(1, "echo"));
+    hub.poll(&mut mock, &mut host, None);
+    assert!(hub.take_out().is_empty());
+    assert_eq!(hub.connections(), 0);
 }
 
 #[test]

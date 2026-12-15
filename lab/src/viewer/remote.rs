@@ -14,6 +14,11 @@ impl App {
         self.presented
     }
 
+    /// The demonstration instance on screen: an animation moves only the one it was started on.
+    pub fn demo_instance(&self) -> u64 {
+        self.demo_instance
+    }
+
     /// Whether the scene is still loading (the loading page is shown).
     pub fn is_loading(&self) -> bool {
         self.renderer.is_none()

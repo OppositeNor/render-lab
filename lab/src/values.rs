@@ -712,4 +712,4 @@ pub fn json(entries: &[&Entry]) -> Vec<serde_json::Value> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

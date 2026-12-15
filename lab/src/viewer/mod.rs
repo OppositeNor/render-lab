@@ -46,6 +46,7 @@ use anyhow::Result;
 use glam::Vec2;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalSize;
@@ -76,6 +77,10 @@ const AUDIO_START_DELAY: std::time::Duration = std::time::Duration::from_millis(
 /// How far Left and Right skip on a timeline, and how long the viewport says so.
 const SKIP_SECONDS: i64 = 10;
 const SKIP_NOTICE: std::time::Duration = std::time::Duration::from_millis(900);
+
+/// The next demonstration instance: one per viewer or demonstration opened, so an animation ends when its own is
+/// replaced or opened again.
+static NEXT_DEMO_INSTANCE: AtomicU64 = AtomicU64::new(1);
 
 /// The fly camera (the right button held; its keys are src/bindings.rs's): its speed in metres a second at
 /// first and its range (the wheel changes it while flying), and how much faster Shift moves it.
@@ -172,6 +177,9 @@ pub struct App {
     pub renderer: Option<Renderer>,
     pending: Option<Pending>,
     pub state: ShotState,
+    /// The demonstration instance on screen: an animation started on another (or before the same demonstration was
+    /// opened again) ends when the viewer changes.
+    demo_instance: u64,
     /// The free camera as the user set it (toggled, or moved while on), over
     /// whatever the state or a playing timeline says, until Reset or a
     /// change of mode.
@@ -312,6 +320,7 @@ impl App {
             renderer: None,
             pending: None,
             state,
+            demo_instance: NEXT_DEMO_INSTANCE.fetch_add(1, Ordering::Relaxed),
             free_view: None,
             demo_time: 0.0,
             drift_from: 0.0,

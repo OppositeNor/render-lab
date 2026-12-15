@@ -96,3 +96,34 @@ fn stopping_removes_the_discovery_file() {
     assert!(!path.exists());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn stopping_does_not_wait_for_a_full_inbound_queue() {
+    static NEXT: AtomicU32 = AtomicU32::new(0x100);
+    let n = NEXT.fetch_add(1, Ordering::Relaxed);
+    let name = EndpointName::for_pid(crate::platform::endpoint::tests::test_id(0xC00 | n)).unwrap();
+    // Room for one event only: the second client's `Opened` finds the queue full while no one polls.
+    let (sink, events) = sync_channel(1);
+    let mut service = Service::start_at(name.clone(), None, sink).unwrap();
+    let first = connect(&name).unwrap();
+    assert_eq!(next(&events).1, Event::Opened);
+    let second = connect(&name).unwrap();
+    let waited = std::time::Instant::now();
+    while service.connections() < 2 && waited.elapsed() < Duration::from_secs(5) {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(service.connections(), 2);
+    let stopped = std::time::Instant::now();
+    service.stop();
+    assert!(
+        stopped.elapsed() < Duration::from_secs(1),
+        "stopping took {:?}",
+        stopped.elapsed()
+    );
+    assert!(connect(&name).is_err(), "the stopped listener is gone");
+    drop(first);
+    drop(second);
+    // The listener was released before `stop` returned: the same name can be listened on at once.
+    let mut again = Service::start_at(name, None, sync_channel(1).0).unwrap();
+    again.stop();
+}

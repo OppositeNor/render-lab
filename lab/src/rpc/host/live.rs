@@ -235,7 +235,22 @@ impl Live<'_> {
             self.state.opens.remove(&token);
             return Some(Err(error));
         }
-        let app = self.app.as_deref()?;
+        let Some(app) = self.app.as_deref() else {
+            // An `open` the homepage is still navigating to keeps waiting; one whose viewer went away (the user
+            // left it, or left the new one during its intro) is refused.
+            let navigating = self
+                .state
+                .navigate
+                .as_ref()
+                .is_some_and(|(asked, _)| *asked == token);
+            if navigating {
+                return None;
+            }
+            self.state.opens.remove(&token);
+            return Some(Err(moved_on(
+                "the window was left before the demonstration opened",
+            )));
+        };
         if app.is_loading() {
             return None;
         }
@@ -541,5 +556,51 @@ mod tests {
         host.forget(step);
         assert!(host.state.reads.is_empty());
         assert!(host.state.steps.is_empty());
+    }
+
+    #[test]
+    fn an_open_left_behind_by_the_window_is_refused_but_navigation_still_waits() {
+        let mut state = LiveState::default();
+        let mut host = Live {
+            app: None,
+            state: &mut state,
+        };
+        let investigation = crate::values::tests::test_investigation();
+        let demo = investigation.demos()[0];
+        let token = host.state.token();
+        host.state.opens.insert(
+            token,
+            Wanted {
+                investigation,
+                demo,
+                asked: None,
+                left: true,
+                replaced: false,
+                failed: None,
+            },
+        );
+        // The homepage has not taken the navigation yet: the open keeps waiting for the viewer.
+        host.state.navigate = Some((
+            token,
+            Navigate {
+                investigation,
+                demo,
+            },
+        ));
+        assert!(host.complete(token).is_none());
+        // The viewer opened and the user left it (or left the new one during its intro): the open is refused.
+        host.state.take_navigation();
+        let error = host
+            .complete(token)
+            .expect("an answer")
+            .expect_err("refused");
+        assert_eq!(
+            error
+                .data
+                .as_ref()
+                .and_then(|d| d.get("kind"))
+                .and_then(Value::as_str),
+            Some("moved-on")
+        );
     }
 }

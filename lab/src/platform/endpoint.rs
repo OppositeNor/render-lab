@@ -8,7 +8,9 @@
 //! even where the socket's permissions were bypassed.
 
 use interprocess::local_socket::prelude::*;
-use interprocess::local_socket::{GenericFilePath, ListenerOptions, Stream};
+use interprocess::local_socket::{
+    GenericFilePath, ListenerNonblockingMode, ListenerOptions, Stream,
+};
 use std::io::{self, Read, Write};
 use std::sync::Arc;
 
@@ -25,7 +27,7 @@ pub struct EndpointName(String);
 
 impl EndpointName {
     /// The name of process `pid`'s endpoint: `<runtime dir>/<pid>.sock` (a short folder in the system's temporary
-    /// one when that path is too long for a socket), or `\\.\pipe\render-lab-<user's SID>-<pid>`.
+    /// one when that path is too long for a socket), or `\\.\pipe\render-lab-<user's SID>-<pid>-<nonce>`.
     pub fn for_pid(pid: u32) -> io::Result<EndpointName> {
         imp::name_for_pid(pid).map(EndpointName)
     }
@@ -71,6 +73,16 @@ impl Listener {
     /// Waits for the next client.
     pub fn accept(&self) -> io::Result<Connection> {
         Ok(Connection::new(self.inner.accept()?))
+    }
+
+    /// Makes `accept` return `WouldBlock` when no client is waiting, so a caller can poll and stop promptly.
+    pub fn set_nonblocking_accept(&self, on: bool) -> io::Result<()> {
+        let mode = if on {
+            ListenerNonblockingMode::Accept
+        } else {
+            ListenerNonblockingMode::Neither
+        };
+        self.inner.set_nonblocking(mode)
     }
 
     /// The name it listens on.
@@ -133,7 +145,7 @@ impl Write for Connection {
     }
 
     fn flush(&mut self) -> io::Result<()> {
-        (&*self.stream).flush()
+        imp::flush(&self.stream)
     }
 }
 

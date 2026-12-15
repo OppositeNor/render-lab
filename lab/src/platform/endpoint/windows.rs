@@ -1,10 +1,12 @@
-//! Named pipes: `\\.\pipe\render-lab-<SID>-<pid>`, a security descriptor that grants this user alone (the pipe's
-//! listener refuses remote clients by default), and the peer's user from its process token.
+//! Named pipes: `\\.\pipe\render-lab-<SID>-<pid>-<nonce>`, a security descriptor that grants this user alone (the
+//! pipe's listener refuses remote clients by default), and the peer's user from its process token.
 
 use super::Peer;
 use interprocess::local_socket::{ListenerOptions, PeerCreds, Stream};
 use interprocess::os::windows::local_socket::ListenerOptionsExt;
 use interprocess::os::windows::security_descriptor::SecurityDescriptor;
+use std::collections::hash_map::RandomState;
+use std::hash::{BuildHasher, Hasher};
 use std::io;
 use std::os::windows::io::{AsHandle, AsRawHandle};
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, HLOCAL, LocalFree};
@@ -19,7 +21,12 @@ use windows_sys::Win32::System::Threading::{
 };
 
 pub fn name_for_pid(pid: u32) -> io::Result<String> {
-    Ok(format!(r"\\.\pipe\render-lab-{}-{pid}", my_sid()?))
+    // The nonce keeps another local user from guessing the name and binding it first.
+    let nonce = RandomState::new().build_hasher().finish();
+    Ok(format!(
+        r"\\.\pipe\render-lab-{}-{pid}-{nonce:016x}",
+        my_sid()?
+    ))
 }
 
 /// A pipe needs no folder.
@@ -47,6 +54,14 @@ pub fn peer(creds: &PeerCreds) -> io::Result<Peer> {
         None => false,
     };
     Ok(Peer { pid, same_user })
+}
+
+/// Waits until the client has received what has been written. `local_socket::Stream`'s own `Write::flush` is a
+/// no-op on Windows, and a pipe disconnected with unread data discards it, so a line sent just before `close`
+/// would otherwise be lost.
+pub fn flush(stream: &Stream) -> io::Result<()> {
+    let Stream::NamedPipe(pipe) = stream;
+    pipe.inner().flush()
 }
 
 pub fn close(stream: &Stream) {

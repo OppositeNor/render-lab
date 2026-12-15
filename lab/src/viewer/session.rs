@@ -345,10 +345,12 @@ impl Session {
     /// The scene area, or the named view: a part of the whole frame.
     pub fn read_view(&mut self, name: Option<&str>) -> Result<Image, SessionError> {
         let (app, buffer) = Session::parts(&mut self.app, &self.buffer)?;
+        // The view is checked before the frame is read, so a missing name costs no readback.
+        let rect = view_crop_rect(app, name)?;
         let gpu = self.gpu.as_ref().expect("a GPU");
         let size = self.size;
         let frame = readback::read_rgba(&gpu.device, &gpu.queue, buffer, size);
-        crop_view(app, &frame, size, name)
+        Ok(crop(&frame, size, rect))
     }
 
     /// The inspector's image of `<node>.<resource>` right after `node`: the inspector draws it into its own
@@ -658,18 +660,20 @@ pub fn crop_view(
     size: [u32; 2],
     name: Option<&str>,
 ) -> Result<Image, SessionError> {
+    let rect = view_crop_rect(app, name)?;
+    Ok(crop(frame, size, rect))
+}
+
+/// The part of the frame `name` is: the scene area (`None` or `viewport`), or the named view's rectangle.
+fn view_crop_rect(app: &App, name: Option<&str>) -> Result<[u32; 4], SessionError> {
     let layout = app.renderer().frame_layout();
-    let rect = match name {
-        None | Some("viewport") => {
-            let [x, y, w, h] = layout.viewport_px();
-            [x, y, w, h]
-        }
+    match name {
+        None | Some("viewport") => Ok(layout.viewport_px()),
         Some(name) => view_rect(app, name).ok_or_else(|| SessionError::UnknownView {
             view: name.to_string(),
             known: view_names(app),
-        })?,
-    };
-    Ok(crop(frame, size, rect))
+        }),
+    }
 }
 
 /// Whether `name` is a view of the frame `app` drew last.

@@ -35,7 +35,8 @@ fn config_dir_from(
 
 /// This user's folder for running labs (their endpoints and discovery files), made private when missing:
 /// `$XDG_RUNTIME_DIR/render-lab`; else on macOS `$TMPDIR/render-lab-<uid>` (a per-user temporary folder); else
-/// `$XDG_CACHE_HOME/render-lab/run` or `~/.cache/render-lab/run`; on Windows `%LOCALAPPDATA%\render-lab\run`.
+/// `$XDG_CACHE_HOME/render-lab/run` or `~/.cache/render-lab/run`; on Windows `%LOCALAPPDATA%\render-lab\run`,
+/// else `%USERPROFILE%\AppData\Local\render-lab\run`, else `<temporary folder>\render-lab\run`.
 pub fn runtime_dir() -> io::Result<PathBuf> {
     let var = |name: &str| {
         std::env::var_os(name)
@@ -43,7 +44,13 @@ pub fn runtime_dir() -> io::Result<PathBuf> {
             .filter(|p| p.is_absolute())
     };
     let dir = if cfg!(windows) {
-        var("LOCALAPPDATA").map(|dir| dir.join("render-lab").join("run"))
+        var("LOCALAPPDATA")
+            .or_else(|| var("USERPROFILE").map(|home| home.join("AppData").join("Local")))
+            .or_else(|| {
+                let temp = std::env::temp_dir();
+                temp.is_absolute().then_some(temp)
+            })
+            .map(|dir| dir.join("render-lab").join("run"))
     } else if let Some(runtime) = var("XDG_RUNTIME_DIR") {
         Some(runtime.join("render-lab"))
     } else if cfg!(target_os = "macos") {
@@ -56,7 +63,11 @@ pub fn runtime_dir() -> io::Result<PathBuf> {
     let dir = dir.ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::NotFound,
-            "no folder for running labs (no HOME)",
+            if cfg!(windows) {
+                "no folder for running labs (no LOCALAPPDATA, USERPROFILE, or TEMP)"
+            } else {
+                "no folder for running labs (no HOME)"
+            },
         )
     })?;
     private_dir(&dir)?;

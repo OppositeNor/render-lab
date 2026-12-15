@@ -88,6 +88,28 @@ fn closing_wakes_a_blocked_reader() {
 }
 
 #[test]
+fn a_line_written_before_close_is_delivered() {
+    let (_listener, mut server, client) = connected();
+    let reader = {
+        let client = client.clone();
+        std::thread::spawn(move || {
+            let mut line = String::new();
+            let read = BufReader::new(client).read_line(&mut line);
+            (read, line)
+        })
+    };
+    // The reader is blocked: a line written just before the close must arrive ahead of the disconnect.
+    std::thread::sleep(Duration::from_millis(50));
+    writeln!(server, "last").unwrap();
+    server.flush().unwrap();
+    server.close();
+    let (read, line) = reader.join().unwrap();
+    assert_eq!(read.unwrap(), 5, "the line before the close arrived");
+    assert_eq!(line, "last\n");
+    drop(client);
+}
+
+#[test]
 fn the_peer_is_this_process_and_user() {
     let (_listener, server, _client) = connected();
     let peer = server.peer().expect("the peer");
@@ -141,5 +163,10 @@ fn a_pipe_name_holds_the_user_and_the_process() {
         name.as_str().starts_with(r"\\.\pipe\render-lab-S-1-"),
         "{name}"
     );
-    assert!(name.as_str().ends_with("-42"), "{name}");
+    assert!(name.as_str().contains("-42-"), "{name}");
+    assert_ne!(
+        name,
+        EndpointName::for_pid(42).expect("a name"),
+        "a fresh nonce"
+    );
 }

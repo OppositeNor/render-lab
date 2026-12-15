@@ -60,6 +60,11 @@ pub fn peer(creds: &PeerCreds) -> io::Result<Peer> {
     })
 }
 
+/// Writes are already in the socket; nothing to send.
+pub fn flush(_stream: &Stream) -> io::Result<()> {
+    Ok(())
+}
+
 pub fn close(stream: &Stream) {
     let Stream::UdSocket(socket) = stream;
     let _ = socket.inner().shutdown(std::net::Shutdown::Both);

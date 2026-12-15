@@ -80,6 +80,8 @@ pub struct Hub {
     queue: VecDeque<(ConnId, Call)>,
     waiting: Vec<Waiting>,
     connections: BTreeSet<ConnId>,
+    /// Connections that closed; a buffered `Opened` or line for one of them is ignored.
+    closed: BTreeSet<ConnId>,
     out: Vec<(ConnId, String)>,
     closing: Vec<ConnId>,
 }
@@ -91,13 +93,20 @@ impl Hub {
 
     /// A client connected: broadcast notifications reach it from now on.
     pub fn open(&mut self, conn: ConnId) {
-        self.connections.insert(conn);
+        if !self.closed.contains(&conn) {
+            self.connections.insert(conn);
+        }
     }
 
     /// A client left: its queued calls and waiting answers are dropped; nothing it started is cancelled.
     pub fn close(&mut self, conn: ConnId, dispatch: &mut dyn Dispatch, host: &mut dyn Host) {
+        let was_open = self.connections.remove(&conn);
+        // Closing a connection twice (a disconnect, then its reader's `Closed`) changes nothing.
+        if !was_open && self.closed.contains(&conn) {
+            return;
+        }
+        self.closed.insert(conn);
         dispatch.closed(conn);
-        self.connections.remove(&conn);
         self.closing.retain(|c| *c != conn);
         self.queue.retain(|(c, _)| *c != conn);
         self.waiting.retain(|w| {
@@ -127,7 +136,10 @@ impl Hub {
 
     /// One line from `conn`: a request queued, or a malformed line answered on that connection only.
     pub fn push_line(&mut self, conn: ConnId, line: &str) {
-        self.connections.insert(conn);
+        // A line buffered before its connection's disconnect must not reopen it.
+        if !self.connections.contains(&conn) {
+            return;
+        }
         if line.trim().is_empty() {
             return;
         }

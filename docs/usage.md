@@ -128,8 +128,11 @@ printf '%s\n' \
   at the bottom of the scene area, after the word "Agent"; `values.animate` and `camera.animate` move values or a
   camera from where they are over `seconds` (`easing` smooth or linear; whole numbers, flags, and choices jump at
   the end; a yaw turns the short way; the user's own drag stops a camera animation), answering their id at once or,
-  with `wait`, once they end, with how (`ended`: `finished`, `cancelled`, `replaced` by another, `moved` by your
-  drag, or `stopped` as the viewer left or every agent did); `animate.cancel` stops one; `wait` answers after `frames` drawn (on the window; a
+  with `wait`, once they end, with how (`ended`: `finished`, `cancelled`, `replaced` by another on the same
+  demonstration, `moved` by your drag, `stopped` as the viewer left, the demonstration changed, or every agent
+  did, or `interrupted` as the timeline's playback took its values or main camera; a camera track that moved both
+  cameras reports `interrupted` if its main camera was taken, once its free camera ends or is moved);
+  `values.animate` refuses an empty `values`; `animate.cancel` stops one; `wait` answers after `frames` drawn (on the window; a
   headless session draws only on `step`, and refuses it) or `seconds` passed;
   `ui.open` opens a dock tab, the panel, or the inspector on `<node>.<resource>`; `timeline.play`/`timeline.pause`
   drive a timeline the viewer has loaded.
@@ -154,12 +157,12 @@ camera's opening glide has ended (another investigation goes through the homepag
 `step` waits for the frames the window
 draws, and a `read` of the `frame`, the `viewport`, or a `view:<name>` answers with the next frame drawn (the
 inspector's images, resources, and `image:` targets answer at once); `width`, `height`, and `uiScale` are the window's. An `open`
-that a later one replaced, or whose demonstration the window left for another (you went elsewhere), is refused
-(`moved-on`) rather than left waiting.
+that a later one replaced, whose demonstration the window left for another (you went elsewhere), or whose viewer
+was left before it opened, is refused (`moved-on`) rather than left waiting.
 
 - **Where:** a local socket in the user's runtime folder (`$XDG_RUNTIME_DIR/render-lab/<pid>.sock`, mode 600, in a
   folder of mode 700) or, on Windows, a named pipe only the user's account can open
-  (`\\.\pipe\render-lab-<SID>-<pid>`); nothing listens on the network. A discovery file beside it,
+  (`\\.\pipe\render-lab-<SID>-<pid>-<nonce>`, one nonce per listener); nothing listens on the network. A discovery file beside it,
   `<runtime>/<pid>.json`, names the endpoint, the host, the version, the protocol, the root, and the start time; a
   lab that has ended has its file removed by the next one. A connection from another user is refused.
 - **Names:** an agent on the endpoint first says `hello` with a name of 1 to 32 characters (a name, or alpha, beta,
@@ -175,15 +178,19 @@ that a later one replaced, or whose demonstration the window left for another (y
   for one run. Snapshots and autotests never listen, except the `viewer-remote` snapshot below, which listens for
   its own check whatever the setting or `--remote` says.
 - **Headless:** `render-lab rpc --listen` also serves the endpoint, sharing its one session with stdin, whose end
-  still ends it.
+  still ends it. stdin's answers are written in order by a writer thread, so a parent that stops reading stdout
+  cannot stall agents' replies; lines wait in memory until read, and once stdin ends the process waits about two
+  seconds for the writer to drain them.
 - **Checks:** `home --snapshot … --page viewer-remote` serves an offscreen viewer to a client on the endpoint and
   checks its answers; `python3 tools/rpc_check.py --attach` starts the desktop lab in a window (it needs a display)
   and drives it; with `--headless` it starts it headless instead, as the CI does.
 - **Headless desktop lab:** `render-lab home --window headless` runs the desktop lab with no window and no display:
   nothing is drawn until an agent opens a demonstration, which the viewer then draws offscreen about sixty times a
   second, its calls run between frames as in a window. Only agents drive it; it runs until the process is ended.
-- **While a timeline plays:** it draws its own shot, so a panel or inspector change (`ui.open`) and an edit of the main
-  camera (`camera.set`, `camera.animate`) are refused (`playing`, -32015) until `timeline.pause`; a tab alone opens.
+- **While a timeline plays:** it draws its own shot, so a panel or inspector change (`ui.open`), an edit of the main
+  camera (`camera.set`, `camera.animate`), and a `values.animate` are refused (`playing`, -32015) until
+  `timeline.pause`; a tab alone opens. A value animation started before playback ends `interrupted`, as does a
+  main-camera one; a free-camera animation keeps moving.
 
 ## Narrated videos
 

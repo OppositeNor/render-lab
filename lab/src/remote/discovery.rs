@@ -87,7 +87,11 @@ pub fn write_in(dir: &Path, entry: &Discovered) -> std::io::Result<PathBuf> {
     let path = path_of(dir, entry.pid);
     let partial = dir.join(format!("{}.json.partial", entry.pid));
     std::fs::write(&partial, format!("{:#}\n", entry.json()))?;
-    std::fs::rename(&partial, &path)?;
+    // A failed rename (the old file held open on Windows) must not leave the partial behind.
+    if let Err(e) = std::fs::rename(&partial, &path) {
+        let _ = std::fs::remove_file(&partial);
+        return Err(e);
+    }
     Ok(path)
 }
 
@@ -121,6 +125,20 @@ fn read_in(dir: &Path, alive: impl Fn(u32) -> bool) -> Vec<Discovered> {
 fn clean_in(dir: &Path, alive: impl Fn(u32) -> bool) {
     for (path, entry) in entries(dir) {
         if entry.is_none_or(|entry| !alive(entry.pid)) {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+    // A lab that crashed between writing its partial file and renaming it leaves this behind.
+    for item in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = item.path();
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        let Some(stem) = name.strip_suffix(".json.partial") else {
+            continue;
+        };
+        let pid = stem.parse::<u32>().ok();
+        if pid.is_none_or(|pid| !alive(pid)) {
             let _ = std::fs::remove_file(path);
         }
     }
@@ -195,6 +213,26 @@ mod tests {
         assert!(!dir.join("41.json").exists());
         assert!(!dir.join("43.json").exists());
         assert!(dir.join("42.json").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_dead_labs_partial_file_is_cleaned_and_a_live_one_kept() {
+        let dir = folder("partial");
+        std::fs::write(dir.join("41.json.partial"), "partial").unwrap();
+        std::fs::write(dir.join("42.json.partial"), "partial").unwrap();
+        clean_in(&dir, |pid| pid == 42);
+        assert!(!dir.join("41.json.partial").exists());
+        assert!(dir.join("42.json.partial").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_failed_write_leaves_no_partial_file() {
+        let dir = folder("failed-write");
+        std::fs::create_dir(dir.join("41.json")).unwrap();
+        assert!(write_in(&dir, &entry(41)).is_err());
+        assert!(!dir.join("41.json.partial").exists());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

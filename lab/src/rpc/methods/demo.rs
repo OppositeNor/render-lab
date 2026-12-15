@@ -107,7 +107,18 @@ pub(super) fn values_animate_handler(
     let (seconds, easing, wait) = timing(map)?;
     let investigation = investigation_id(cx)?;
     let resolved = viewer_session::resolve_values(values).map_err(session_error)?;
+    if resolved.is_empty() {
+        return Err(RpcError::invalid_params(
+            "`values` must name at least one value",
+            "missing-parameter",
+        ));
+    }
     let app = cx.host.app().map_err(session_error)?;
+    // A playing timeline owns the shot's values: moving them would not show.
+    if app.timeline_playing() {
+        return Err(session_error(SessionError::Playing { what: "the values" }));
+    }
+    let instance = app.demo_instance();
     // Each channel moves from what it is now; a whole number, flag, or choice jumps at the end.
     let channels = resolved
         .into_iter()
@@ -128,10 +139,13 @@ pub(super) fn values_animate_handler(
             }
         })
         .collect();
-    let id = cx
-        .lab
-        .animations
-        .start(investigation, seconds, easing, Track::Values(channels));
+    let id = cx.lab.animations.start(
+        investigation,
+        instance,
+        seconds,
+        easing,
+        Track::Values(channels),
+    );
     Ok(started(cx, id, wait))
 }
 
@@ -165,6 +179,7 @@ pub(super) fn camera_animate_handler(
             what: "the main camera",
         }));
     }
+    let instance = app.demo_instance();
     let (to_main, to_free) =
         viewer_session::camera_targets(app, main, free).map_err(session_error)?;
     // Each camera starts from what the window shows, and is let go if the user moves it before the first step.
@@ -178,7 +193,7 @@ pub(super) fn camera_animate_handler(
     let id = cx
         .lab
         .animations
-        .start(investigation, seconds, easing, track);
+        .start(investigation, instance, seconds, easing, track);
     Ok(started(cx, id, wait))
 }
 
@@ -309,10 +324,16 @@ pub(super) fn timeline_play_handler(
 ) -> Result<Reply, RpcError> {
     let map = params_object(params, &["from"])?;
     let from = bounded_f32(map, "from", 0.0, LATEST_FROM)?;
+    let investigation = investigation_id(cx)?;
     let app = cx.host.app().map_err(session_error)?;
-    if !app.play_timeline(from) {
+    let played = app.play_timeline(from);
+    if !played {
         return Err(no_timeline());
     }
+    let instance = app.demo_instance();
+    // Playback now owns the values and the main camera: those tracks end instead of reporting a target they
+    // cannot apply.
+    cx.lab.animations.playback_started(&investigation, instance);
     Ok(Reply::Now(json!({"playing": true})))
 }
 
@@ -378,7 +399,7 @@ pub(super) fn values_animate_params() -> Value {
     let mut properties = timing_schema();
     properties.insert(
         "values".into(),
-        json!({"type": "object", "description": "the values to move to, by key, as `values.set` takes them"}),
+        json!({"type": "object", "minProperties": 1, "description": "the values to move to, by key, as `values.set` takes them"}),
     );
     json!({"type": "object", "properties": properties, "required": ["values", "seconds"], "additionalProperties": false})
 }
