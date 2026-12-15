@@ -30,11 +30,7 @@ fn prefix(manifest_dir: &Path) -> PathBuf {
 /// `program` among the environment's binaries: Windows keeps them in
 /// `Library/bin` under their `.exe` names, the other platforms in `bin`.
 fn in_environment(program: &str) -> PathBuf {
-    if cfg!(windows) {
-        Path::new("Library/bin").join(format!("{program}.exe"))
-    } else {
-        Path::new("bin").join(program)
-    }
+    crate::platform::dirs::environment_binary(program)
 }
 
 /// The program to start: `explicit` when set, else the environment's own, else

@@ -4,6 +4,7 @@
 //! job's result.
 
 use super::protocol;
+use crate::platform::process::{Tree, exited};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -99,57 +100,6 @@ impl Status {
     }
 }
 
-/// The child's process tree: its group on Unix; on Windows a job object with kill-on-close, so grandchildren end
-/// with it too. `attach` after spawn can miss a grandchild started in the first instant; the CLI's jobs start
-/// their own work after parsing their arguments.
-struct Tree {
-    #[cfg(windows)]
-    job: Option<windows_sys::Win32::Foundation::HANDLE>,
-}
-
-impl Tree {
-    fn attach(child: &Child) -> Tree {
-        #[cfg(unix)]
-        {
-            let _ = child;
-            Tree {}
-        }
-        #[cfg(windows)]
-        {
-            Tree {
-                job: attach_job(child),
-            }
-        }
-    }
-
-    /// Ends the child and what it started, and reaps it.
-    fn kill(&self, child: &mut Child) {
-        #[cfg(unix)]
-        {
-            let _ = unsafe { libc::killpg(child.id() as i32, libc::SIGKILL) };
-        }
-        #[cfg(windows)]
-        if let Some(job) = self.job {
-            let _ = unsafe { windows_sys::Win32::System::JobObjects::TerminateJobObject(job, 1) };
-        }
-        let _ = child.kill();
-        let _ = child.wait();
-    }
-}
-
-// The job object handle is used from the job's own thread (and only there), like the child it ends.
-#[cfg(windows)]
-unsafe impl Send for Tree {}
-
-#[cfg(windows)]
-impl Drop for Tree {
-    fn drop(&mut self) {
-        if let Some(job) = self.job.take() {
-            let _ = unsafe { windows_sys::Win32::Foundation::CloseHandle(job) };
-        }
-    }
-}
-
 /// The child and its tree, owned by the job: dropping it before the job ends it (a worker that could not start)
 /// kills and reaps them, so no child outlives a job that cannot report it.
 struct Running {
@@ -171,37 +121,6 @@ impl Running {
 impl Drop for Running {
     fn drop(&mut self) {
         self.end();
-    }
-}
-
-#[cfg(windows)]
-fn attach_job(child: &Child) -> Option<windows_sys::Win32::Foundation::HANDLE> {
-    use std::os::windows::io::AsRawHandle;
-    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
-    use windows_sys::Win32::System::JobObjects::{
-        AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
-        SetInformationJobObject,
-    };
-    // SAFETY: an unnamed job, and the structures below are fully initialized for the class asked for.
-    unsafe {
-        let job: HANDLE = CreateJobObjectW(std::ptr::null(), std::ptr::null());
-        if job.is_null() {
-            return None;
-        }
-        let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
-        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-        let set = SetInformationJobObject(
-            job,
-            JobObjectExtendedLimitInformation,
-            std::ptr::addr_of!(limits).cast(),
-            std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
-        );
-        if set == 0 || AssignProcessToJobObject(job, child.as_raw_handle() as HANDLE) == 0 {
-            let _ = CloseHandle(job);
-            return None;
-        }
-        Some(job)
     }
 }
 
@@ -270,22 +189,9 @@ impl Jobs {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        // Its own process group (Unix), or windowless (Windows, through a job object below), so cancelling stops
-        // what it starts too.
-        #[cfg(unix)]
-        {
-            use std::os::unix::process::CommandExt;
-            command.process_group(0);
-        }
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            command.creation_flags(0x0800_0000);
-        }
-        let mut child = command
-            .spawn()
-            .map_err(|e| format!("start {}: {e}", program.display()))?;
-        let tree = Tree::attach(&child);
+        // A tree of its own (`platform::process`), so cancelling stops what it starts too.
+        let (mut child, tree) =
+            Tree::spawn(&mut command).map_err(|e| format!("start {}: {e}", program.display()))?;
         let stdout = child.stdout.take().expect("a piped stdout");
         let stderr = child.stderr.take().expect("a piped stderr");
         let mut running = Running {
@@ -468,27 +374,6 @@ fn wait(running: &mut Running, job: &Shared) {
         }
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
-}
-
-/// Whether the child has exited, leaving it unreaped (Unix), so its pid, and so its process group's id, stays its
-/// own until `Running::end` has killed the group.
-#[cfg(unix)]
-fn exited(child: &mut Child) -> std::io::Result<bool> {
-    // SAFETY: a zeroed siginfo_t is valid; waitid fills it, and leaves si_pid 0 while the child still runs.
-    unsafe {
-        let mut info: libc::siginfo_t = std::mem::zeroed();
-        let flags = libc::WEXITED | libc::WNOHANG | libc::WNOWAIT;
-        if libc::waitid(libc::P_PID, child.id() as libc::id_t, &mut info, flags) != 0 {
-            return Err(std::io::Error::last_os_error());
-        }
-        Ok(info.si_pid() != 0)
-    }
-}
-
-/// Whether the child has exited (Windows: the job object, not a pid, names its tree).
-#[cfg(windows)]
-fn exited(child: &mut Child) -> std::io::Result<bool> {
-    child.try_wait().map(|status| status.is_some())
 }
 
 /// The child's last words: its state, and the files it wrote (the self-test's report, the experiment's results).

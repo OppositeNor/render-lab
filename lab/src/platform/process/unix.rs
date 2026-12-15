@@ -1,0 +1,34 @@
+//! Unix process trees: the child leads a process group of its own, and the group is killed.
+
+use std::io;
+use std::os::unix::process::CommandExt;
+use std::process::{Child, Command};
+
+pub struct Tree;
+
+impl Tree {
+    pub fn spawn(command: &mut Command) -> io::Result<(Child, Tree)> {
+        command.process_group(0);
+        Ok((command.spawn()?, Tree))
+    }
+
+    pub fn kill(&self, child: &Child) {
+        // SAFETY: `killpg` takes no pointers; the group's id is the child's pid, which stays its own while the
+        // child is unreaped.
+        let _ = unsafe { libc::killpg(child.id() as i32, libc::SIGKILL) };
+    }
+}
+
+pub fn exited(child: &mut Child) -> io::Result<bool> {
+    // SAFETY: a zeroed siginfo_t is valid; waitid fills it, and leaves si_pid 0 while the child still runs.
+    unsafe {
+        let mut info: libc::siginfo_t = std::mem::zeroed();
+        let flags = libc::WEXITED | libc::WNOHANG | libc::WNOWAIT;
+        if libc::waitid(libc::P_PID, child.id() as libc::id_t, &mut info, flags) != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(info.si_pid() != 0)
+    }
+}
+
+pub fn no_console(_command: &mut Command) {}

@@ -69,6 +69,7 @@ pub mod paint;
 pub mod palette;
 pub mod pipeline;
 pub mod pipelines;
+pub mod platform;
 pub mod plugin;
 pub mod popup;
 pub mod program;

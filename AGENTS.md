@@ -44,6 +44,10 @@ present, read every `AGENTS.md` inside them before working on anything else.** I
   must produce no warnings, and so must each local package's own workspace, built after it
   (`cargo build --release --locked --offline --manifest-path packages/<name>/Cargo.toml`); the public part alone (the
   files `git` would publish, plus `vendor/`) must also build without warnings.
+- **Platform-specific code lives in `lab/src/platform/`** (the settings folder, the local clock, file locks, process
+  trees, the remote endpoint and its peer check). The rest of the lab uses its portable API and has no `cfg(unix)`,
+  `cfg(windows)` or `cfg(target_os)` of its own; the exceptions are wgpu's backend features in `Cargo.toml` and tests
+  of platform behaviour.
 - Make the smallest change that solves the problem; do not refactor unrelated code. Do not modify `vendor/`.
 - Shaders are WGSL; do not introduce Slang or SPIR-V passthrough.
 - Content is in packages: each source package a directory of `packages/` with a `manifest.toml` (name, author, license, `import`,
