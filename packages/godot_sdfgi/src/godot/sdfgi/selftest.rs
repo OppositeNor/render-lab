@@ -10,7 +10,7 @@ use super::voxels;
 use super::{light, probes, screen, sim};
 use anyhow::Result;
 use glam::{IVec3, Vec3};
-use lab::utility::selftest::{Report, request, still_timeline};
+use lab::utility::selftest::{Report, check_beats, request, still_timeline};
 use serde_json::{Value, json};
 mod gpu;
 use gpu::*;

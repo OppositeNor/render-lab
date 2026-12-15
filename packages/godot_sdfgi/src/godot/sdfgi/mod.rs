@@ -28,8 +28,6 @@ pub mod values;
 pub mod voxels;
 
 use crate::godot::sdfgi::text::tr;
-use glam::Vec2;
-use lab::camera::Projector;
 use lab::controls::Dock;
 use lab::demo::Demos;
 use lab::frame::{FrameContent, Statics};
@@ -296,18 +294,6 @@ impl Investigation for Sdfgi {
 
     fn dock(&self, dock: &mut Dock, ui: &mut egui::Ui) {
         controls::parameters(dock, ui);
-    }
-
-    fn click(
-        &self,
-        _shown: &ShotState,
-        _state: &mut ShotState,
-        _content: &FrameContent,
-        _statics: &Statics,
-        _projector: &Projector,
-        _pixel: Vec2,
-    ) -> bool {
-        false
     }
 
     fn selftest(&self, options: &SelftestOptions) -> anyhow::Result<bool> {

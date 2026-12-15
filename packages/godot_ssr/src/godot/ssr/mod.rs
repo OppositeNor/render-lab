@@ -25,8 +25,6 @@ pub mod trace;
 pub mod values;
 
 use crate::godot::ssr::text::tr;
-use glam::Vec2;
-use lab::camera::Projector;
 use lab::controls::Dock;
 use lab::demo::Demos;
 use lab::frame::{FrameContent, Statics};
@@ -153,20 +151,6 @@ impl Investigation for Ssr {
         } else {
             self.demo_scene(state.demo)
         }
-    }
-
-    /// A click on the scene is its script's (script/logic.lam `scene`: in the trace demonstration, the
-    /// half-resolution pixel under it).
-    fn click(
-        &self,
-        _shown: &ShotState,
-        _state: &mut ShotState,
-        _content: &FrameContent,
-        _statics: &Statics,
-        _projector: &Projector,
-        _pixel: Vec2,
-    ) -> bool {
-        false
     }
 
     /// The fade's ceiling the narration says (chapter 5, the summary): with the default fades, the most the

@@ -34,8 +34,6 @@ pub mod transmission;
 pub mod values;
 
 use crate::o3de::lighting::text::tr;
-use glam::Vec2;
-use lab::camera::Projector;
 use lab::controls::Dock;
 use lab::demo::Demos;
 use lab::frame::{FrameContent, Statics};
@@ -202,19 +200,6 @@ impl Investigation for Lighting {
 
     fn dock(&self, dock: &mut Dock, ui: &mut egui::Ui) {
         controls::parameters(dock, ui);
-    }
-
-    /// A click on the scene is its script's (script/picks.lam, `scene`): the lab runs that first.
-    fn click(
-        &self,
-        _shown: &ShotState,
-        _state: &mut ShotState,
-        _content: &FrameContent,
-        _statics: &Statics,
-        _projector: &Projector,
-        _pixel: Vec2,
-    ) -> bool {
-        false
     }
 
     /// What its scripts read from its code (script.rs).

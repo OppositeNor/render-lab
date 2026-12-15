@@ -25,22 +25,12 @@ impl Renderer {
             .iter()
             .find(|s| std::ptr::eq(s.source, source))?;
         let handle = shading.program_handle(name)?;
-        let device = &self.gpu.device;
         match &handle {
             crate::program::ProgramHandle::Buffer(buffers) => {
-                // A buffer is copied into one the CPU can map, and read whole.
+                // A buffer is read whole (`read_buffer` copies it into one the CPU can map).
                 let b = buffers.get(index as usize)?;
-                let readback = device.create_buffer(&wgpu::BufferDescriptor {
-                    label: Some("program readback"),
-                    size: b.size(),
-                    usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC,
-                    mapped_at_creation: false,
-                });
-                let mut encoder = device.create_command_encoder(&Default::default());
-                encoder.copy_buffer_to_buffer(b, 0, &readback, 0, b.size());
-                self.gpu.queue.submit([encoder.finish()]);
                 Some((
-                    read_buffer(device, &self.gpu.queue, &readback, 0, b.size()),
+                    read_buffer(&self.gpu.device, &self.gpu.queue, b, 0, b.size()),
                     [b.size() as u32, 1, 1],
                 ))
             }
@@ -60,46 +50,10 @@ impl Renderer {
                     layers,
                 ];
                 let texel = texture.format().block_copy_size(None)?;
-                let row = size[0] * texel;
-                let padded = row.div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT)
-                    * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
-                let buffer = device.create_buffer(&wgpu::BufferDescriptor {
-                    label: Some("program readback"),
-                    size: padded as u64 * size[1] as u64 * size[2] as u64,
-                    usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC,
-                    mapped_at_creation: false,
-                });
-                let mut encoder = device.create_command_encoder(&Default::default());
-                encoder.copy_texture_to_buffer(
-                    wgpu::TexelCopyTextureInfo {
-                        texture,
-                        mip_level: mip,
-                        origin: wgpu::Origin3d::ZERO,
-                        aspect: wgpu::TextureAspect::All,
-                    },
-                    wgpu::TexelCopyBufferInfo {
-                        buffer: &buffer,
-                        layout: wgpu::TexelCopyBufferLayout {
-                            offset: 0,
-                            bytes_per_row: Some(padded),
-                            rows_per_image: Some(size[1]),
-                        },
-                    },
-                    wgpu::Extent3d {
-                        width: size[0],
-                        height: size[1],
-                        depth_or_array_layers: size[2],
-                    },
-                );
-                self.gpu.queue.submit([encoder.finish()]);
-                let bytes = read_buffer(device, &self.gpu.queue, &buffer, 0, buffer.size());
-                let mut out = Vec::with_capacity((row * size[1] * size[2]) as usize);
-                for r in 0..(size[1] * size[2]) as usize {
-                    out.extend_from_slice(
-                        &bytes[r * padded as usize..r * padded as usize + row as usize],
-                    );
-                }
-                Some((out, size))
+                Some((
+                    read_texture(&self.gpu, texture, mip, size, texel, "program readback"),
+                    size,
+                ))
             }
         }
     }
@@ -165,45 +119,10 @@ impl Renderer {
             (volume.size[2] >> mip).max(1),
         ];
         let texel = volume.format.block_copy_size(None)?;
-        let row = size[0] * texel;
-        let padded =
-            row.div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
-        let device = &self.gpu.device;
-        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("volume readback"),
-            size: padded as u64 * size[1] as u64 * size[2] as u64,
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC,
-            mapped_at_creation: false,
-        });
-        let mut encoder = device.create_command_encoder(&Default::default());
-        encoder.copy_texture_to_buffer(
-            wgpu::TexelCopyTextureInfo {
-                texture,
-                mip_level: mip,
-                origin: wgpu::Origin3d::ZERO,
-                aspect: wgpu::TextureAspect::All,
-            },
-            wgpu::TexelCopyBufferInfo {
-                buffer: &buffer,
-                layout: wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(padded),
-                    rows_per_image: Some(size[1]),
-                },
-            },
-            wgpu::Extent3d {
-                width: size[0],
-                height: size[1],
-                depth_or_array_layers: size[2],
-            },
-        );
-        self.gpu.queue.submit([encoder.finish()]);
-        let bytes = read_buffer(device, &self.gpu.queue, &buffer, 0, buffer.size());
-        let texels = bytes
-            .chunks(padded as usize)
-            .flat_map(|r| r[..row as usize].iter().copied())
-            .collect();
-        Some((texels, size))
+        Some((
+            read_texture(&self.gpu, texture, mip, size, texel, "volume readback"),
+            size,
+        ))
     }
 
     /// The last frame's image of a view, without the overlay: displayed
@@ -381,5 +300,155 @@ impl Renderer {
             &self.frame,
             [self.width, self.height],
         )
+    }
+}
+
+/// Mip `mip` of `texture`, `size` of it (its depth slices or array layers in `size[2]`) at `texel` bytes a
+/// texel: copied into a buffer the CPU maps, and returned with its rows unpadded.
+fn read_texture(
+    gpu: &Gpu,
+    texture: &wgpu::Texture,
+    mip: u32,
+    size: [u32; 3],
+    texel: u32,
+    label: &str,
+) -> Vec<u8> {
+    let row = size[0] * texel;
+    let padded =
+        row.div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+    let device = &gpu.device;
+    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some(label),
+        size: padded as u64 * size[1] as u64 * size[2] as u64,
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut encoder = device.create_command_encoder(&Default::default());
+    encoder.copy_texture_to_buffer(
+        wgpu::TexelCopyTextureInfo {
+            texture,
+            mip_level: mip,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        wgpu::TexelCopyBufferInfo {
+            buffer: &buffer,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(padded),
+                rows_per_image: Some(size[1]),
+            },
+        },
+        wgpu::Extent3d {
+            width: size[0],
+            height: size[1],
+            depth_or_array_layers: size[2],
+        },
+    );
+    gpu.queue.submit([encoder.finish()]);
+    let bytes = read_buffer(device, &gpu.queue, &buffer, 0, buffer.size());
+    // Each padded row keeps its first `row` bytes.
+    bytes
+        .chunks(padded as usize)
+        .flat_map(|r| r[..row as usize].iter().copied())
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `read_texture` returns a level's texels as they were written, rows unpadded: an odd width, a width
+    /// whose rows need no padding, array layers, and a 3D texture's smaller mip, whose depth shrinks with it.
+    #[test]
+    fn read_texture_unpads_rows_layers_and_mips() {
+        // Only a machine without an adapter skips: a device the adapter refuses fails the test.
+        let gpu = match Gpu::new(crate::gpu::instance(None), None) {
+            Ok(gpu) => gpu,
+            Err(e) if e.downcast_ref::<wgpu::RequestAdapterError>().is_some() => {
+                eprintln!("no GPU adapter: read_texture not checked ({e:#})");
+                return;
+            }
+            Err(e) => panic!("{e:#}"),
+        };
+        let cases = [
+            (
+                wgpu::TextureDimension::D2,
+                [37, 5, 1],
+                wgpu::TextureFormat::R8Unorm,
+                1,
+                0,
+            ),
+            (
+                wgpu::TextureDimension::D2,
+                [64, 3, 1],
+                wgpu::TextureFormat::Rgba8Unorm,
+                1,
+                0,
+            ),
+            (
+                wgpu::TextureDimension::D2,
+                [13, 4, 3],
+                wgpu::TextureFormat::Rgba8Unorm,
+                2,
+                1,
+            ),
+            (
+                wgpu::TextureDimension::D3,
+                [9, 6, 5],
+                wgpu::TextureFormat::R32Float,
+                3,
+                1,
+            ),
+        ];
+        for (dimension, extent, format, mips, mip) in cases {
+            let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("read_texture test"),
+                size: wgpu::Extent3d {
+                    width: extent[0],
+                    height: extent[1],
+                    depth_or_array_layers: extent[2],
+                },
+                mip_level_count: mips,
+                sample_count: 1,
+                dimension,
+                format,
+                usage: wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::COPY_SRC,
+                view_formats: &[],
+            });
+            // The level's size: a 3D texture's depth halves with each mip, an array's layer count does not.
+            let depth = if dimension == wgpu::TextureDimension::D3 {
+                (extent[2] >> mip).max(1)
+            } else {
+                extent[2]
+            };
+            let size = [(extent[0] >> mip).max(1), (extent[1] >> mip).max(1), depth];
+            let texel = format.block_copy_size(None).unwrap();
+            let row = size[0] * texel;
+            let bytes: Vec<u8> = (0..row * size[1] * size[2])
+                .map(|i| (i * 7 % 251) as u8)
+                .collect();
+            gpu.queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &texture,
+                    mip_level: mip,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                &bytes,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(row),
+                    rows_per_image: Some(size[1]),
+                },
+                wgpu::Extent3d {
+                    width: size[0],
+                    height: size[1],
+                    depth_or_array_layers: size[2],
+                },
+            );
+            let read = read_texture(&gpu, &texture, mip, size, texel, "read_texture test");
+            assert!(read == bytes, "{dimension:?} {extent:?} mip {mip}");
+        }
     }
 }

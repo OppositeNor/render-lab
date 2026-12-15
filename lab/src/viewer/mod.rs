@@ -504,8 +504,10 @@ impl App {
 
 /// Open the viewer in its own event loop (`render-lab view`).
 pub fn run(options: ViewerOptions) -> Result<()> {
+    // The viewer is made before the event loop, so an autotest the investigation lacks fails without a window.
+    let app = App::new(options)?;
     let mut event_loop = EventLoop::new()?;
-    run_on(&mut event_loop, options).map(|_| ())
+    run_app(&mut event_loop, app).map(|_| ())
 }
 
 /// Run the viewer on an event loop that may be reused afterwards (the
@@ -515,8 +517,16 @@ pub fn run_on(
     event_loop: &mut EventLoop<()>,
     options: ViewerOptions,
 ) -> Result<(ViewerExit, Volume, crate::config::ViewerLayout)> {
+    run_app(event_loop, App::new(options)?)
+}
+
+/// Runs the viewer `app` on `event_loop` until its window closes: how it was left, and the narration's volume and
+/// the layout it was left with.
+fn run_app(
+    event_loop: &mut EventLoop<()>,
+    mut app: App,
+) -> Result<(ViewerExit, Volume, crate::config::ViewerLayout)> {
     event_loop.set_control_flow(ControlFlow::Poll);
-    let mut app = App::new(options)?;
     event_loop.run_app_on_demand(&mut app)?;
     app.stop_audio();
     if let Some(e) = app.error.take() {

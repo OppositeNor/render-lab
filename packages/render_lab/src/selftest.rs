@@ -1,9 +1,9 @@
 //! What an investigation's selftest (`Investigation::selftest`) is built
 //! from: its report of checks, frames of single states, and test inputs.
 
-use crate::renderer::FrameRequest;
-use crate::shot::{SceneType, ShotState, Timeline};
-use crate::ui::Chrome;
+use crate::renderer::{FrameRequest, Renderer};
+use crate::shot::{PanelMode, SceneType, ShotState, Timeline};
+use crate::ui::{Chrome, MIN_TEXT_PT, UiReport};
 use glam::Vec3;
 use serde_json::{Value, json};
 
@@ -89,6 +89,68 @@ pub fn request_at<'a>(
         history: false,
         wait: true,
     }
+}
+
+/// Whether a frame's text is large enough (`MIN_TEXT_PT`), its labels lie inside the view and apart, and its
+/// listing, readout rows, and formula fit at full size.
+pub fn frame_fits(r: &UiReport) -> bool {
+    !(r.min_text_pt < MIN_TEXT_PT
+        || r.label_overlaps > 0
+        || r.labels_outside > 0
+        || r.code_overflow > 0
+        || r.readout_overflow > 0
+        || r.formula_scale.is_some_and(|s| s < 1.0))
+}
+
+/// A scene beat that did not fit (`frame_fits`): its id, the frame drawn, and what the frame's UI reported.
+pub struct BeatMisfit {
+    pub beat: String,
+    pub frame: u64,
+    pub report: UiReport,
+}
+
+/// What `check_beats` found: how many scene beats it drew, and those that did not fit.
+pub struct BeatCheck {
+    pub beats: usize,
+    pub misfits: Vec<BeatMisfit>,
+}
+
+/// Draws every 3D beat of `timeline` at its middle frame, as the recording draws it, and checks it with
+/// `frame_fits`. With `blocks`, a beat that shows a listing is drawn again in the block style, and the lines cut
+/// there count with the text view's.
+pub fn check_beats(renderer: &mut Renderer, timeline: &Timeline, blocks: bool) -> BeatCheck {
+    let mut found = BeatCheck {
+        beats: 0,
+        misfits: Vec::new(),
+    };
+    for beat in (timeline.beats.iter()).filter(|b| b.kind == SceneType::ThreeD) {
+        let frame = beat.start_frame + beat.frames / 2;
+        let state = timeline.state_at(frame);
+        let beat_request = || FrameRequest {
+            chapter_number: beat.chapter,
+            ..request_at(&state, timeline, frame)
+        };
+        let mut r = renderer.render_frame(beat_request(), None).report;
+        if blocks && state.panel == PanelMode::Code {
+            // A listing fits in the block style too.
+            r.code_overflow +=
+                crate::pseudocode::with_style(crate::pseudocode::Style::Blocks, || {
+                    renderer
+                        .render_frame(beat_request(), None)
+                        .report
+                        .code_overflow
+                });
+        }
+        found.beats += 1;
+        if !frame_fits(&r) {
+            found.misfits.push(BeatMisfit {
+                beat: beat.id.clone(),
+                frame,
+                report: r,
+            });
+        }
+    }
+    found
 }
 
 /// Deterministic pseudo-random numbers (xorshift) for test inputs.

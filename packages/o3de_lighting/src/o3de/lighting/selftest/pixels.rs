@@ -8,7 +8,6 @@ pub(super) fn check_pixels(
     renderer: &mut Renderer,
     still: &Timeline,
 ) -> Result<()> {
-    let map = BrdfMap::get();
     // ---- 5. Whole pixels: o3dePixel on the GPU against brdf::pixel ---------
     let mut pixel_detail = Vec::new();
     let mut pixels_ok = true;
@@ -29,64 +28,92 @@ pub(super) fn check_pixels(
             state.set("clearCoatFactor", 0.8);
             state.set("clearCoatRoughness", 0.2);
         }
-        let frame = renderer.render_frame(request(&state, still), None);
-        let content = frame.content.context("scene content")?;
-        let shading = demos::shading(&state);
-        let eye = Vec3::from(content.uniforms.camera.position);
-        let projector = Projector::new(&content.uniforms.camera);
-        let mut tests = Vec::new();
-        let mut points = Vec::new();
-        for j in 0..12 {
-            for i in 0..16 {
-                // Each ray through a grid cell's centre finds the surface the kernel shades there.
-                let pixel = Vec2::new((i as f32 + 0.5) / 16.0, (j as f32 + 0.5) / 12.0)
-                    * projector.viewport;
-                let (o, d) = projector.ray(pixel);
-                let hit = scene::trace_scene(&content.objects, o, d, 100.0, ids::PANEL as u32);
-                if !hit.is_hit() {
-                    continue;
-                }
-                let p = o + d * hit.t;
-                // A back face's normal is flipped to face the ray.
-                let n = if hit.normal.dot(d) > 0.0 {
-                    -hit.normal
-                } else {
-                    hit.normal
-                };
-                tests.extend([
-                    p.extend(hit.object as f32).to_array(),
-                    n.extend(0.0).to_array(),
-                ]);
-                points.push((p, n, hit.object));
-            }
-        }
-        let words = renderer.run_shading_verify(
-            "o3dePixelTests",
-            points.len() as u32,
-            &tests,
-            8 * points.len(),
-        );
-        let mut worst = 0.0f32;
-        for (k, &(p, n, object)) in points.iter().enumerate() {
-            // The kernel has no screen, so no normal derivatives.
-            let cpu = brdf::pixel(
-                &shading,
-                &content.objects,
-                &brdf::Fragment::at(object, p, n),
-                eye,
-                state.p("exposure"),
-                map,
-            );
-            let gpu = f3(&words, 8 * k);
-            // The difference relative to the CPU's brightest channel, floored at 0.05 for dark pixels.
-            let d = (gpu - cpu.color).abs().max_element() / cpu.color.max_element().max(0.05);
-            worst = worst.max(d);
-        }
-        pixels_ok &= worst < 3e-3;
-        pixel_detail.push(json!({"view": view, "occlusionMaps": occluded, "clearCoat": coated, "points": points.len(), "worstRelativeDifference": worst}));
+        let compared = compare_grid(renderer, &state, still, (16, 12))?;
+        pixels_ok &= compared.worst < 3e-3;
+        pixel_detail.push(json!({"view": view, "occlusionMaps": occluded, "clearCoat": coated, "points": compared.points, "worstRelativeDifference": compared.worst}));
     }
     report.check("o3dePixel on the GPU matches brdf::pixel in every view (192 rays each; with occlusion maps and clear coat in turn)", pixels_ok, json!({"views": pixel_detail, "tolerance": 3e-3}));
     Ok(())
+}
+
+/// What a grid of rays found: the points they hit, the worst difference between the GPU's pixel and the CPU's
+/// relative to the CPU's brightest channel, and how many of the points are lit from behind.
+struct GridComparison {
+    points: usize,
+    worst: f32,
+    back_lit: usize,
+}
+
+/// Renders the state, casts a ray through each cell's centre of a `columns` x `rows` grid, and shades every hit
+/// with o3dePixel on the GPU and with brdf::pixel.
+fn compare_grid(
+    renderer: &mut Renderer,
+    state: &lab::shot::ShotState,
+    still: &Timeline,
+    (columns, rows): (u32, u32),
+) -> Result<GridComparison> {
+    let map = BrdfMap::get();
+    let frame = renderer.render_frame(request(state, still), None);
+    let content = frame.content.context("scene content")?;
+    let shading = demos::shading(state);
+    let eye = Vec3::from(content.uniforms.camera.position);
+    let projector = Projector::new(&content.uniforms.camera);
+    let (mut tests, mut points) = (Vec::new(), Vec::new());
+    for j in 0..rows {
+        for i in 0..columns {
+            // Each ray through a grid cell's centre finds the surface the kernel shades there.
+            let pixel = Vec2::new(
+                (i as f32 + 0.5) / columns as f32,
+                (j as f32 + 0.5) / rows as f32,
+            ) * projector.viewport;
+            let (o, d) = projector.ray(pixel);
+            let hit = scene::trace_scene(&content.objects, o, d, 100.0, ids::PANEL as u32);
+            if !hit.is_hit() {
+                continue;
+            }
+            let p = o + d * hit.t;
+            // A back face's normal is flipped to face the ray.
+            let n = if hit.normal.dot(d) > 0.0 {
+                -hit.normal
+            } else {
+                hit.normal
+            };
+            tests.extend([
+                p.extend(hit.object as f32).to_array(),
+                n.extend(0.0).to_array(),
+            ]);
+            points.push((p, n, hit.object));
+        }
+    }
+    let words = renderer.run_shading_verify(
+        "o3dePixelTests",
+        points.len() as u32,
+        &tests,
+        8 * points.len(),
+    );
+    let (mut worst, mut back_lit) = (0.0f32, 0usize);
+    for (k, &(p, n, object)) in points.iter().enumerate() {
+        // The kernel has no screen, so no normal derivatives.
+        let cpu = brdf::pixel(
+            &shading,
+            &content.objects,
+            &brdf::Fragment::at(object, p, n),
+            eye,
+            state.p("exposure"),
+            map,
+        );
+        // Back-lit points are counted, so a test can know it reaches the transmission.
+        back_lit += usize::from(cpu.lighting.translucent_back_lighting.max_element() > 1e-3);
+        // The difference relative to the CPU's brightest channel, floored at 0.05 for dark pixels.
+        let d =
+            (f3(&words, 8 * k) - cpu.color).abs().max_element() / cpu.color.max_element().max(0.05);
+        worst = worst.max(d);
+    }
+    Ok(GridComparison {
+        points: points.len(),
+        worst,
+        back_lit,
+    })
 }
 
 /// Section 5b: clear coat at factor 0 changes no direct-lighting term.
@@ -256,7 +283,6 @@ pub(super) fn check_transmission(
     renderer: &mut Renderer,
     still: &Timeline,
 ) -> Result<()> {
-    let map = BrdfMap::get();
     // ---- 5d. Transmission and the sphere light: o3dePixel against brdf::pixel --
     let mut detail = Vec::new();
     let mut ok = true;
@@ -275,63 +301,9 @@ pub(super) fn check_transmission(
         for &(name, value) in config {
             state.set(name, value);
         }
-        let frame = renderer.render_frame(request(&state, still), None);
-        let content = frame.content.context("scene content")?;
-        let shading = demos::shading(&state);
-        let eye = Vec3::from(content.uniforms.camera.position);
-        let projector = Projector::new(&content.uniforms.camera);
-        let (mut tests, mut points) = (Vec::new(), Vec::new());
-        let mut lit = 0usize;
-        for j in 0..24 {
-            for i in 0..32 {
-                // Each ray through a grid cell's centre finds the surface the kernel shades there.
-                let (o, d) = projector.ray(
-                    Vec2::new((i as f32 + 0.5) / 32.0, (j as f32 + 0.5) / 24.0)
-                        * projector.viewport,
-                );
-                let hit = scene::trace_scene(&content.objects, o, d, 100.0, ids::PANEL as u32);
-                if !hit.is_hit() {
-                    continue;
-                }
-                let p = o + d * hit.t;
-                // A back face's normal is flipped to face the ray.
-                let n = if hit.normal.dot(d) > 0.0 {
-                    -hit.normal
-                } else {
-                    hit.normal
-                };
-                tests.extend([
-                    p.extend(hit.object as f32).to_array(),
-                    n.extend(0.0).to_array(),
-                ]);
-                points.push((p, n, hit.object));
-            }
-        }
-        let words = renderer.run_shading_verify(
-            "o3dePixelTests",
-            points.len() as u32,
-            &tests,
-            8 * points.len(),
-        );
-        let mut worst = 0.0f32;
-        for (k, &(p, n, object)) in points.iter().enumerate() {
-            let cpu = brdf::pixel(
-                &shading,
-                &content.objects,
-                &brdf::Fragment::at(object, p, n),
-                eye,
-                state.p("exposure"),
-                map,
-            );
-            // Back-lit points are counted, so the test is known to reach the transmission.
-            lit += usize::from(cpu.lighting.translucent_back_lighting.max_element() > 1e-3);
-            worst = worst.max(
-                (f3(&words, 8 * k) - cpu.color).abs().max_element()
-                    / cpu.color.max_element().max(0.05),
-            );
-        }
-        ok &= worst < 3e-3 && lit > 20;
-        detail.push(json!({"settings": config.iter().map(|(n, v)| format!("{n}={v}")).collect::<Vec<_>>(), "points": points.len(), "backLit": lit, "worstRelativeDifference": worst}));
+        let compared = compare_grid(renderer, &state, still, (32, 24))?;
+        ok &= compared.worst < 3e-3 && compared.back_lit > 20;
+        detail.push(json!({"settings": config.iter().map(|(n, v)| format!("{n}={v}")).collect::<Vec<_>>(), "points": compared.points, "backLit": compared.back_lit, "worstRelativeDifference": compared.worst}));
     }
     report.check(
         "transmission: o3dePixel with the sphere light matches brdf::pixel, thick and thin, with back lighting on the teapot",

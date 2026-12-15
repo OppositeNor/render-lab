@@ -26,47 +26,14 @@ pub(super) fn check_screen_pass(
     // Every scene beat of a timeline, rendered at its middle: text, labels, listings, readouts.
     if let Some(path) = &options.timeline {
         let timeline = lab::shot::Timeline::load(path)?;
-        let mut problems = Vec::new();
-        let mut beats = 0;
-        for beat in timeline
-            .beats
-            .iter()
-            .filter(|b| b.kind == lab::shot::SceneType::ThreeD)
-        {
-            let frame = beat.start_frame + beat.frames / 2;
-            let state = timeline.state_at(frame);
-            let mut req = request(&state, &timeline);
-            req.chrome = lab::ui::Chrome::Recording {
-                timeline: &timeline,
-                frame,
-            };
-            req.chapter_number = beat.chapter;
-            let mut r = renderer.render_frame(req, None).report;
-            // A listing fits in the block style too.
-            if state.panel == lab::shot::PanelMode::Code {
-                let mut req = request(&state, &timeline);
-                req.chrome = lab::ui::Chrome::Recording {
-                    timeline: &timeline,
-                    frame,
-                };
-                req.chapter_number = beat.chapter;
-                r.code_overflow +=
-                    lab::pseudocode::with_style(lab::pseudocode::Style::Blocks, || {
-                        renderer.render_frame(req, None).report.code_overflow
-                    });
-            }
-            beats += 1;
-            if r.min_text_pt < lab::ui::MIN_TEXT_PT
-                || r.label_overlaps > 0
-                || r.labels_outside > 0
-                || r.code_overflow > 0
-                || r.readout_overflow > 0
-                || r.formula_scale.is_some_and(|s| s < 1.0)
-            {
-                problems.push(json!({"beat": beat.id, "frame": frame, "minTextPt": r.min_text_pt, "labelOverlaps": r.label_overlaps, "labelsOutside": r.labels_outside, "codeOverflow": r.code_overflow, "readoutOverflow": r.readout_overflow}));
-            }
-        }
-        report.check("every scene beat of the timeline: text >= 24 px, labels inside and apart, listings and readouts fit", problems.is_empty() && beats > 0, json!({"timeline": path, "sceneBeats": beats, "problems": problems}));
+        let found = check_beats(&mut renderer, &timeline, true);
+        let problems: Vec<_> = (found.misfits.iter())
+            .map(|m| {
+                let r = &m.report;
+                json!({"beat": m.beat, "frame": m.frame, "minTextPt": r.min_text_pt, "labelOverlaps": r.label_overlaps, "labelsOutside": r.labels_outside, "codeOverflow": r.code_overflow, "readoutOverflow": r.readout_overflow})
+            })
+            .collect();
+        report.check("every scene beat of the timeline: text >= 24 px, labels inside and apart, listings and readouts fit", problems.is_empty() && found.beats > 0, json!({"timeline": path, "sceneBeats": found.beats, "problems": problems}));
     }
     Ok(())
 }

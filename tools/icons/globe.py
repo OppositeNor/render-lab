@@ -3,21 +3,24 @@
 A white globe on a transparent background: its outline, the equator, two
 parallels, the central meridian, and one pair of meridians as an ellipse.
 Every pixel averages 4x4 samples, so the strokes are antialiased; the
-homepage tints and scales it.
+homepage tints and scales it. Written as a white mask (tools/icons/mask.py).
 
     python3 tools/icons/globe.py [output.png]
 """
 
 import math
-import struct
 import sys
-import zlib
 from pathlib import Path
+
+# A sibling import when run as a script; relative when run as a module (python3 -m tools.icons.globe).
+if __package__:
+    from .mask import write
+else:
+    from mask import write
 
 SIZE = 64
 RADIUS = 28.0
 STROKE = 3.6
-SAMPLES = 4
 
 
 def covered(x: float, y: float) -> bool:
@@ -40,35 +43,11 @@ def covered(x: float, y: float) -> bool:
     return gradient > 0.0 and abs(f) / gradient <= half
 
 
-def pixels() -> bytes:
-    rows = bytearray()
-    centre = SIZE / 2.0
-    for py in range(SIZE):
-        # Each row starts with its PNG filter byte.
-        rows.append(0)  # PNG filter: none.
-        for px in range(SIZE):
-            # A pixel's alpha is the share of its 4x4 samples that land on a stroke.
-            hits = sum(
-                covered(px + (sx + 0.5) / SAMPLES - centre, py + (sy + 0.5) / SAMPLES - centre)
-                for sx in range(SAMPLES)
-                for sy in range(SAMPLES)
-            )
-            rows.extend((255, 255, 255, round(255 * hits / SAMPLES**2)))
-    return bytes(rows)
-
-
-def chunk(kind: bytes, data: bytes) -> bytes:
-    return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
-
-
 def main(argv: list[str]) -> None:
     root = Path(__file__).resolve().parents[2]
     out = Path(argv[1]) if len(argv) > 1 else root / "packages/render_lab/assets/icons/globe.png"
-    header = struct.pack(">IIBBBBB", SIZE, SIZE, 8, 6, 0, 0, 0)
-    png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(pixels(), 9)) + chunk(b"IEND", b"")
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_bytes(png)
-    print(f"{out} ({len(png)} bytes)")
+    centre = SIZE / 2.0
+    write(out, SIZE, lambda x, y: covered(x - centre, y - centre))
 
 
 if __name__ == "__main__":

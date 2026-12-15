@@ -1,6 +1,6 @@
 """Write a white icon mask as a PNG: a white image whose alpha is the shape, which the homepage tints and scales.
 
-The field icons' scripts (field_*.py beside this file) give it the shape as a function of the point: its opacity
+The icons' scripts beside this file (globe.py, field_*.py) give it the shape as a function of the point: its opacity
 there, from 0 to 1. Every pixel averages SAMPLES x SAMPLES points of it, so edges are antialiased.
 """
 
