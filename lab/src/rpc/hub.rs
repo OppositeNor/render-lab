@@ -82,6 +82,8 @@ pub struct Hub {
     connections: BTreeSet<ConnId>,
     /// Connections that closed; a buffered `Opened` or line for one of them is ignored.
     closed: BTreeSet<ConnId>,
+    /// Every remote connection below this id was disconnected at once (`close_before`), and counts as closed.
+    closed_before: Option<ConnId>,
     out: Vec<(ConnId, String)>,
     closing: Vec<ConnId>,
 }
@@ -93,7 +95,7 @@ impl Hub {
 
     /// A client connected: broadcast notifications reach it from now on.
     pub fn open(&mut self, conn: ConnId) {
-        if !self.closed.contains(&conn) {
+        if !self.is_closed(conn) {
             self.connections.insert(conn);
         }
     }
@@ -102,7 +104,7 @@ impl Hub {
     pub fn close(&mut self, conn: ConnId, dispatch: &mut dyn Dispatch, host: &mut dyn Host) {
         let was_open = self.connections.remove(&conn);
         // Closing a connection twice (a disconnect, then its reader's `Closed`) changes nothing.
-        if !was_open && self.closed.contains(&conn) {
+        if !was_open && self.is_closed(conn) {
             return;
         }
         self.closed.insert(conn);
@@ -117,6 +119,27 @@ impl Hub {
             keep
         });
         self.out.retain(|(c, _)| *c != conn);
+    }
+
+    /// Closes every remote connection below `cutoff`, those open and those whose `Opened` is still buffered: an
+    /// event of theirs that arrives later is ignored. Stdin's is not a remote connection and stays.
+    pub fn close_before(
+        &mut self,
+        cutoff: ConnId,
+        dispatch: &mut dyn Dispatch,
+        host: &mut dyn Host,
+    ) {
+        for conn in self.ids() {
+            if conn != STDIO && conn < cutoff {
+                self.close(conn, dispatch, host);
+            }
+        }
+        self.closed_before = self.closed_before.max(Some(cutoff));
+    }
+
+    fn is_closed(&self, conn: ConnId) -> bool {
+        self.closed.contains(&conn)
+            || (conn != STDIO && self.closed_before.is_some_and(|cutoff| conn < cutoff))
     }
 
     /// The connections open now, by id.

@@ -143,14 +143,25 @@ fn poll(app: Option<&mut App>) -> Option<wgpu::Buffer> {
     let mut host = Live { app, state };
     // Clients the tag disconnects are closed, and their calls dropped, before anything else runs.
     let mut gone = std::mem::take(&mut *lock(&DISCONNECT));
+    let mut cutoff = None;
     if DISCONNECT_ALL.swap(false, Ordering::Relaxed) {
-        // The ids come under the lock that bumps the epoch: one accepted before is among them, its `Opened` drained
-        // or not, and one accepted after is closed by the epoch guard instead of being announced.
-        gone = service.drop_all();
+        // The ids and the cutoff come under the lock that bumps the epoch: one accepted before is below the cutoff,
+        // its transport still registered or not, and one accepted after is closed by the epoch guard.
+        let (ids, before) = service.drop_all();
+        (gone, cutoff) = (ids, Some(before));
     }
     for conn in gone {
         service.close(conn);
         left(conn, hub, lab, &mut host);
+    }
+    if let Some(cutoff) = cutoff {
+        // The hub's own connections below it go too (a reader that left before its `Closed` was drained), and any
+        // event of theirs still buffered is ignored.
+        hub.close_before(cutoff, lab, &mut host);
+        if hub.connections() == 0 {
+            super::caption::clear(None);
+            lab.animations.clear();
+        }
     }
     // The lines that came in since the last poll are queued, at most `MOST_EVENTS` of them; the hub runs them
     // within the budget.

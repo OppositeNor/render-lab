@@ -179,8 +179,9 @@ was left before it opened, is refused (`moved-on`) rather than left waiting.
   its own check whatever the setting or `--remote` says.
 - **Headless:** `render-lab rpc --listen` also serves the endpoint, sharing its one session with stdin, whose end
   still ends it. stdin's answers are written in order by a writer thread, so a parent that stops reading stdout
-  cannot stall agents' replies. While more than 8 MiB of answers wait, stdin's next request waits too; past 64 MiB
-  the session ends rather than hold the agents up. Once stdin ends, the process waits about two seconds for the
+  cannot stall agents' replies. While more than 8 MiB of answers wait, stdin's next request waits too (at most two
+  seconds, so stdin's end is still seen); once more than 64 MiB wait, the session ends rather than hold the agents
+  up (one answer larger than that, such as a large raw frame, still goes). Once stdin ends, the process waits about two seconds for the
   writer to drain them (plain `rpc`, without `--listen`, writes every answer before it exits).
 - **Checks:** `home --snapshot … --page viewer-remote` serves an offscreen viewer to a client on the endpoint and
   checks its answers; `python3 tools/rpc_check.py --attach` starts the desktop lab in a window (it needs a display)

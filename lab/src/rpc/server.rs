@@ -18,8 +18,9 @@ const IDLE: Duration = Duration::from_millis(50);
 /// How long the loop waits for stdout's writer to drain what is queued once stdin closes, when remote clients
 /// are served too (plain stdio drains it all).
 const WRITER_WAIT: Duration = Duration::from_secs(2);
-/// The most bytes of answers waiting for stdout: past it, a session that also serves remote clients ends rather
-/// than wait for a parent that does not read, and a plain stdio session waits.
+/// The most bytes of answers waiting for stdout before the next is held (with the answer that crosses it): past it,
+/// a session that also serves remote clients ends rather than wait for a parent that does not read, and a plain
+/// stdio session waits.
 const STDOUT_HELD: usize = 64 << 20;
 /// Stdin's next line waits while more than this waits for stdout, so a parent that sends without reading does
 /// not pile up answers.
@@ -55,9 +56,11 @@ impl Stdout {
         })
     }
 
-    /// Queues `line`; false when stdout is gone, or when `wait` is false and the queue is full.
+    /// Queues `line`; false when stdout is gone, or when `wait` is false and the queue is full. A line is queued
+    /// while what waits is within the bound, so at most `STDOUT_HELD` and one answer wait, and an answer longer
+    /// than the bound (a large raw frame) still goes.
     fn send(&self, line: String, wait: bool) -> bool {
-        while self.waiting.load(Ordering::SeqCst) + line.len() > STDOUT_HELD {
+        while self.waiting.load(Ordering::SeqCst) > STDOUT_HELD {
             // A full queue holds up a plain stdio session only; with remote clients the session ends.
             if !wait || self.gone.load(Ordering::SeqCst) {
                 log::error!("rpc: stdout's reader stopped reading; the session ends");
@@ -103,11 +106,12 @@ where
     // Stdout's lines are written by a thread of their own: a parent that pauses reading stdout must not stall
     // the loop and the remote clients' answers with it.
     let stdout = Stdout::start(writer)?;
-    read_stdin(
-        reader,
-        sender,
-        (stdout.waiting.clone(), stdout.gone.clone()),
-    )?;
+    let hold = Hold {
+        waiting: stdout.waiting.clone(),
+        gone: stdout.gone.clone(),
+        listening: service.is_some(),
+    };
+    read_stdin(reader, sender, hold)?;
     let mut hub = Hub::new();
     hub.open(STDIO);
     'serve: loop {
@@ -173,14 +177,30 @@ fn stdout_loop(mut writer: impl Write, queued: mpsc::Receiver<String>, waiting: 
     }
 }
 
+/// How stdin's next line waits for stdout: the bytes waiting there, whether its writer is gone, and whether remote
+/// clients are served too (a listening session holds a line at most `HOLD_WAIT`, so stdin's end is still seen).
+struct Hold {
+    waiting: Arc<AtomicUsize>,
+    gone: Arc<AtomicBool>,
+    listening: bool,
+}
+
+/// The longest a listening session holds stdin's next line for stdout; past it the line goes on (and stdout's own
+/// bound ends a session whose parent never reads).
+const HOLD_WAIT: Duration = Duration::from_secs(2);
+
 /// Hands stdin's lines to the loop, then `Closed` when it ends; each line waits while stdout holds more than
-/// `STDIN_HOLD` bytes (`stdout`: the bytes waiting, and whether its writer is gone).
+/// `STDIN_HOLD` bytes.
 fn read_stdin<R: Read + Send + 'static>(
     reader: R,
     sender: SyncSender<(ConnId, Event)>,
-    stdout: (Arc<AtomicUsize>, Arc<AtomicBool>),
+    hold: Hold,
 ) -> anyhow::Result<()> {
-    let (waiting, gone) = stdout;
+    let Hold {
+        waiting,
+        gone,
+        listening,
+    } = hold;
     std::thread::Builder::new()
         .name("render-lab-rpc-reader".into())
         .spawn(move || {
@@ -197,7 +217,10 @@ fn read_stdin<R: Read + Send + 'static>(
                         let line = String::from_utf8_lossy(&buffer)
                             .trim_end_matches(['\r', '\n'])
                             .to_string();
-                        while waiting.load(Ordering::SeqCst) > STDIN_HOLD {
+                        let held = Instant::now();
+                        while waiting.load(Ordering::SeqCst) > STDIN_HOLD
+                            && !(listening && held.elapsed() > HOLD_WAIT)
+                        {
                             // Stdout's writer is gone: nothing will be answered, so the session ends.
                             if gone.load(Ordering::SeqCst) {
                                 let _ = sender.send((STDIO, Event::Closed));

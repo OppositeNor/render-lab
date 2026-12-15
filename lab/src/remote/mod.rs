@@ -54,6 +54,10 @@ const ACCEPT_WAIT: std::time::Duration = std::time::Duration::from_millis(50);
 /// How long a sender waiting for room in the inbound queue waits before it tries again.
 const ROOM_WAIT: std::time::Duration = std::time::Duration::from_millis(2);
 
+/// The next connection's id: ids only grow, so every connection accepted before a moment has an id below the
+/// count then (`drop_all`'s cutoff).
+static NEXT_CONN: AtomicU64 = AtomicU64::new(1);
+
 /// What a client's writer does next: write a line, or close the connection after the lines before.
 enum Out {
     Line(String),
@@ -180,16 +184,19 @@ impl Service {
         lock(&self.connections).len()
     }
 
-    /// Closes every client's connection and returns their ids; the endpoint keeps listening.
-    pub fn drop_all(&self) -> Vec<ConnId> {
+    /// Closes every client's connection; the endpoint keeps listening. Returns their ids, and the cutoff: every
+    /// connection accepted before has an id below it, those whose reader already left too, so a poller drops their
+    /// buffered events by id.
+    pub fn drop_all(&self) -> (Vec<ConnId>, ConnId) {
         let connections = lock(&self.connections);
         // Bumped under the lock an accept takes to insert: a client accepted now is seen as dropped, and every
         // client registered before is in the ids returned.
         self.epoch.fetch_add(1, Ordering::SeqCst);
+        let cutoff = ConnId(NEXT_CONN.load(Ordering::SeqCst));
         for client in connections.values() {
             client.connection.close();
         }
-        connections.keys().copied().collect()
+        (connections.keys().copied().collect(), cutoff)
     }
 
     /// The clients' connections, by id.
@@ -246,7 +253,6 @@ fn accept_loop(
     epoch: Arc<AtomicU64>,
     sink: SyncSender<(ConnId, Event)>,
 ) {
-    static NEXT: AtomicU64 = AtomicU64::new(1);
     loop {
         if stopping.load(Ordering::SeqCst) {
             return;
@@ -274,7 +280,7 @@ fn accept_loop(
             connection.close();
             continue;
         }
-        let conn = ConnId(NEXT.fetch_add(1, Ordering::Relaxed));
+        let conn = ConnId(NEXT_CONN.fetch_add(1, Ordering::SeqCst));
         let (out, queued) = mpsc::sync_channel(QUEUED_LINES);
         let writer = {
             let connection = connection.clone();

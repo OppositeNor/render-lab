@@ -24,6 +24,11 @@ impl App {
         self.renderer.is_none()
     }
 
+    /// The free camera the user (or an agent) placed, if any: only their moves change it, never a timeline.
+    pub fn free_camera_placed(&self) -> Option<crate::camera::FreeCamera> {
+        self.free_view
+    }
+
     /// The free camera the window shows: the one the user moved, else the playing timeline's, else the state's.
     pub fn free_camera_shown(&self) -> crate::camera::FreeCamera {
         self.free_view

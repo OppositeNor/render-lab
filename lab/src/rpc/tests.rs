@@ -500,6 +500,26 @@ fn a_buffered_open_does_not_reopen_a_connection_disconnected_first() {
 }
 
 #[test]
+fn a_disconnect_all_closes_every_connection_below_its_cutoff_and_ignores_their_buffered_events() {
+    let (mut hub, mut mock, mut host) = (Hub::new(), Mock::default(), FakeHost::default());
+    let (open, buffered, later) = (ConnId(1), ConnId(2), ConnId(3));
+    hub.open(STDIO);
+    hub.open(open);
+    // `open`'s reader left before its `Closed` was drained; `buffered`'s `Opened` was still queued.
+    hub.close_before(later, &mut mock, &mut host);
+    hub.open(buffered);
+    hub.push_line(open, &request(1, "echo"));
+    hub.push_line(buffered, &request(2, "echo"));
+    hub.open(later);
+    hub.push_line(later, &request(3, "echo"));
+    hub.push_line(STDIO, &request(4, "echo"));
+    hub.poll(&mut mock, &mut host, None);
+    let answered: Vec<ConnId> = hub.take_out().into_iter().map(|(conn, _)| conn).collect();
+    assert_eq!(answered, vec![later, STDIO]);
+    assert_eq!(hub.ids(), vec![STDIO, later]);
+}
+
+#[test]
 fn a_method_the_host_does_not_offer_is_unavailable() {
     let mut lab = super::backend::Lab::new(&super::Options {
         default_package: None,

@@ -237,6 +237,7 @@ Code. All are published. Load the skill that owns the task; load another only wh
 | Topics, chapter requirements, an investigation's audience, the Prerequisites tab | `knowledge-graph` | | `new-story` (costing a story's level) |
 | Comparing settings, sweeps, ablations, quality or cost measurement; making an engine setting tunable | `experiments` | | `render-graph` |
 | A manifest, collection, resource, key, override, demo entry, a package's library and negotiation, local packages, packing, loader errors | `packages` | | |
+| Driving the lab over RPC (a session, the desktop lab's endpoint, demonstrating in the user's window), an RPC client, or a change to the RPC interface | `render-lab-rpc` | | `experiments` (jobs), `render-graph` (inspector targets) |
 
 Validate the skills themselves after editing them: `python3 tools/check_skills.py` (front matter, names, links, the
 paths they cite, and the `.claude/skills` links).

@@ -127,12 +127,13 @@ impl Channel {
 pub enum Track {
     Values(Vec<Channel>),
     /// The main and/or free camera between their ends, and each camera as the request found it or the last
-    /// step left it (one found elsewhere was moved by the user, and the animation lets go of it).
+    /// step left it (one found elsewhere was moved by the user, and the animation lets go of it). The free camera
+    /// compared is the one placed by the user or a step (`App::free_camera_placed`), never a playing timeline's.
     Camera {
         main: Option<(Pose, Pose)>,
         free: Option<(Pose, Pose)>,
         left_main: OrbitCamera,
-        left_free: FreeCamera,
+        left_free: Option<FreeCamera>,
     },
 }
 
@@ -347,7 +348,7 @@ impl Animations {
                     if app.state.camera != *left_main {
                         *main = None;
                     }
-                    if app.free_camera_shown() != *left_free {
+                    if app.free_camera_placed() != *left_free {
                         *free = None;
                     }
                     if main.is_none() && free.is_none() {
@@ -369,7 +370,7 @@ impl Animations {
                         app.place_free_camera(from.toward(to, eased).onto_free(shown));
                     }
                     *left_main = app.state.camera;
-                    *left_free = app.free_camera_shown();
+                    *left_free = app.free_camera_placed();
                 }
             }
             if t >= 1.0 {
@@ -530,7 +531,7 @@ mod tests {
                 )),
                 free: None,
                 left_main: OrbitCamera::default(),
-                left_free: FreeCamera::default(),
+                left_free: None,
             },
         );
         animations.wait_for(main);
@@ -546,7 +547,7 @@ mod tests {
                     Pose::of_free(&FreeCamera::default()),
                 )),
                 left_main: OrbitCamera::default(),
-                left_free: FreeCamera::default(),
+                left_free: None,
             },
         );
         animations.wait_for(free);
@@ -597,7 +598,7 @@ mod tests {
                     Pose::of_free(&FreeCamera::default()),
                 )),
                 left_main: OrbitCamera::default(),
-                left_free: FreeCamera::default(),
+                left_free: None,
             },
         );
         animations.wait_for(both);

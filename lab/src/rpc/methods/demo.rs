@@ -188,7 +188,7 @@ pub(super) fn camera_animate_handler(
         main: main.map(|_| (Pose::of_main(&app.state.camera), Pose::of_main(&to_main))),
         free: free.map(|_| (Pose::of_free(&shown_free), Pose::of_free(&to_free))),
         left_main: app.state.camera,
-        left_free: shown_free,
+        left_free: app.free_camera_placed(),
     };
     let id = cx
         .lab
