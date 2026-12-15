@@ -2,6 +2,7 @@
 //! It holds what outlives a host's session: the default package and the jobs.
 
 use super::Options;
+use super::animate::Animations;
 use super::host::Host;
 use super::hub::{ConnId, Dispatch, Reply};
 use super::jobs::Jobs;
@@ -16,6 +17,8 @@ pub struct Lab {
     pub default_package: Option<String>,
     /// The experiment and self-test jobs, one GPU job at a time.
     pub jobs: Jobs,
+    /// The values and cameras an agent animates.
+    pub animations: Animations,
 }
 
 impl Lab {
@@ -23,6 +26,7 @@ impl Lab {
         Lab {
             default_package: options.default_package.clone(),
             jobs: Jobs::new(),
+            animations: Animations::default(),
         }
     }
 
@@ -131,6 +135,25 @@ impl Dispatch for Lab {
         self.jobs.drain_notifications()
     }
 
+    fn tick(&mut self, host: &mut dyn Host) {
+        if self.animations.is_empty() {
+            return;
+        }
+        // An animation moves only the viewer of the investigation it was started on.
+        let Some(investigation) = host.investigation() else {
+            self.animations.clear();
+            return;
+        };
+        let id = format!(
+            "{}/{}",
+            crate::investigations::package_of(investigation),
+            investigation.path()
+        );
+        if let Ok(app) = host.app() {
+            self.animations.tick(app, &id, std::time::Instant::now());
+        }
+    }
+
     fn shutdown(&mut self) {
         self.jobs.shutdown();
     }
@@ -175,6 +198,12 @@ pub fn session_error(error: SessionError) -> RpcError {
             "unknown-view",
             message,
             json!({"view": view, "known": known}),
+        ),
+        SessionError::UnknownImage { image, known } => RpcError::app(
+            code::INVALID_PARAMS,
+            "unknown-image",
+            message,
+            json!({"image": image, "known": known}),
         ),
         SessionError::UnknownValue { key } => RpcError::app(
             code::APP_UNKNOWN_VALUE,

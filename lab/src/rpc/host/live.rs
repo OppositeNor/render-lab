@@ -1,0 +1,417 @@
+//! The live host: the desktop lab's window, which the user started and is watching. Each poll
+//! (`crate::remote::live`) lends it the viewer's `App`, or nothing on the homepage. What the window does on its
+//! own clock is answered later: `step` waits for the frames it draws, a `read` of the frame or a view for the next
+//! frame drawn with a readback, and `open` for the navigation and the scene's loading. A read of an inspected
+//! resource draws its two renders inside the poll, never presented.
+
+use super::{Host, HostKind, OpenRequest, ReadRequest, Target, open_json, read_json};
+use crate::investigation::Investigation;
+use crate::rpc::backend::session_error;
+use crate::rpc::hub::{Pending, Reply};
+use crate::rpc::protocol::{RpcError, code};
+use crate::shot::DemoId;
+use crate::viewer::App;
+use crate::viewer::session::{self, Image, OpenInfo, SessionError};
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+
+/// Where the homepage's loop is to go next: a demonstration of an investigation, opened by an agent.
+#[derive(Clone, Copy)]
+pub struct Navigate {
+    pub investigation: &'static dyn Investigation,
+    pub demo: DemoId,
+}
+
+/// A demonstration an `open` waits for, and the viewer's frame count when it was asked (None: in a viewer still
+/// to come).
+struct Wanted {
+    investigation: &'static dyn Investigation,
+    demo: DemoId,
+    asked: Option<u64>,
+}
+
+/// A frame read back after a redraw, and the viewer's frame count after it.
+struct Drawn {
+    rgba: Vec<u8>,
+    size: [u32; 2],
+    frame: u64,
+}
+
+/// What the live host keeps between polls: the calls waiting for the window, and the readback buffer.
+#[derive(Default)]
+pub struct LiveState {
+    next: u64,
+    reads: BTreeMap<u64, (ReadRequest, u64)>,
+    opens: BTreeMap<u64, Wanted>,
+    navigate: Option<Navigate>,
+    buffer: Option<(wgpu::Buffer, [u32; 2])>,
+    drawn: Option<Drawn>,
+}
+
+impl LiveState {
+    fn token(&mut self) -> u64 {
+        self.next += 1;
+        self.next
+    }
+
+    /// Where the homepage is to go, once (an agent's `open`).
+    pub fn take_navigation(&mut self) -> Option<Navigate> {
+        self.navigate.take()
+    }
+
+    /// The buffer the next redraw of `app` reads its frame back into, when a read waits for one.
+    pub fn readback(&mut self, app: &App) -> Option<&wgpu::Buffer> {
+        if self.reads.is_empty() {
+            return None;
+        }
+        let renderer = app.renderer.as_ref()?;
+        let size = [renderer.width, renderer.height];
+        // A buffer of the frame's size, made again when the window is resized.
+        if self.buffer.as_ref().is_none_or(|(_, made)| *made != size) {
+            let buffer = crate::readback::readback_buffer(&renderer.gpu.device, size[0], size[1]);
+            self.buffer = Some((buffer, size));
+        }
+        self.buffer.as_ref().map(|(buffer, _)| buffer)
+    }
+
+    /// After a redraw of `app` that read the frame back: its pixels, for the reads waiting.
+    pub fn drawn(&mut self, app: &App) {
+        let (Some((buffer, size)), Some(renderer)) = (self.buffer.as_ref(), app.renderer.as_ref())
+        else {
+            return;
+        };
+        let rgba =
+            crate::readback::read_rgba(&renderer.gpu.device, &renderer.gpu.queue, buffer, *size);
+        self.drawn = Some(Drawn {
+            rgba,
+            size: *size,
+            frame: app.frame_count(),
+        });
+    }
+
+    /// The viewer closed: the next one counts its frames from zero, so what waited for this one's frames waits
+    /// for the next one's.
+    pub fn left_viewer(&mut self) {
+        for (_, asked) in self.reads.values_mut() {
+            *asked = 0;
+        }
+        for wanted in self.opens.values_mut() {
+            wanted.asked = None;
+        }
+        self.drawn = None;
+        self.buffer = None;
+    }
+}
+
+/// The window as one poll lends it: the viewer's `App`, or none on the homepage.
+pub struct Live<'a> {
+    pub app: Option<&'a mut App>,
+    pub state: &'a mut LiveState,
+}
+
+/// Whether `a` and `b` are the same investigation.
+fn same(a: &'static dyn Investigation, b: &'static dyn Investigation) -> bool {
+    crate::investigations::package_of(a) == crate::investigations::package_of(b)
+        && a.path() == b.path()
+}
+
+/// The demonstration `key` of `investigation` (its first when None).
+fn demo_of(
+    investigation: &'static dyn Investigation,
+    key: Option<&str>,
+) -> Result<DemoId, SessionError> {
+    let demos = investigation.demos();
+    match key {
+        Some(key) => demos
+            .iter()
+            .find(|d| d.key() == key)
+            .copied()
+            .ok_or_else(|| SessionError::UnknownDemo {
+                demo: key.to_string(),
+                known: demos.iter().map(|d| d.key()).collect(),
+            }),
+        None => demos.first().copied().ok_or_else(|| {
+            SessionError::Load(format!("{} has no demonstrations", investigation.title()))
+        }),
+    }
+}
+
+/// What `open` answers once `wanted` is on screen in `app`: the headless answer, with the window's size, and the
+/// parameters a window does not take.
+fn opened(app: &App, wanted: &Wanted) -> Value {
+    let investigation = wanted.investigation;
+    let size = app.target_size();
+    let mut answer = open_json(&OpenInfo {
+        package: crate::investigations::package_of(investigation),
+        path: investigation.path(),
+        title: investigation.title(),
+        engine: investigation.engine().name,
+        demo: wanted.demo.key(),
+        demo_title: investigation.demo_title(wanted.demo),
+        scene: investigation.demo_scene(wanted.demo).key(),
+        width: size[0],
+        height: size[1],
+        ui_scale: app.ui_scale(),
+        frame: app.frame_count(),
+    });
+    answer["window"] = json!(size);
+    answer["ignored"] = json!(["width", "height", "uiScale"]);
+    answer
+}
+
+/// The part of `drawn` (a frame of `app`) that `target` names.
+fn crop(app: &App, drawn: &Drawn, target: &Target) -> Result<Image, SessionError> {
+    match target {
+        Target::Viewport => session::crop_view(app, &drawn.rgba, drawn.size, None),
+        Target::View(name) => session::crop_view(app, &drawn.rgba, drawn.size, Some(name)),
+        Target::Frame | Target::Inspect { .. } | Target::Resource(_) | Target::Image(_) => {
+            Ok(Image {
+                rgba: drawn.rgba.clone(),
+                size: drawn.size,
+                rect: None,
+                frame: drawn.size,
+            })
+        }
+    }
+}
+
+impl Live<'_> {
+    /// The viewer, once its scene has loaded.
+    fn loaded(&mut self) -> Result<&mut App, SessionError> {
+        match self.app.as_deref_mut() {
+            Some(app) if !app.is_loading() => Ok(app),
+            _ => Err(SessionError::NotOpen),
+        }
+    }
+
+    /// The answer of the `open` that `token` names, once its demonstration is on screen.
+    fn complete_open(&mut self, token: u64) -> Option<Result<Value, RpcError>> {
+        let wanted = self.state.opens.get(&token)?;
+        let app = self.app.as_deref()?;
+        let shown = !app.is_loading()
+            && same(crate::investigation::current(), wanted.investigation)
+            && app.state.demo == wanted.demo
+            && app.frame_count() > wanted.asked.unwrap_or(0);
+        if !shown {
+            return None;
+        }
+        let answer = opened(app, wanted);
+        self.state.opens.remove(&token);
+        Some(Ok(answer))
+    }
+
+    /// The answer of the `read` that `token` names, once a frame has been read back after it was asked.
+    fn complete_read(&mut self, token: u64) -> Option<Result<Value, RpcError>> {
+        let (request, asked) = self.state.reads.get(&token)?;
+        let app = self.app.as_deref()?;
+        let drawn = self.state.drawn.as_ref().filter(|d| d.frame > *asked)?;
+        let answer = crop(app, drawn, &request.target)
+            .map_err(session_error)
+            .and_then(|image| read_json(request, &image, drawn.frame));
+        self.state.reads.remove(&token);
+        // The pixels are kept only while a read waits for them.
+        if self.state.reads.is_empty() {
+            self.state.drawn = None;
+        }
+        Some(answer)
+    }
+}
+
+impl Host for Live<'_> {
+    fn kind(&self) -> HostKind {
+        HostKind::Live
+    }
+
+    fn unavailable(&self, method: &str) -> Option<&'static str> {
+        match method {
+            "experiment" | "selftest" => Some("would start a second GPU process beside the window"),
+            "reload" => Some(
+                "is the window's own: it reloads edited shaders as it watches the checkout, and other content when a demonstration is opened again",
+            ),
+            _ => None,
+        }
+    }
+
+    fn investigation(&self) -> Option<&'static dyn Investigation> {
+        self.app.as_ref().map(|_| crate::investigation::current())
+    }
+
+    fn package(&self) -> Option<&'static str> {
+        self.investigation().map(crate::investigations::package_of)
+    }
+
+    fn frame_count(&self) -> u64 {
+        self.app.as_ref().map_or(0, |app| app.frame_count())
+    }
+
+    fn app(&mut self) -> Result<&mut App, SessionError> {
+        self.loaded()
+    }
+
+    fn open(&mut self, request: OpenRequest) -> Result<Reply, RpcError> {
+        let investigation = request.investigation;
+        let demo = demo_of(investigation, request.demo.as_deref()).map_err(session_error)?;
+        let token = self.state.token();
+        // The same investigation's viewer selects the demonstration; any other goes through the homepage.
+        let asked = match self.app.as_deref_mut() {
+            Some(app)
+                if !app.is_loading() && same(crate::investigation::current(), investigation) =>
+            {
+                app.select_demo(demo);
+                Some(app.frame_count())
+            }
+            app => {
+                if let Some(app) = app {
+                    app.leave();
+                }
+                self.state.navigate = Some(Navigate {
+                    investigation,
+                    demo,
+                });
+                None
+            }
+        };
+        self.state.opens.insert(
+            token,
+            Wanted {
+                investigation,
+                demo,
+                asked,
+            },
+        );
+        Ok(Reply::Later(Pending::Host { token }))
+    }
+
+    fn step(&mut self, frames: u32) -> Result<Reply, RpcError> {
+        let frame = self.loaded().map_err(session_error)?.frame_count();
+        Ok(Reply::Later(Pending::Frames {
+            until: frame + u64::from(frames),
+            result: json!({"rendered": frames}),
+        }))
+    }
+
+    fn read(&mut self, request: ReadRequest) -> Result<Reply, RpcError> {
+        let app = self.loaded().map_err(session_error)?;
+        // What is not the frame is read now: an inspector's two renders inside the poll, or an image.
+        let investigation = crate::investigation::current();
+        let now = match &request.target {
+            Target::Inspect { node, resource } => Some(session::inspect_image(
+                app,
+                None,
+                investigation,
+                node,
+                resource,
+            )),
+            Target::Resource(resource) => Some(
+                session::last_writer(investigation, resource).and_then(|node| {
+                    session::inspect_image(app, None, investigation, &node, resource)
+                }),
+            ),
+            Target::Image(key) => Some(session::published_image(app, investigation, key)),
+            Target::Frame | Target::Viewport | Target::View(_) => None,
+        };
+        if let Some(image) = now {
+            let image = image.map_err(session_error)?;
+            return read_json(&request, &image, app.frame_count()).map(Reply::Now);
+        }
+        // A view's name is checked now, against the frame drawn last; its pixels come with the next one.
+        if let Target::View(name) = &request.target {
+            session::check_view(app, name).map_err(session_error)?;
+        }
+        let asked = app.frame_count();
+        let token = self.state.token();
+        self.state.reads.insert(token, (request, asked));
+        Ok(Reply::Later(Pending::Host { token }))
+    }
+
+    fn reload(&mut self) -> Result<Reply, RpcError> {
+        // `unavailable` refuses it before it gets here.
+        Err(RpcError::app(
+            code::APP_UNAVAILABLE,
+            "unavailable",
+            "`reload` is not available on the window",
+            Value::Null,
+        ))
+    }
+
+    fn complete(&mut self, token: u64) -> Option<Result<Value, RpcError>> {
+        if self.state.reads.contains_key(&token) {
+            return self.complete_read(token);
+        }
+        self.complete_open(token)
+    }
+
+    fn forget(&mut self, token: u64) {
+        self.state.reads.remove(&token);
+        self.state.opens.remove(&token);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::rpc::image::Format;
+
+    fn read(target: &str) -> ReadRequest {
+        ReadRequest {
+            name: target.into(),
+            target: Target::parse(target).unwrap(),
+            format: Format::Png,
+            max_side: None,
+        }
+    }
+
+    #[test]
+    fn on_the_homepage_what_needs_a_viewer_is_not_open() {
+        let mut state = LiveState::default();
+        let mut host = Live {
+            app: None,
+            state: &mut state,
+        };
+        assert!(host.investigation().is_none());
+        assert_eq!(host.frame_count(), 0);
+        for answer in [host.step(1), host.read(read("frame"))] {
+            let error = answer.err().expect("refused");
+            assert_eq!(error.code, code::APP_NOT_OPEN);
+        }
+        assert!(host.complete(1).is_none());
+        assert!(host.state.take_navigation().is_none());
+    }
+
+    #[test]
+    fn the_window_refuses_a_second_gpu_process_and_reload() {
+        let mut state = LiveState::default();
+        let host = Live {
+            app: None,
+            state: &mut state,
+        };
+        for method in ["experiment", "selftest", "reload"] {
+            assert!(host.unavailable(method).is_some(), "{method}");
+        }
+        for method in ["open", "step", "read", "values.set", "graph"] {
+            assert!(host.unavailable(method).is_none(), "{method}");
+        }
+    }
+
+    #[test]
+    fn leaving_the_viewer_makes_waiting_reads_wait_for_the_next_ones_frames() {
+        let mut state = LiveState::default();
+        let token = state.token();
+        state.reads.insert(token, (read("frame"), 900));
+        state.drawn = Some(Drawn {
+            rgba: vec![0; 4],
+            size: [1, 1],
+            frame: 901,
+        });
+        state.left_viewer();
+        assert_eq!(state.reads[&token].1, 0);
+        assert!(state.drawn.is_none());
+        // A forgotten call is gone.
+        let mut host = Live {
+            app: None,
+            state: &mut state,
+        };
+        host.forget(token);
+        assert!(host.state.reads.is_empty());
+    }
+}

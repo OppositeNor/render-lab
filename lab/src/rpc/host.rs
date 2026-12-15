@@ -4,6 +4,7 @@
 //! and reloading are the host's, which may answer later (a live window draws on its own clock).
 
 pub mod headless;
+pub mod live;
 
 use super::hub::Reply;
 use super::image::{self, Format};
@@ -51,11 +52,22 @@ pub enum Target {
     View(String),
     /// The inspector's image of a resource right after a node.
     Inspect { node: String, resource: String },
+    /// A resource as the frame leaves it (after its last writer).
+    Resource(String),
+    /// A published image, or a PNG resource by its full key.
+    Image(String),
 }
 
 impl Target {
-    /// `target` as `read` takes it: `frame`, `viewport`, `view:<name>`, or `<node>.<resource>`.
+    /// `target` as `read` takes it: `frame`, `viewport`, `view:<name>`, `resource:<name>`, `image:<key>`, or
+    /// `<node>.<resource>`.
     pub fn parse(target: &str) -> Option<Target> {
+        if let Some(name) = target.strip_prefix("resource:") {
+            return Some(Target::Resource(name.to_string()));
+        }
+        if let Some(key) = target.strip_prefix("image:") {
+            return Some(Target::Image(key.to_string()));
+        }
         Some(match target {
             "frame" => Target::Frame,
             "viewport" => Target::Viewport,

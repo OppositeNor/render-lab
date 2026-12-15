@@ -4,7 +4,9 @@
 //! (`Event`s on a channel); the poller writes the answers back through `Service::write`. The service knows nothing
 //! of the methods: lines in, lines out.
 
+pub mod caption;
 pub mod discovery;
+pub mod live;
 
 #[cfg(test)]
 mod tests;

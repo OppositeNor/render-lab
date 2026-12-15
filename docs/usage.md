@@ -102,9 +102,12 @@ printf '%s\n' \
 
 - **Methods:** `describe`, `investigations`, `packages` (what `--list` and `packages --json` show), `open`, `step`,
   `read`, `values.list`, `values.set`, `camera.get`, `camera.set`, `graph` (as `graph --json`), `perf` (GPU time per
-  pass), `reload`, `experiment`, `selftest`, `job.status`, `job.cancel`.
+  pass), `reload`, `experiment`, `selftest`, `job.status`, `job.cancel`, `images.list`, and the demonstration methods
+  below.
 - **`read`** returns a base64 PNG or raw RGBA of the whole `frame`, the `viewport`, a named `view:<name>`, or the
-  inspector's image of `<node>.<resource>` after that node; `maxSide` downscales it. `rect` is in the source
+  inspector's image of `<node>.<resource>` after that node, a resource as the frame leaves it (`resource:<name>`, the
+  resources card's), or an image (`image:<key>`: a published image the demonstration draws now, or a PNG resource by
+  its full key); `images.list` lists every target with its kind. `maxSide` downscales it. `rect` is in the source
   frame's pixels, `frame` counts the frames the session has drawn (16 after `open`'s settle), and reading an
   inspector image advances it by two. `open` settles the scene as the snapshot pages do, so `read` after `open` is the frame
   `home --snapshot --page viewer:<demo>` draws with the session's fixed settings (English, the default layout): a
@@ -120,14 +123,47 @@ printf '%s\n' \
   Unix, its job object on Windows); its answer's `state` stays `running`, with `cancelling` set, until
   `job.finished` reports the run `cancelled`. One GPU job runs at a time: while one does, drawing and loading
   methods answer `busy`. Their results go under `build/rpc/` unless a folder is named.
+- **Demonstrating:** `caption.show`/`caption.clear` put a line of the agent's own (at most 500 characters) in a card
+  at the bottom of the scene area, after the word "Agent"; `values.animate` and `camera.animate` move values or a
+  camera from where they are over `seconds` (`easing` smooth or linear; whole numbers, flags, and choices jump at
+  the end; a yaw turns the short way; the user's own drag stops a camera animation), answering their id at once or,
+  with `wait`, when they end; `animate.cancel` stops one; `wait` answers after `frames` drawn or `seconds` passed;
+  `ui.open` opens a dock tab, the panel, or the inspector on `<node>.<resource>`; `timeline.play`/`timeline.pause`
+  drive a timeline the viewer has loaded.
 - **Checks:** `python3 tools/rpc_check.py --all` (GPU) drives a session and compares its frames with the CLI's own
-  stills; `tools/rpc_check.py --phase session|values|inspect|reload|jobs` runs one phase.
+  stills; `tools/rpc_check.py --phase session|values|inspect|reload|jobs|demo` runs one phase, and `--transport
+  listen` speaks to `rpc --listen` on its endpoint instead of stdin.
   `python3 -m unittest tools/test_rpc_check.py` tests its file names and text encoding without a GPU.
   `python3 tools/rpc_properties.py --all` (GPU) checks what must hold for any input, over every investigation
   (`--package` narrows it): every value refuses wrong types and numbers outside its range and draws at each end of
   it, a refused call changes nothing, a demonstration opens and draws the same twice and comes back the same after
   the others, every resource the frame graph names reads in the inspector, and every method refuses what its own
   `describe` schema refuses. The CI runs both on one investigation, on software Vulkan.
+
+## Remote control: agents driving the lab you are watching
+
+The desktop lab listens for agents on this computer: an agent signed in as you can open a demonstration in the window,
+set its values and camera, read what the window draws, and show you captions and animations, with the same methods as
+`render-lab rpc`. `describe` says which host answers (`live`, or `headless` for `rpc`) and which methods it does not
+offer: on the window, `experiment` and `selftest` (they would start a second GPU process) and `reload` (the window
+reloads edited shaders by itself). On the window, `open` answers once the demonstration is on screen (another
+investigation goes through the homepage, which is not drawn in between), `step` waits for the frames the window
+draws, and `read` answers with the next frame drawn; `width`, `height`, and `uiScale` are the window's.
+
+- **Where:** a local socket in the user's runtime folder (`$XDG_RUNTIME_DIR/render-lab/<pid>.sock`, mode 600, in a
+  folder of mode 700) or, on Windows, a named pipe only the user's account can open
+  (`\\.\pipe\render-lab-<SID>-<pid>`); nothing listens on the network. A discovery file beside it,
+  `<runtime>/<pid>.json`, names the endpoint, the host, the version, the protocol, the root, and the start time; a
+  lab that has ended has its file removed by the next one. A connection from another user is refused.
+- **What you see:** while an agent is connected, a badge at the top of the window says so; a click on it disconnects
+  every agent. The agent's calls run between the window's frames, so your own input is never blocked.
+- **The setting:** Config → Agents → *Let agents control the lab* (on by default); `home --remote on|off` overrides it
+  for one run. Snapshots and autotests never listen.
+- **Headless:** `render-lab rpc --listen` also serves the endpoint, sharing its one session with stdin, whose end
+  still ends it.
+- **Checks:** `home --snapshot … --page viewer-remote` serves an offscreen viewer to a client on the endpoint and
+  checks its answers; `python3 tools/rpc_check.py --attach` starts the desktop lab in a window (it needs a display;
+  the CI uses a virtual one) and drives it.
 
 ## Narrated videos
 

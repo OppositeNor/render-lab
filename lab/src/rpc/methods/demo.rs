@@ -1,0 +1,406 @@
+//! The methods an agent demonstrates with: a caption of its own over the window, values and cameras animated
+//! from where they are, waits, the dock's tabs and the panel opened, and a timeline played or paused.
+
+use super::{
+    Ctx, bounded_f32, bounded_u32, missing, optional_str, optional_u64, params_object, wrong_type,
+};
+use crate::rpc::animate::{Channel, Easing, Pose, Track};
+use crate::rpc::backend::session_error;
+use crate::rpc::hub::{Pending, Reply};
+use crate::rpc::protocol::{RpcError, code};
+use crate::shot::PanelMode;
+use crate::viewer::session::{self as viewer_session, SessionError};
+use serde_json::{Map, Value, json};
+use std::time::{Duration, Instant};
+
+/// The longest animation or wait, in seconds.
+const MOST_SECONDS: f32 = 600.0;
+
+pub(super) fn caption_show_handler(_: &mut Ctx, params: Option<&Value>) -> Result<Reply, RpcError> {
+    let map = params_object(params, &["text", "seconds"])?;
+    let text = match map.and_then(|m| m.get("text")) {
+        Some(Value::String(text)) => text.clone(),
+        None | Some(Value::Null) => return Err(missing("text")),
+        Some(_) => return Err(wrong_type("text", "string")),
+    };
+    if text.chars().count() > crate::remote::caption::MOST_CHARS {
+        return Err(RpcError::invalid_params(
+            format!(
+                "`text` is at most {} characters",
+                crate::remote::caption::MOST_CHARS
+            ),
+            "parameter-type",
+        ));
+    }
+    let seconds = bounded_f32(map, "seconds", 0.0, MOST_SECONDS)?;
+    let id = crate::remote::caption::show(&text, seconds);
+    Ok(Reply::Now(json!({"id": id})))
+}
+
+pub(super) fn caption_clear_handler(
+    _: &mut Ctx,
+    params: Option<&Value>,
+) -> Result<Reply, RpcError> {
+    let map = params_object(params, &["id"])?;
+    let id = optional_u64(map, "id")?;
+    Ok(Reply::Now(
+        json!({"cleared": crate::remote::caption::clear(id)}),
+    ))
+}
+
+/// `seconds`, `easing`, and `wait` of an animation's parameters.
+fn timing(map: Option<&Map<String, Value>>) -> Result<(f32, Easing, bool), RpcError> {
+    let seconds =
+        bounded_f32(map, "seconds", 0.0, MOST_SECONDS)?.ok_or_else(|| missing("seconds"))?;
+    let easing = match optional_str(map, "easing")? {
+        None => Easing::Smooth,
+        Some(name) => Easing::parse(&name).ok_or_else(|| {
+            RpcError::invalid_params("`easing` is linear or smooth", "parameter-type")
+        })?,
+    };
+    let wait = match map.and_then(|m| m.get("wait")) {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(wait)) => *wait,
+        Some(_) => return Err(wrong_type("wait", "boolean")),
+    };
+    Ok((seconds, easing, wait))
+}
+
+/// The open investigation, as an animation records it.
+fn investigation_id(cx: &Ctx) -> Result<String, RpcError> {
+    let investigation = cx
+        .host
+        .investigation()
+        .ok_or_else(|| session_error(SessionError::NotOpen))?;
+    Ok(format!(
+        "{}/{}",
+        crate::investigations::package_of(investigation),
+        investigation.path()
+    ))
+}
+
+/// An animation's answer: its id now, or once it has ended (`wait`).
+fn started(id: u64, seconds: f32, wait: bool) -> Reply {
+    let result = json!({"id": id});
+    if !wait {
+        return Reply::Now(result);
+    }
+    Reply::Later(Pending::Seconds {
+        until: Instant::now() + Duration::from_secs_f32(seconds),
+        result,
+    })
+}
+
+pub(super) fn values_animate_handler(
+    cx: &mut Ctx,
+    params: Option<&Value>,
+) -> Result<Reply, RpcError> {
+    let map = params_object(params, &["values", "seconds", "easing", "wait"])?;
+    let values = match map.and_then(|m| m.get("values")) {
+        Some(Value::Object(values)) => values,
+        None | Some(Value::Null) => return Err(missing("values")),
+        Some(_) => return Err(wrong_type("values", "object")),
+    };
+    let (seconds, easing, wait) = timing(map)?;
+    let investigation = investigation_id(cx)?;
+    let resolved = viewer_session::resolve_values(values).map_err(session_error)?;
+    let app = cx.host.app().map_err(session_error)?;
+    // Each channel moves from what it is now; a whole number, flag, or choice jumps at the end.
+    let channels = resolved
+        .into_iter()
+        .map(|(key, to)| {
+            let from = app
+                .state
+                .try_get_scoped(&key)
+                .and_then(|value| value.components().first().copied())
+                .unwrap_or(to);
+            let snaps = crate::values::entry(&key).is_none_or(|entry| entry.ty.snaps());
+            Channel {
+                key,
+                from,
+                to,
+                snaps,
+            }
+        })
+        .collect();
+    let id = cx
+        .lab
+        .animations
+        .start(investigation, seconds, easing, Track::Values(channels));
+    Ok(started(id, seconds, wait))
+}
+
+pub(super) fn camera_animate_handler(
+    cx: &mut Ctx,
+    params: Option<&Value>,
+) -> Result<Reply, RpcError> {
+    let map = params_object(params, &["main", "free", "seconds", "easing", "wait"])?;
+    let camera = |key: &str| match map.and_then(|m| m.get(key)) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Object(fields)) => Ok(Some(fields)),
+        Some(_) => Err(wrong_type(key, "object")),
+    };
+    let (main, free) = (camera("main")?, camera("free")?);
+    if main.is_none() && free.is_none() {
+        return Err(missing("main` or `free"));
+    }
+    let (seconds, easing, wait) = timing(map)?;
+    let investigation = investigation_id(cx)?;
+    let app = cx.host.app().map_err(session_error)?;
+    let (to_main, to_free) =
+        viewer_session::camera_targets(app, main, free).map_err(session_error)?;
+    let track = Track::Camera {
+        main: main.map(|_| (Pose::of_main(&app.state.camera), Pose::of_main(&to_main))),
+        free: free.map(|_| {
+            (
+                Pose::of_free(&app.state.free_camera),
+                Pose::of_free(&to_free),
+            )
+        }),
+        left: None,
+    };
+    let id = cx
+        .lab
+        .animations
+        .start(investigation, seconds, easing, track);
+    Ok(started(id, seconds, wait))
+}
+
+pub(super) fn animate_cancel_handler(
+    cx: &mut Ctx,
+    params: Option<&Value>,
+) -> Result<Reply, RpcError> {
+    let map = params_object(params, &["id"])?;
+    let id = optional_u64(map, "id")?.ok_or_else(|| missing("id"))?;
+    Ok(Reply::Now(
+        json!({"cancelled": cx.lab.animations.cancel(id)}),
+    ))
+}
+
+pub(super) fn wait_handler(cx: &mut Ctx, params: Option<&Value>) -> Result<Reply, RpcError> {
+    let map = params_object(params, &["frames", "seconds"])?;
+    let frames = bounded_u32(map, "frames", 0, 100_000)?;
+    let seconds = bounded_f32(map, "seconds", 0.0, MOST_SECONDS)?;
+    match (frames, seconds) {
+        (Some(frames), None) => {
+            cx.host.app().map_err(session_error)?;
+            Ok(Reply::Later(Pending::Frames {
+                until: cx.host.frame_count() + u64::from(frames),
+                result: json!({"waited": {"frames": frames}}),
+            }))
+        }
+        (None, Some(seconds)) => Ok(Reply::Later(Pending::Seconds {
+            until: Instant::now() + Duration::from_secs_f32(seconds),
+            // The number as it was given, not as an f32 holds it.
+            result: json!({"waited": {"seconds": map.and_then(|m| m.get("seconds")).cloned()}}),
+        })),
+        _ => Err(RpcError::invalid_params(
+            "give `frames` or `seconds`, one of them",
+            "missing-parameter",
+        )),
+    }
+}
+
+/// A name `ui.open` refused, with the names it takes.
+fn unknown(what: &str, name: &str, known: Vec<String>) -> RpcError {
+    RpcError::app(
+        code::INVALID_PARAMS,
+        &format!("unknown-{what}"),
+        format!("no {what} `{name}` (one of: {})", known.join(", ")),
+        json!({what: name, "known": known}),
+    )
+}
+
+pub(super) fn ui_open_handler(cx: &mut Ctx, params: Option<&Value>) -> Result<Reply, RpcError> {
+    let map = params_object(params, &["tab", "panel", "inspect"])?;
+    let tab = optional_str(map, "tab")?;
+    let panel = optional_str(map, "panel")?;
+    let inspect = optional_str(map, "inspect")?;
+    let investigation = cx
+        .host
+        .investigation()
+        .ok_or_else(|| session_error(SessionError::NotOpen))?;
+    let app = cx.host.app().map_err(session_error)?;
+    // Every name is checked before anything opens.
+    let tab = match tab {
+        None => None,
+        Some(name) => {
+            let tabs = app.tab_ids();
+            let found = tabs.iter().find(|id| **id == name).copied();
+            let known = tabs.iter().map(|id| id.to_string()).collect();
+            Some(found.ok_or_else(|| unknown("tab", &name, known))?)
+        }
+    };
+    let panel_name = |mode: &PanelMode| format!("{mode:?}").to_lowercase();
+    let panel = match panel {
+        None => None,
+        Some(name) => Some(
+            PanelMode::ALL
+                .into_iter()
+                .find(|mode| panel_name(mode) == name)
+                .ok_or_else(|| {
+                    unknown(
+                        "panel",
+                        &name,
+                        PanelMode::ALL.iter().map(panel_name).collect(),
+                    )
+                })?,
+        ),
+    };
+    if let Some(key) = &inspect {
+        let graph = crate::graph::FrameGraph::new(investigation.scene_shading(), &[]);
+        graph.inspected(key).map_err(|message| {
+            session_error(SessionError::BadValue {
+                key: key.clone(),
+                message,
+            })
+        })?;
+    }
+    if let Some(tab) = tab {
+        app.apply(crate::ui::ViewerAction::SelectTab(crate::ui::DockTab(tab)));
+    }
+    if let Some(mode) = panel {
+        app.apply(crate::ui::ViewerAction::SetPanel(mode));
+    }
+    if inspect.is_some() {
+        crate::feature::graph::inspect(&mut app.state, inspect.clone());
+    }
+    Ok(Reply::Now(json!({
+        "tab": tab,
+        "panel": panel.map(|mode| panel_name(&mode)),
+        "inspect": inspect,
+    })))
+}
+
+/// The refusal of a timeline method in a viewer without a timeline.
+fn no_timeline() -> RpcError {
+    RpcError::app(
+        code::APP_UNAVAILABLE,
+        "unavailable",
+        "no timeline is loaded (the window plays one when the homepage's Watch opened it)",
+        Value::Null,
+    )
+}
+
+pub(super) fn timeline_play_handler(
+    cx: &mut Ctx,
+    params: Option<&Value>,
+) -> Result<Reply, RpcError> {
+    let map = params_object(params, &["from"])?;
+    let from = bounded_f32(map, "from", 0.0, 86_400.0)?;
+    let app = cx.host.app().map_err(session_error)?;
+    if !app.play_timeline(from) {
+        return Err(no_timeline());
+    }
+    Ok(Reply::Now(json!({"playing": true})))
+}
+
+pub(super) fn timeline_pause_handler(
+    cx: &mut Ctx,
+    params: Option<&Value>,
+) -> Result<Reply, RpcError> {
+    crate::rpc::protocol::empty_params(params)?;
+    let app = cx.host.app().map_err(session_error)?;
+    if !app.pause_timeline() {
+        return Err(no_timeline());
+    }
+    Ok(Reply::Now(json!({"playing": false})))
+}
+
+/// `caption.show`'s parameters.
+pub(super) fn caption_show_params() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "text": {"type": "string", "maxLength": crate::remote::caption::MOST_CHARS},
+            "seconds": {"type": "number", "minimum": 0, "maximum": MOST_SECONDS, "description": "how long it shows (default: until cleared or replaced)"}
+        },
+        "required": ["text"],
+        "additionalProperties": false
+    })
+}
+
+/// The parameters of a method that takes an id (`caption.clear`'s optional, `animate.cancel`'s required).
+pub(super) fn id_params() -> Value {
+    json!({
+        "type": "object",
+        "properties": {"id": {"type": "integer", "minimum": 0}},
+        "additionalProperties": false
+    })
+}
+
+/// `seconds`, `easing`, and `wait`, as each animation takes them.
+fn timing_schema() -> Map<String, Value> {
+    let schema = json!({
+        "seconds": {"type": "number", "minimum": 0, "maximum": MOST_SECONDS},
+        "easing": {"type": "string", "enum": ["smooth", "linear"], "description": "default smooth"},
+        "wait": {"type": "boolean", "description": "answer when it ends (default: at once, with its id)"}
+    });
+    match schema {
+        Value::Object(map) => map,
+        _ => Map::new(),
+    }
+}
+
+/// `values.animate`'s parameters.
+pub(super) fn values_animate_params() -> Value {
+    let mut properties = timing_schema();
+    properties.insert(
+        "values".into(),
+        json!({"type": "object", "description": "the values to move to, by key, as `values.set` takes them"}),
+    );
+    json!({"type": "object", "properties": properties, "required": ["values", "seconds"], "additionalProperties": false})
+}
+
+/// `camera.animate`'s parameters.
+pub(super) fn camera_animate_params() -> Value {
+    let camera = json!({
+        "type": "object",
+        "properties": {
+            "target": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
+            "yaw": {"type": "number"},
+            "pitch": {"type": "number"},
+            "distance": {"type": "number"},
+            "fov": {"type": "number"}
+        },
+        "additionalProperties": false
+    });
+    let mut properties = timing_schema();
+    properties.insert("main".into(), camera.clone());
+    properties.insert("free".into(), camera);
+    json!({"type": "object", "properties": properties, "required": ["seconds"], "additionalProperties": false})
+}
+
+/// `wait`'s parameters.
+pub(super) fn wait_params() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "frames": {"type": "integer", "minimum": 0, "maximum": 100000},
+            "seconds": {"type": "number", "minimum": 0, "maximum": MOST_SECONDS}
+        },
+        "additionalProperties": false
+    })
+}
+
+/// `ui.open`'s parameters.
+pub(super) fn ui_open_params() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "tab": {"type": "string", "description": "a dock tab's id"},
+            "panel": {"type": "string", "enum": PanelMode::ALL.iter().map(|m| format!("{m:?}").to_lowercase()).collect::<Vec<_>>()},
+            "inspect": {"type": "string", "description": "`<node>.<resource>`"}
+        },
+        "additionalProperties": false
+    })
+}
+
+/// `timeline.play`'s parameters.
+pub(super) fn timeline_play_params() -> Value {
+    json!({
+        "type": "object",
+        "properties": {"from": {"type": "number", "minimum": 0, "description": "seconds into the timeline"}},
+        "additionalProperties": false
+    })
+}

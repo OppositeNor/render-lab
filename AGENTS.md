@@ -63,7 +63,7 @@ present, read every `AGENTS.md` inside them before working on anything else.** I
   (`packages/render_lab/scenes/`), demonstrations (a package's `params.toml` and `demos/`, lab/src/demo.rs), and
   narrated timelines (a narration package's demos, `packages/<name>_narration/`) are such content: an edit shows on the next launch, without a rebuild. Nothing
   a scene needs is read before it plays (lab/src/loading.rs).
-- On-screen text is a key (`group-name`: Fluent ids have no dots) in the package's `text/en.ftl` and `text/zh-CN.ftl` (Project Fluent, loaded at run time), read with `tr("key")` (or `tr_with("key", args!(name = value))` for a message with variables, `{ $name }` in both languages). Formulas and code names in text are Fluent function calls, `{ FORMULA("LaTeX") }` and `{ CODE("Name") }` (lab/src/rich_text.rs). The package's build.rs (the lab's, for render_lab) fails on a key missing from a language, variables that differ between languages, an unknown key, or an unused one.
+- On-screen text is a key (`group-name`: Fluent ids have no dots) in the package's `text/en.ftl` and `text/zh-CN.ftl` (Project Fluent, loaded at run time), read with `tr("key")` (or `tr_with("key", args!(name = value))` for a message with variables, `{ $name }` in both languages). Formulas and code names in text are Fluent function calls, `{ FORMULA("LaTeX") }` and `{ CODE("Name") }` (lab/src/rich_text.rs). The package's build.rs (the lab's, for render_lab) fails on a key missing from a language, variables that differ between languages, an unknown key, or an unused one. The one exception is an agent's caption (`caption.show`, src/remote/caption.rs): runtime input, shown as given after its key's word.
 - Python: type-annotate parameters and returns, `X | None` unions, concrete generics. Rust: follow the surrounding code,
   formatted by rustfmt (`cargo fmt --all`, `rustfmt.toml`); no Rust lint or formatter of our own.
 - **Comments in function bodies.** Where a chunk of Rust or Python is hard to follow (a branch, a loop, a step of a
@@ -129,6 +129,7 @@ cargo clippy --release --locked --offline --workspace --all-targets   # clippy, 
 python3 tools/check_sizes.py                                # files of at most 1400 lines, Python functions of at most 100
 python3 tools/rpc_check.py --all                            # the RPC session's checks (GPU): open/step/read, values, graph/perf, reload, jobs
 python3 tools/rpc_check.py --all --transport listen         # the same, spoken on the remote endpoint `rpc --listen` names in its discovery file
+python3 tools/rpc_check.py --attach                         # the desktop lab in a window (`home --remote on`; needs a display, a virtual one on CI) driven on its endpoint
 python3 -m unittest tools/test_rpc_check.py                 # the RPC check's file names and UTF-8 text, without a GPU (its Windows tests skipped elsewhere)
 python3 tools/rpc_properties.py --all                       # what any RPC session holds (GPU): every value's errors and range ends, reopening and switching, every inspector read, each method's schema (`--transport listen`: on the endpoint)
 python3 -m unittest tools/test_rpc_properties.py            # its values and parameter sets, without a GPU
@@ -181,6 +182,7 @@ cargo run --release -- home --snapshot /path/to/res.png --page "viewer-resources
 cargo run --release -- home --snapshot /path/to/src.png --page viewer-source:<node>   # the full-screen DAG, that pass selected, the WGSL it is compiled from beside it
 cargo run --release -- home --snapshot /path/to/layout.png --page viewer-layout   # the viewer's windows moved, docked, and resized by the pointer; the layout written to layout.toml beside it
 cargo run --release -- home --snapshot /path/to/camera.png --page viewer-camera   # the camera's modes driven through the viewer's input and checked: drag orbits, Shift-drag pans, right-held flies (WASD, Q/E on world Y, wheel speed)
+cargo run --release -- home --snapshot /path/to/remote.png --page viewer-remote   # remote control's live host offscreen: a client on the endpoint opens, steps, reads the frame, is refused an unknown view and an experiment
 cargo run --release -- home --snapshot /path/to/scene.png --page "viewer-scene[:<entity>][@move|rotate|scale]"   # the Scene window open, an entity selected (object.teapot, value.lightX), its gizmo dragged
 cargo run --release -- home --snapshot /path/to/anim.png --page "viewer-animation[:<demo>][@<clip>=<seconds>]"   # the Animation tab: the demonstration's clips as a dopesheet, a clip scrubbed to a time
 cargo run --release -- home --snapshot /path/to/exp.png --page viewer-experiments   # the Experiment button's viewer: the Experiments tab (viewer-compare: a reference, a wipe, a measurement)

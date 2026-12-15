@@ -26,6 +26,7 @@ pub(super) fn run(
             snapshot,
             page,
             autotest,
+            remote,
         } => {
             let options = home::HomeOptions {
                 manifest_dir: manifest_dir.to_path_buf(),
@@ -33,6 +34,7 @@ pub(super) fn run(
                 height,
                 ui_scale: ui_scale.clamp(0.4, 1.5),
                 config_path: crate::config::Config::default_path(),
+                remote,
             };
             match (snapshot, autotest) {
                 (Some(png), _) => home_snapshot(&options, &page, &png),
@@ -61,6 +63,7 @@ pub(super) fn run(
                 fullscreen: false,
                 narration: crate::config::Config::default().narration,
                 tab: None,
+                demo: None,
                 layout: Default::default(),
                 settings: None,
             })
@@ -227,6 +230,7 @@ fn home_snapshot(options: &home::HomeOptions, page: &str, png: &Path) -> Result<
         ),
         "viewer-layout" => home::snapshot_layout(options, png),
         "viewer-camera" => home::snapshot_camera(options, png),
+        "viewer-remote" => home::snapshot_remote(options, png),
         _ if page == "viewer-scene"
             || page.starts_with("viewer-scene:")
             || page.starts_with("viewer-scene@") =>

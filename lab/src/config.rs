@@ -26,16 +26,24 @@ pub enum Category {
     Render,
     /// The volumes.
     Audio,
+    /// Remote control: whether agents may drive the lab.
+    Agents,
 }
 
 impl Category {
-    pub const ALL: [Category; 3] = [Category::Interface, Category::Render, Category::Audio];
+    pub const ALL: [Category; 4] = [
+        Category::Interface,
+        Category::Render,
+        Category::Audio,
+        Category::Agents,
+    ];
 
     pub fn key(self) -> &'static str {
         match self {
             Category::Interface => "interface",
             Category::Render => "render",
             Category::Audio => "audio",
+            Category::Agents => "agents",
         }
     }
 }
@@ -154,6 +162,8 @@ pub struct Config {
     pub theme: String,
     /// Interface: how the code panel draws pseudo-code listings (src/pseudocode.rs).
     pub listing_style: Style,
+    /// Agents: agents on this computer, signed in as this user, may drive the lab (src/remote/).
+    pub remote: bool,
     /// Render: open the homepage and the viewer in borderless fullscreen.
     pub fullscreen: bool,
     /// Audio: the homepage's music.
@@ -170,6 +180,7 @@ impl Default for Config {
             language: Locale::EN,
             theme: theme::DEFAULT.into(),
             listing_style: Style::Blocks,
+            remote: true,
             fullscreen: false,
             music: Volume::new(50),
             narration: Volume::new(100),
@@ -189,6 +200,7 @@ impl Config {
             }
             Category::Render => self.fullscreen != other.fullscreen,
             Category::Audio => self.music != other.music || self.narration != other.narration,
+            Category::Agents => self.remote != other.remote,
         }
     }
 
@@ -217,6 +229,11 @@ impl Config {
         let document = toml_edit::Document::parse(text)
             .with_context(|| format!("parse {}", path.display()))?;
         let mut config = Config::default();
+        if let Some(item) = document.get("remote") {
+            config.remote = item
+                .as_bool()
+                .with_context(|| format!("{}: `remote` must be true or false", path.display()))?;
+        }
         if let Some(item) = document.get("fullscreen") {
             config.fullscreen = item.as_bool().with_context(|| {
                 format!("{}: `fullscreen` must be true or false", path.display())
@@ -289,7 +306,7 @@ impl Config {
 
     pub fn to_toml(&self) -> String {
         let mut text = format!(
-            "# Render Lab settings, written by the homepage's Config page.\n\n# Interface: the homepage's language and the narrated edition it offers first ({}).\nlanguage = \"{}\"\n\n# Interface: the theme, a file's stem in a themes/ folder beside the binary or beside this file.\ntheme = \"{}\"\n\n# Interface: how the code panel draws pseudo-code listings: blocks, or text.\nlisting_style = \"{}\"\n\n# Render: open the homepage and the viewer in borderless fullscreen.\nfullscreen = {}\n",
+            "# Render Lab settings, written by the homepage's Config page.\n\n# Interface: the homepage's language and the narrated edition it offers first ({}).\nlanguage = \"{}\"\n\n# Interface: the theme, a file's stem in a themes/ folder beside the binary or beside this file.\ntheme = \"{}\"\n\n# Interface: how the code panel draws pseudo-code listings: blocks, or text.\nlisting_style = \"{}\"\n\n# Agents: let agents on this computer, signed in as you, drive the lab (its remote endpoint).\nremote = {}\n\n# Render: open the homepage and the viewer in borderless fullscreen.\nfullscreen = {}\n",
             Locale::all()
                 .into_iter()
                 .map(Locale::code)
@@ -298,6 +315,7 @@ impl Config {
             self.language.code(),
             self.theme.replace('\\', "\\\\").replace('"', "\\\""),
             self.listing_style.key(),
+            self.remote,
             self.fullscreen
         );
         for (name, what, volume) in [
@@ -354,6 +372,7 @@ mod tests {
             language: Locale::from_code("zh-CN").unwrap(),
             theme: "tokyo-night".into(),
             listing_style: Style::Text,
+            remote: false,
             music: Volume {
                 percent: 30,
                 muted: true,
@@ -382,6 +401,9 @@ mod tests {
                 ..Config::default()
             }
         );
+        assert!(Config::default().remote);
+        std::fs::write(&path, "remote = 1\n").unwrap();
+        assert!(Config::load(&path).is_err());
         std::fs::write(&path, "music_volume = 101\n").unwrap();
         assert!(Config::load(&path).is_err());
         std::fs::write(&path, "language = \"fr\"\n").unwrap();

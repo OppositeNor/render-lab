@@ -72,6 +72,8 @@ impl Host for Headless {
             Target::Viewport => self.session.read_view(None),
             Target::View(name) => self.session.read_view(Some(name)),
             Target::Inspect { node, resource } => self.session.read_resource(node, resource),
+            Target::Resource(resource) => self.session.read_last(resource),
+            Target::Image(key) => self.session.read_image(key),
         }
         .map_err(session_error)?;
         read_json(&request, &image, self.session.frame_count()).map(Reply::Now)

@@ -484,8 +484,9 @@ impl App {
         }
     }
 
-    pub(super) fn redraw(&mut self) -> Result<()> {
-        self.render(None)?;
+    /// Renders the frame (into `readback` too, if given) and presents it.
+    pub(super) fn redraw(&mut self, readback: Option<&wgpu::Buffer>) -> Result<()> {
+        self.render(readback)?;
         // Present: blit the RGBA frame to the swapchain.
         let renderer = self.renderer.as_ref().unwrap();
         let surface = self.surface.as_ref().unwrap();

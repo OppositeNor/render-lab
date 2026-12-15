@@ -24,6 +24,8 @@ pub trait Dispatch {
     fn drain_notifications(&mut self) -> Vec<(Option<ConnId>, String)> {
         Vec::new()
     }
+    /// Moves what runs on its own (animations) before the calls of a poll.
+    fn tick(&mut self, _host: &mut dyn Host) {}
     /// The session ends: stop any job.
     fn shutdown(&mut self) {}
 }
@@ -132,6 +134,7 @@ impl Hub {
         host: &mut dyn Host,
         budget: Option<Duration>,
     ) {
+        dispatch.tick(host);
         self.complete(host);
         let started = Instant::now();
         while let Some((conn, call)) = self.queue.pop_front() {
@@ -156,7 +159,7 @@ impl Hub {
     }
 
     /// Answers every waiting call whose condition holds.
-    fn complete(&mut self, host: &mut dyn Host) {
+    pub fn complete(&mut self, host: &mut dyn Host) {
         let mut still = Vec::new();
         for waiting in std::mem::take(&mut self.waiting) {
             let done = match &waiting.pending {

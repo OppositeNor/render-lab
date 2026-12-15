@@ -89,6 +89,7 @@ enum Command {
         /// viewer-layout (the viewer's windows moved, docked, and resized; the layout written beside the PNG as .toml), or
         /// viewer-scene[:<entity>][@move|rotate|scale] (the Scene window open, an entity selected, its gizmo dragged), or
         /// viewer-camera (the camera's modes driven through the input handlers and checked: orbit, pan, fly), or
+        /// viewer-remote (the viewer served to a client on the remote endpoint as a window is, its answers checked), or
         /// viewer-free[:<demo>] (the free camera on: the main camera and its view cone seen from beside it), or
         /// viewer-help[:viewport|entity|graph] (the help card open: what that context accepts), or
         /// select-knowledge (the selection page with the chosen feature's knowledge graph full screen),
@@ -98,6 +99,11 @@ enum Command {
         /// Check the homepage's controls offscreen and write a JSON report.
         #[arg(long)]
         autotest: Option<PathBuf>,
+        /// Remote control this run, whatever the settings say: on or off. With it on, agents of this user may
+        /// drive the window through its endpoint (src/remote/; `rpc_check.py --attach`). Snapshots and
+        /// autotests never listen.
+        #[arg(long, value_parser = parse_on_off)]
+        remote: Option<bool>,
     },
     /// The investigation's scripted test of the viewer's controls, in a window. Only an investigation
     /// that offers one (`Investigation::viewer_test`) has it; for any other it fails before a window opens.
@@ -512,6 +518,14 @@ fn script(
 
 /// `--resolution`: a 16:9 preset by its height, or WIDTHxHEIGHT (even, for
 /// FFmpeg's yuv420p).
+fn parse_on_off(value: &str) -> Result<bool, String> {
+    match value {
+        "on" => Ok(true),
+        "off" => Ok(false),
+        _ => Err(format!("`{value}`: on or off")),
+    }
+}
+
 fn parse_listing_style(value: &str) -> Result<crate::pseudocode::Style, String> {
     crate::pseudocode::Style::from_key(value).ok_or_else(|| format!("`{value}`: text or blocks"))
 }
@@ -613,6 +627,7 @@ pub fn main(app: App) -> Result<()> {
         snapshot: None,
         page: "title".into(),
         autotest: None,
+        remote: None,
     });
     // Lamlet runs before an investigation is chosen, unless one is given for its natives to check against.
     let command = match command {

@@ -12,13 +12,14 @@
 //! The interface is generic: methods take package, investigation, demo, and value names as strings and read
 //! what is installed at run time, so it names no particular package.
 
+pub(crate) mod animate;
 pub(crate) mod backend;
 pub mod host;
 pub mod hub;
-mod image;
+pub(crate) mod image;
 mod jobs;
 mod methods;
-mod protocol;
+pub(crate) mod protocol;
 mod server;
 
 #[cfg(test)]

@@ -172,6 +172,7 @@ pub(super) fn category_name(category: Category) -> &'static str {
         Category::Interface => tr("home-interface"),
         Category::Render => tr("home-render"),
         Category::Audio => tr("home-audio"),
+        Category::Agents => tr("home-agents"),
     }
 }
 

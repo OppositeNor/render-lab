@@ -79,6 +79,11 @@ Please investigate on <paper-title>. The paper is at <pdf-path>. Its source code
 The paper's story is told in six kinds of chapter, from the introduction and the related work to experiments run on
 your machine and the references.
 
+An agent can also drive the lab you are watching: while it runs, the desktop lab listens on a local endpoint that only
+your own account can reach, and an agent can open demonstrations, set values, read frames, and show you captions and
+animations, with a badge in the window while one is connected (Config → Agents turns it off). See
+[Remote control](docs/usage.md#remote-control-agents-driving-the-lab-you-are-watching).
+
 ## What this repository contains
 
 The shared lab (the homepage, the settings, and the code an investigation builds on) and the investigations of engines

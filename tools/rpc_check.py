@@ -161,6 +161,9 @@ class Client:
         command = [str(self.binary), "--root", str(self.root), "rpc"]
         if self.transport == "listen":
             command.append("--listen")
+        elif self.transport == "attach":
+            # The desktop lab in a window, its remote control on whatever the (fresh) settings say.
+            command[-1:] = ["home", "--remote", "on"]
         self.process = subprocess.Popen(
             command,
             stdin=subprocess.PIPE,
@@ -173,7 +176,7 @@ class Client:
         )
         self.lines = queue.Queue()
         threading.Thread(target=self._read_stderr, daemon=True).start()
-        if self.transport == "listen":
+        if self.transport in ("listen", "attach"):
             self.discovered = self._discover()
             self.endpoint = Endpoint(self.discovered["endpoint"])
             threading.Thread(target=self._read_endpoint, daemon=True).start()
@@ -190,7 +193,7 @@ class Client:
         deadline = time.time() + 60
         while time.time() < deadline:
             if self.process.poll() is not None:
-                fail(f"`rpc --listen` exited ({self.process.returncode}); stderr: {self.tail()}")
+                fail(f"the lab exited ({self.process.returncode}); stderr: {self.tail()}")
             with contextlib.suppress(OSError, ValueError):
                 return parse_discovery(path.read_text(encoding="utf-8"), self.process.pid)
             time.sleep(0.05)
@@ -290,6 +293,9 @@ class Client:
     def close(self) -> None:
         if self.endpoint is not None:
             self.endpoint.close()
+        # The window has no lifeline: it is asked to end.
+        if self.transport == "attach":
+            self.process.terminate()
         if self.process.stdin is not None:
             self.process.stdin.close()
         try:
@@ -951,6 +957,105 @@ def check_errors(client: Client, package: str | None) -> None:
     note("an unknown demo is -32003")
 
 
+def check_images(client: Client, investigation: Json) -> None:
+    """`images.list`, and a read of each kind it lists that is not the frame's."""
+    targets = client.request("images.list")["targets"]
+    kinds = {target["kind"] for target in targets}
+    for kind in ("frame", "view", "resource", "inspect"):
+        if kind not in kinds:
+            fail(f"images.list has no {kind} target: {sorted(kinds)}")
+    resource = next(t["target"] for t in targets if t["kind"] == "resource")
+    image = read_image(client.request("read", {"target": resource}))
+    if image.shape[0] < 1 or image.shape[1] < 1:
+        fail(f"{resource} read nothing")
+    note(f"images.list lists {len(targets)} targets; {resource} reads {image.shape[1]}x{image.shape[0]}")
+    for target in [t["target"] for t in targets if t["kind"] == "image"][:3]:
+        image = read_image(client.request("read", {"target": target}))
+        note(f"{target} reads {image.shape[1]}x{image.shape[0]}")
+    answer = client.call("read", {"target": "image:no-such-image"})
+    if answer.get("error", {}).get("data", {}).get("kind") != "unknown-image":
+        fail(f"an unknown image answered {answer}")
+    note("an unknown image is refused with the known ones")
+
+
+def check_demo(client: Client, out: Path, package: str | None) -> None:
+    """The demonstration methods on the headless session: images, a caption in the frame, animations, waits, the
+    panel opened, and a timeline refused where there is none."""
+    investigation = first_investigation(client, package)
+    client.request("open", {"package": package_arg(investigation), "demo": investigation["demos"][0]})
+    check_images(client, investigation)
+    client.request("step", {"frames": 2})
+    before = read_image(client.request("read", {"target": "frame"}))
+    shown = client.request("caption.show", {"text": "An agent's caption"})
+    client.request("step", {"frames": 1})
+    captioned = read_image(client.request("read", {"target": "frame"}))
+    Image.fromarray(captioned).save(out / "caption.png")
+    # The frame moves on between the two reads; the caption's own change is the bottom quarter's.
+    bottom = before.shape[0] * 3 // 4
+    if not np.any(before[bottom:] != captioned[bottom:]):
+        fail("the caption drew nothing at the bottom of the frame")
+    if not client.request("caption.clear", {"id": shown["id"]})["cleared"]:
+        fail("caption.clear did not clear the caption")
+    note("caption.show draws its line at the bottom of the frame, caption.clear takes it away")
+    camera = client.request("camera.get")["main"]
+    yaw = (camera["yaw"] + 30.0 + 180.0) % 360.0 - 180.0
+    client.request("camera.animate", {"main": {"yaw": yaw}, "seconds": 0.3, "wait": True})
+    client.request("step", {"frames": 1})
+    after = client.request("camera.get")["main"]["yaw"]
+    if abs((after - yaw + 180.0) % 360.0 - 180.0) > 0.01:
+        fail(f"camera.animate ended at yaw {after}, not {yaw}")
+    note("camera.animate with wait answers when the camera is where it asked")
+    animation = client.request("camera.animate", {"main": {"yaw": camera["yaw"]}, "seconds": 60})
+    if not client.request("animate.cancel", {"id": animation["id"]})["cancelled"]:
+        fail("animate.cancel did not find the running animation")
+    note("animate.cancel stops a running animation")
+    waited = client.request("wait", {"seconds": 0.1})
+    if waited.get("waited") != {"seconds": 0.1}:
+        fail(f"wait answered {waited}")
+    opened = client.request("ui.open", {"panel": "graph"})
+    if opened["panel"] != "graph":
+        fail(f"ui.open answered {opened}")
+    answer = client.call("ui.open", {"tab": "no-such-tab"})
+    if answer.get("error", {}).get("data", {}).get("kind") != "unknown-tab":
+        fail(f"an unknown tab answered {answer}")
+    answer = client.call("timeline.play", {})
+    if answer.get("error", {}).get("code") != -32012:
+        fail(f"timeline.play without a timeline answered {answer}")
+    note("wait, ui.open (and its unknown tab), and timeline.play without a timeline answer as they should")
+
+
+def check_attach(client: Client, package: str | None) -> None:
+    """The desktop lab's window, driven through its remote endpoint: the live host opens, waits for frames, reads
+    what the window drew, and refuses what would start a second GPU process."""
+    described = client.request("describe")
+    if described.get("host") != "live":
+        fail(f"describe names the host {described.get('host')}, not live")
+    note("describe names the live host")
+    investigation = first_investigation(client, package)
+    demos = list(investigation["demos"])
+    if not demos:
+        fail(f"{investigation['path']} has no demonstrations")
+    for demo in [demos[-1], demos[0]]:
+        opened = client.request("open", {"package": package_arg(investigation), "demo": demo})
+        if opened["demo"]["key"] != demo or len(opened.get("window", [])) != 2:
+            fail(f"open answered {opened}")
+        width, height = opened["window"]
+        frame = read_image(client.request("read", {"target": "frame"}))
+        if frame.shape[:2] != (height, width):
+            fail(f"{demo}: read a {frame.shape[1]}x{frame.shape[0]} frame of a {width}x{height} window")
+        viewport = client.request("read", {"target": "viewport"})
+        if viewport.get("rect") is None:
+            fail(f"{demo}: read viewport did not say where it was")
+        stepped = client.request("step", {"frames": 3})
+        if stepped["frame"] < opened["frame"] + 3:
+            fail(f"{demo}: step answered at frame {stepped['frame']}, opened at {opened['frame']}")
+        note(f"{demo}: opened in the window, its frame and viewport read, step waited for its frames")
+    answer = client.call("experiment", {"file": "none.toml"})
+    if answer.get("error", {}).get("code") != -32012:
+        fail(f"experiment on the window answered {answer}, not -32012")
+    note("experiment on the window is -32012 (unavailable)")
+
+
 def check_before_open(client: Client) -> None:
     answer = client.call("read", {"target": "frame"})
     error = answer.get("error", {})
@@ -966,7 +1071,7 @@ def main() -> int:
     parser.add_argument("--package", help="the investigation's package (default: the first available)")
     parser.add_argument("--demo", action="append", default=[], help="a demonstration to check (repeatable)")
     parser.add_argument(
-        "--phase", action="append", default=[], choices=["session", "values", "inspect", "reload", "jobs"]
+        "--phase", action="append", default=[], choices=["session", "values", "inspect", "reload", "jobs", "demo"]
     )
     parser.add_argument("--all", action="store_true", help="run every phase in order")
     parser.add_argument(
@@ -974,6 +1079,11 @@ def main() -> int:
         choices=TRANSPORTS,
         default="stdio",
         help="speak on stdin/stdout, or start `rpc --listen` and speak on the endpoint its discovery file names",
+    )
+    parser.add_argument(
+        "--attach",
+        action="store_true",
+        help="start the desktop lab (`home --remote on`, a window: needs a display) and check it on its endpoint",
     )
     parser.add_argument("--keep", action="store_true")
     parser.add_argument(
@@ -988,7 +1098,11 @@ def main() -> int:
             file=sys.stderr,
         )
         return 2
-    phases = options.phase or (["session", "values", "inspect", "reload", "jobs"] if options.all else ["session"])
+    phases = options.phase or (
+        ["session", "values", "inspect", "reload", "jobs", "demo"] if options.all else ["session"]
+    )
+    if options.attach:
+        phases, options.transport = ["attach"], "attach"
     if options.out is None:
         # Without `--out`, a fresh folder of this user's own, removed afterwards.
         options.out = Path(tempfile.mkdtemp(prefix="rpc-check-"))
@@ -1032,6 +1146,10 @@ def run_phase(client: Client, phase: str, out: Path, options: argparse.Namespace
         check_reload(client, out, options.package, options.allow_dirty)
     elif phase == "jobs":
         check_jobs(client, out, options.package)
+    elif phase == "demo":
+        check_demo(client, out, options.package)
+    elif phase == "attach":
+        check_attach(client, options.package)
     elif phase == "session":
         check_before_open(client)
         check_session(client, out, options.package, options.demo)

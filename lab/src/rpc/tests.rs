@@ -461,3 +461,29 @@ fn a_method_the_host_does_not_offer_is_unavailable() {
     assert_eq!(selftest["available"], false);
     assert!(selftest["unavailable"].is_string());
 }
+
+#[test]
+fn read_targets_parse_by_their_prefix() {
+    use super::host::Target;
+    assert_eq!(Target::parse("frame"), Some(Target::Frame));
+    assert_eq!(
+        Target::parse("resource:hdr"),
+        Some(Target::Resource("hdr".into()))
+    );
+    assert_eq!(
+        Target::parse("image:render_lab.icon/globe"),
+        Some(Target::Image("render_lab.icon/globe".into()))
+    );
+    assert_eq!(
+        Target::parse("view:main"),
+        Some(Target::View("main".into()))
+    );
+    assert_eq!(
+        Target::parse("lighting.hdr"),
+        Some(Target::Inspect {
+            node: "lighting".into(),
+            resource: "hdr".into()
+        })
+    );
+    assert_eq!(Target::parse("nothing"), None);
+}

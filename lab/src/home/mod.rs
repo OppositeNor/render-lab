@@ -106,6 +106,8 @@ pub struct HomeOptions {
     pub ui_scale: f32,
     /// The settings file (`Config::default_path`); None keeps settings for the session only.
     pub config_path: Option<PathBuf>,
+    /// `--remote`: remote control on or off this run, over the settings' `remote`.
+    pub remote: Option<bool>,
 }
 
 /// How long tried render settings stay before they are put back unless kept.

@@ -2,6 +2,9 @@
 //! RPC server's command loop. It is the same viewer the snapshot pages build (`snapshot::load_app`,
 //! `snapshot::settle`), so a frame drawn here is the frame a `home --snapshot --page viewer:<demo>` draws.
 
+mod images;
+pub use images::*;
+
 use super::*;
 use crate::investigation::Investigation;
 use crate::readback;
@@ -39,6 +42,8 @@ pub enum SessionError {
     },
     /// The value's JSON does not fit its type (a number for a vector, an unknown choice, …).
     BadValue { key: String, message: String },
+    /// No published image or PNG resource of that key.
+    UnknownImage { image: String, known: Vec<String> },
     /// A readback or other I/O failed.
     Io(String),
     /// Cooking or reloading the content failed.
@@ -71,6 +76,11 @@ impl std::fmt::Display for SessionError {
             SessionError::UnknownView { view, known } => {
                 write!(f, "no view `{view}` (the frame's: {})", known.join(", "))
             }
+            SessionError::UnknownImage { image, known } => write!(
+                f,
+                "no image `{image}` (the investigation's: {})",
+                known.join(", ")
+            ),
             SessionError::UnknownValue { key } => write!(f, "no value `{key}`"),
             SessionError::OutOfRange { key, value, range } => write!(
                 f,
@@ -225,6 +235,7 @@ impl Session {
             fullscreen: false,
             narration: crate::config::Config::default().narration,
             tab: None,
+            demo: None,
             layout: Default::default(),
             settings: None,
         };
@@ -328,21 +339,10 @@ impl Session {
     /// The scene area, or the named view: a part of the whole frame.
     pub fn read_view(&mut self, name: Option<&str>) -> Result<Image, SessionError> {
         let (app, buffer) = Session::parts(&mut self.app, &self.buffer)?;
-        let layout = app.renderer().frame_layout();
-        let rect = match name {
-            None | Some("viewport") => {
-                let [x, y, w, h] = layout.viewport_px();
-                [x, y, w, h]
-            }
-            Some(name) => view_rect(app, name).ok_or_else(|| SessionError::UnknownView {
-                view: name.to_string(),
-                known: view_names(app),
-            })?,
-        };
         let gpu = self.gpu.as_ref().expect("a GPU");
         let size = self.size;
         let frame = readback::read_rgba(&gpu.device, &gpu.queue, buffer, size);
-        Ok(crop(&frame, size, rect))
+        crop_view(app, &frame, size, name)
     }
 
     /// The inspector's image of `<node>.<resource>` right after `node`: the inspector draws it into its own
@@ -355,57 +355,29 @@ impl Session {
             .as_ref()
             .map(|o| o.investigation)
             .ok_or(SessionError::NotOpen)?;
-        let graph = crate::graph::FrameGraph::new(investigation.scene_shading(), &[]);
-        if graph.node(node).is_none() {
-            return Err(SessionError::UnknownNode {
-                node: node.to_string(),
-                known: graph.nodes.iter().map(|n| n.name.to_string()).collect(),
-            });
-        }
-        if graph.resource(resource).is_none() {
-            return Err(SessionError::UnknownResource {
-                resource: resource.to_string(),
-                known: graph.resources.iter().map(|r| r.name.to_string()).collect(),
-            });
-        }
-        let key = format!("{node}.{resource}");
-        graph
-            .inspected(&key)
-            .map_err(|message| SessionError::BadValue {
-                key: key.clone(),
-                message,
-            })?;
         let (app, buffer) = Session::parts(&mut self.app, &self.buffer)?;
         let gpu = self.gpu.as_ref().expect("a GPU").clone();
         let saved_frame =
             crate::readback::read_buffer(&gpu.device, &gpu.queue, buffer, 0, buffer.size());
-        let saved_images = app.state.images.clone();
-        let saved_highlight = app.state.highlight.clone();
-        crate::feature::graph::inspect(&mut app.state, Some(key));
-        let drawn = app.render(Some(buffer));
-        app.frames += 1;
-        let image = if drawn.is_ok() {
-            app.renderer()
-                .read_inspection(crate::feature::graph::INSPECTOR)
-        } else {
-            None
-        };
-        app.state.images = saved_images;
-        app.state.highlight = saved_highlight;
-        let _ = app.render(Some(buffer));
-        app.frames += 1;
+        let before = app.frames;
+        let image = inspect_image(app, Some(buffer), investigation, node, resource);
         gpu.queue.write_buffer(buffer, 0, &saved_frame);
-        self.frames += 2;
-        drawn.map_err(|e| SessionError::Load(format!("drawing the inspector: {e:#}")))?;
-        let (rgba, size) = image.ok_or_else(|| {
-            SessionError::Io("the inspector drew nothing for that resource".into())
-        })?;
-        Ok(Image {
-            rgba,
-            size,
-            rect: None,
-            frame: size,
-        })
+        self.frames += app.frames - before;
+        image
+    }
+
+    /// `resource` as the frame leaves it: the inspector's image right after its last writer.
+    pub fn read_last(&mut self, resource: &str) -> Result<Image, SessionError> {
+        let investigation = self.investigation().ok_or(SessionError::NotOpen)?;
+        let node = last_writer(investigation, resource)?;
+        self.read_resource(&node, resource)
+    }
+
+    /// The published image or PNG resource `key`.
+    pub fn read_image(&mut self, key: &str) -> Result<Image, SessionError> {
+        let investigation = self.investigation().ok_or(SessionError::NotOpen)?;
+        let app = self.app.as_ref().ok_or(SessionError::NotOpen)?;
+        published_image(app, investigation, key)
     }
 
     /// The open viewer.
@@ -569,13 +541,7 @@ pub fn set_camera(
     free: Option<&serde_json::Map<String, serde_json::Value>>,
 ) -> Result<(crate::camera::OrbitCamera, crate::camera::FreeCamera), SessionError> {
     // Both sides are validated before either is placed: a refused free camera must not move the main one.
-    let (mut camera, mut free_camera) = app.cameras();
-    if let Some(fields) = main {
-        camera = camera_from(fields, camera, "camera")?;
-    }
-    if let Some(fields) = free {
-        free_camera = free_camera_from(fields, free_camera, "freeCamera")?;
-    }
+    let (camera, free_camera) = camera_targets(app, main, free)?;
     if main.is_some() {
         app.place_camera(camera);
     }
@@ -663,6 +629,96 @@ fn panic_text(panic: &(dyn std::any::Any + Send)) -> String {
         .cloned()
         .or_else(|| panic.downcast_ref::<&str>().map(|s| (*s).to_string()))
         .unwrap_or_else(|| "unknown panic".into())
+}
+
+/// The scene area (`name` None or `viewport`), or the named view, cropped from `frame` (`size`), the last frame
+/// `app` drew.
+pub fn crop_view(
+    app: &App,
+    frame: &[u8],
+    size: [u32; 2],
+    name: Option<&str>,
+) -> Result<Image, SessionError> {
+    let layout = app.renderer().frame_layout();
+    let rect = match name {
+        None | Some("viewport") => {
+            let [x, y, w, h] = layout.viewport_px();
+            [x, y, w, h]
+        }
+        Some(name) => view_rect(app, name).ok_or_else(|| SessionError::UnknownView {
+            view: name.to_string(),
+            known: view_names(app),
+        })?,
+    };
+    Ok(crop(frame, size, rect))
+}
+
+/// Whether `name` is a view of the frame `app` drew last.
+pub fn check_view(app: &App, name: &str) -> Result<(), SessionError> {
+    if name == "viewport" || view_rect(app, name).is_some() {
+        return Ok(());
+    }
+    Err(SessionError::UnknownView {
+        view: name.to_string(),
+        known: view_names(app),
+    })
+}
+
+/// The inspector's image of `<node>.<resource>` right after `node`: the inspector draws it into its own texture,
+/// so `app` renders once with it and reads it, then once without it, so its next frame is as it was (`readback`,
+/// if given, is drawn into, and the caller puts it back). Two renders, never presented: they advance the
+/// viewer's history, and its frame count by two.
+pub fn inspect_image(
+    app: &mut App,
+    readback: Option<&wgpu::Buffer>,
+    investigation: &'static dyn Investigation,
+    node: &str,
+    resource: &str,
+) -> Result<Image, SessionError> {
+    let graph = crate::graph::FrameGraph::new(investigation.scene_shading(), &[]);
+    if graph.node(node).is_none() {
+        return Err(SessionError::UnknownNode {
+            node: node.to_string(),
+            known: graph.nodes.iter().map(|n| n.name.to_string()).collect(),
+        });
+    }
+    if graph.resource(resource).is_none() {
+        return Err(SessionError::UnknownResource {
+            resource: resource.to_string(),
+            known: graph.resources.iter().map(|r| r.name.to_string()).collect(),
+        });
+    }
+    let key = format!("{node}.{resource}");
+    graph
+        .inspected(&key)
+        .map_err(|message| SessionError::BadValue {
+            key: key.clone(),
+            message,
+        })?;
+    let saved_images = app.state.images.clone();
+    let saved_highlight = app.state.highlight.clone();
+    crate::feature::graph::inspect(&mut app.state, Some(key));
+    let drawn = app.render(readback);
+    app.frames += 1;
+    let image = if drawn.is_ok() {
+        app.renderer()
+            .read_inspection(crate::feature::graph::INSPECTOR)
+    } else {
+        None
+    };
+    app.state.images = saved_images;
+    app.state.highlight = saved_highlight;
+    let _ = app.render(readback);
+    app.frames += 1;
+    drawn.map_err(|e| SessionError::Load(format!("drawing the inspector: {e:#}")))?;
+    let (rgba, size) = image
+        .ok_or_else(|| SessionError::Io("the inspector drew nothing for that resource".into()))?;
+    Ok(Image {
+        rgba,
+        size,
+        rect: None,
+        frame: size,
+    })
 }
 
 /// The pixel rectangle of the frame view `name`.
@@ -795,6 +851,22 @@ pub fn apply_values(
         read_back.insert(key.clone(), value);
     }
     Ok(read_back)
+}
+
+/// The main and free cameras `main` and `free` name, each over the one `app` shows (both checked, neither placed).
+pub fn camera_targets(
+    app: &App,
+    main: Option<&serde_json::Map<String, serde_json::Value>>,
+    free: Option<&serde_json::Map<String, serde_json::Value>>,
+) -> Result<(crate::camera::OrbitCamera, crate::camera::FreeCamera), SessionError> {
+    let (mut camera, mut free_camera) = app.cameras();
+    if let Some(fields) = main {
+        camera = camera_from(fields, camera, "camera")?;
+    }
+    if let Some(fields) = free {
+        free_camera = free_camera_from(fields, free_camera, "freeCamera")?;
+    }
+    Ok((camera, free_camera))
 }
 
 /// The camera fields an object may name.

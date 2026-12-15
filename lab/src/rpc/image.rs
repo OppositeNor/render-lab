@@ -95,6 +95,31 @@ pub fn resize(rgba: &[u8], size: [u32; 2], max_side: u32) -> (Vec<u8>, [u32; 2])
 
 /// The standard base64 of `data`, padded. The transport needs no decoder: clients decode what the server
 /// sends.
+/// A PNG's pixels as RGBA, rows from the top, and its size.
+pub fn decode_png(bytes: &[u8]) -> Result<(Vec<u8>, [u32; 2])> {
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
+    decoder.set_transformations(png::Transformations::normalize_to_color8());
+    let mut reader = decoder.read_info()?;
+    let mut out = vec![0; reader.output_buffer_size().context("a PNG too large")?];
+    let info = reader.next_frame(&mut out)?;
+    out.truncate(info.buffer_size());
+    // Grey and RGB pixels gain the channels RGBA has; an alpha is kept.
+    let rgba = match info.color_type {
+        png::ColorType::Rgba => out,
+        png::ColorType::Rgb => out
+            .chunks(3)
+            .flat_map(|p| [p[0], p[1], p[2], 255])
+            .collect(),
+        png::ColorType::GrayscaleAlpha => out
+            .chunks(2)
+            .flat_map(|p| [p[0], p[0], p[0], p[1]])
+            .collect(),
+        png::ColorType::Grayscale => out.iter().flat_map(|&g| [g, g, g, 255]).collect(),
+        png::ColorType::Indexed => anyhow::bail!("an indexed PNG was not expanded"),
+    };
+    Ok((rgba, [info.width, info.height]))
+}
+
 pub fn base64(data: &[u8]) -> String {
     const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(data.len().div_ceil(3) * 4);

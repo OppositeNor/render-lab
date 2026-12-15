@@ -2,6 +2,7 @@
 //! the function that runs it. `describe` reads the table and the dispatcher looks methods up in it, so the two
 //! cannot drift.
 
+mod demo;
 mod jobs;
 mod session;
 
@@ -87,12 +88,21 @@ pub static METHODS: &[Method] = &[
     },
     Method {
         name: "read",
-        description: "Read the whole frame, the scene area, a named view, or the inspector's image of `<node>.<resource>` after that node, as a base64 PNG or raw RGBA.",
+        description: "Read the whole frame, the scene area, a named view, the inspector's image of `<node>.<resource>` after that node, a resource as the frame leaves it, or a published image, as a base64 PNG or raw RGBA.",
         params: read_params,
         result: object_result,
         handler: session::read_handler,
         needs_session: true,
         draws: true,
+    },
+    Method {
+        name: "images.list",
+        description: "Every target `read` takes now: the frame, its views, each resource (`resource:`) and node's view of it (`<node>.<resource>`), and the published images and PNG resources (`image:`), each with its kind.",
+        params: none_params,
+        result: object_result,
+        handler: session::images_list_handler,
+        needs_session: true,
+        draws: false,
     },
     Method {
         name: "values.list",
@@ -191,6 +201,87 @@ pub static METHODS: &[Method] = &[
         result: object_result,
         handler: jobs::job_cancel_handler,
         needs_session: false,
+        draws: false,
+    },
+    Method {
+        name: "caption.show",
+        description: "Show a caption of the agent's own over the window (the viewer's caption bar, the homepage's foot) until cleared, replaced, or `seconds` are up; text at most 500 characters.",
+        params: demo::caption_show_params,
+        result: object_result,
+        handler: demo::caption_show_handler,
+        needs_session: false,
+        draws: false,
+    },
+    Method {
+        name: "caption.clear",
+        description: "Take the caption away (only if it is `id`, when given).",
+        params: demo::id_params,
+        result: object_result,
+        handler: demo::caption_clear_handler,
+        needs_session: false,
+        draws: false,
+    },
+    Method {
+        name: "values.animate",
+        description: "Move values from where they are to `values` over `seconds` (easing smooth or linear); whole numbers, flags, and choices jump at the end. Answers its id, or when it ends with `wait`.",
+        params: demo::values_animate_params,
+        result: object_result,
+        handler: demo::values_animate_handler,
+        needs_session: true,
+        draws: false,
+    },
+    Method {
+        name: "camera.animate",
+        description: "Move the main and/or free camera to the fields given (target, yaw the short way, pitch, distance, fov) over `seconds`; the user's own drag stops it. Answers its id, or when it ends with `wait`.",
+        params: demo::camera_animate_params,
+        result: object_result,
+        handler: demo::camera_animate_handler,
+        needs_session: true,
+        draws: false,
+    },
+    Method {
+        name: "animate.cancel",
+        description: "Stop an animation where it is.",
+        params: demo::id_params,
+        result: object_result,
+        handler: demo::animate_cancel_handler,
+        needs_session: false,
+        draws: false,
+    },
+    Method {
+        name: "wait",
+        description: "Answer once the viewer has drawn `frames` more frames, or `seconds` have passed.",
+        params: demo::wait_params,
+        result: object_result,
+        handler: demo::wait_handler,
+        needs_session: false,
+        draws: false,
+    },
+    Method {
+        name: "ui.open",
+        description: "Open a dock tab (`tab`, its id), the panel (`panel`: values, code, performance, graph, dag, resources, …), and/or the inspector on `<node>.<resource>` (`inspect`).",
+        params: demo::ui_open_params,
+        result: object_result,
+        handler: demo::ui_open_handler,
+        needs_session: true,
+        draws: false,
+    },
+    Method {
+        name: "timeline.play",
+        description: "Play the viewer's timeline (into timeline mode), from `from` seconds if given; refused without a timeline.",
+        params: demo::timeline_play_params,
+        result: object_result,
+        handler: demo::timeline_play_handler,
+        needs_session: true,
+        draws: false,
+    },
+    Method {
+        name: "timeline.pause",
+        description: "Pause the viewer's timeline where it is; refused without a timeline.",
+        params: none_params,
+        result: object_result,
+        handler: demo::timeline_pause_handler,
+        needs_session: true,
         draws: false,
     },
 ];
@@ -298,7 +389,7 @@ fn read_params() -> Value {
     json!({
         "type": "object",
         "properties": {
-            "target": {"type": "string", "description": "`frame` (default), `viewport`, `view:<name>`, or `<node>.<resource>`"},
+            "target": {"type": "string", "description": "`frame` (default), `viewport`, `view:<name>`, `<node>.<resource>`, `resource:<name>` (as the frame leaves it), or `image:<key>` (a published image or PNG resource); `images.list` lists them"},
             "format": {"type": "string", "enum": ["png", "raw"]},
             "maxSide": {"type": "integer", "minimum": 1, "maximum": image::MAX_SIDE, "description": "downscale the longer side to this many pixels"}
         },

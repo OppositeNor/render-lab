@@ -60,6 +60,7 @@ mod events;
 mod frame;
 mod input;
 mod playback;
+mod remote;
 /// The offscreen viewer the RPC session drives.
 pub mod session;
 mod snapshot;
@@ -101,6 +102,8 @@ pub struct ViewerOptions {
     /// Opened on this tab by a homepage button: the Experiment button's (the changed values kept from one
     /// demonstration to the next, src/experiment.rs), or a feature's (src/feature/), set up once the scene is.
     pub tab: Option<DockTab>,
+    /// Opened on this demonstration (an agent's `open`, src/remote/live.rs); None: the investigation's first.
+    pub demo: Option<crate::shot::DemoId>,
     /// The layout's dragged sizes (the settings'), and the settings file a
     /// drag writes them to (None: kept for this run only).
     pub layout: crate::config::ViewerLayout,
@@ -294,7 +297,11 @@ impl App {
         });
         let state = match (&timeline, start_in_timeline) {
             (Some(t), true) => t.state_at(start_frame),
-            _ => ShotState::for_demo(investigation::current().demos()[0]),
+            _ => ShotState::for_demo(
+                options
+                    .demo
+                    .unwrap_or_else(|| investigation::current().demos()[0]),
+            ),
         };
         let camera = state.camera;
         let scene = investigation::current().demo_scene(state.demo);

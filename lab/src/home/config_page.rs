@@ -296,6 +296,7 @@ impl Editing<'_> {
                     }
                     Category::Render => self.render(ui),
                     Category::Audio => self.audio(ui),
+                    Category::Agents => self.remote(ui),
                 }
             });
         });
@@ -393,6 +394,34 @@ impl Editing<'_> {
             pending.listing_style = defaults.listing_style;
         }
         hint(ui, tr("home-listing_style_hint"));
+    }
+
+    /// Remote control: whether agents of this user may drive the lab through its endpoint.
+    fn remote(&mut self, ui: &mut egui::Ui) {
+        let defaults = Config::default();
+        let trying = self.trying;
+        let widgets = &mut *self.widgets;
+        let pending = &mut self.settings.pending;
+        heading(ui, tr("home-remote"));
+        let (_, restore) = option_row(
+            ui,
+            widgets,
+            "remote",
+            pending.remote != defaults.remote,
+            on_off(defaults.remote),
+            !trying,
+            |ui, widgets| {
+                let r = ui.checkbox(
+                    &mut pending.remote,
+                    RichText::new(tr("home-remote_allow")).font(FontId::new(30.0, ui::bold())),
+                );
+                widgets.push(("option:remote".into(), r.rect));
+            },
+        );
+        if restore {
+            pending.remote = defaults.remote;
+        }
+        hint(ui, tr("home-remote_hint"));
     }
 
     /// The theme: the themes beside the binary, the folders they are read from, and the errors of those that

@@ -25,6 +25,8 @@ pub(super) struct HomeApp<'a> {
     /// F11: save the next presented frame (`readback::screenshot`).
     pub(super) screenshot: bool,
     pub(super) choice: Option<Choice>,
+    /// The demonstration the choice opens on (an agent's `open`, src/remote/live.rs); None: the first.
+    pub(super) demo: Option<crate::shot::DemoId>,
     pub(super) error: Option<anyhow::Error>,
     /// The sound of a control being clicked.
     pub(super) click: &'a mut Option<AudioPlayer>,
@@ -96,6 +98,9 @@ impl HomeApp<'_> {
             }
             _ => return,
         };
+        // Remote control follows the setting (or `--remote`); an agent's calls run before the page is drawn.
+        crate::remote::live::set_enabled(self.options.remote.unwrap_or(self.home.applied.remote));
+        crate::remote::live::poll_home();
         let view = frame.texture.create_view(&Default::default());
         let events = std::mem::take(&mut self.events);
         let time = self.started.elapsed().as_secs_f32();
@@ -115,6 +120,14 @@ impl HomeApp<'_> {
             self.home,
             None,
         );
+        // An agent's `open` leaves the homepage as a click on the investigation would.
+        let choice = choice.or_else(|| {
+            let navigate = crate::remote::live::take_navigation()?;
+            self.demo = Some(navigate.demo);
+            Some(Choice::Explore {
+                investigation: navigate.investigation,
+            })
+        });
         if std::mem::take(&mut self.home.clicked)
             && let Some(click) = self.click.as_mut()
         {
@@ -248,7 +261,25 @@ pub fn run(options: HomeOptions) -> Result<()> {
         .map(|m| m.looping(2.0));
     // So are its clicks. The player outlives each page, so the click that opens the viewer is heard.
     let mut click = AudioPlayer::new(resources::get(CLICK).path(), &options.manifest_dir);
+    let _remote = RemoteOff;
     loop {
+        // An agent's `open` that left a viewer goes straight to the next one, without the homepage between.
+        if let Some(navigate) = crate::remote::live::take_navigation() {
+            let choice = Choice::Explore {
+                investigation: navigate.investigation,
+            };
+            if !open(
+                choice,
+                Some(navigate.demo),
+                &mut event_loop,
+                &mut home,
+                &options,
+                size,
+            ) {
+                return Ok(());
+            }
+            continue;
+        }
         // Each turn shows the homepage until it chooses, then opens the choice; coming back shows it again.
         let heard_music = home.applied.music;
         if let Some(m) = music.as_mut() {
@@ -267,6 +298,7 @@ pub fn run(options: HomeOptions) -> Result<()> {
             shown_fullscreen: false,
             screenshot: false,
             choice: None,
+            demo: None,
             error: None,
             click: &mut click,
             music: &mut music,
@@ -277,14 +309,24 @@ pub fn run(options: HomeOptions) -> Result<()> {
             return Err(e);
         }
         let choice = app.choice.unwrap_or(Choice::Quit);
+        let demo = app.demo;
         size = app.size;
         drop(app);
         if let Some(m) = music.as_mut() {
             m.stop();
         }
-        if !open(choice, &mut event_loop, &mut home, &options, size) {
+        if !open(choice, demo, &mut event_loop, &mut home, &options, size) {
             return Ok(());
         }
+    }
+}
+
+/// Remote control ends with the homepage: its endpoint and discovery file go, however the run ends.
+struct RemoteOff;
+
+impl Drop for RemoteOff {
+    fn drop(&mut self) {
+        crate::remote::live::set_enabled(false);
     }
 }
 
@@ -335,14 +377,16 @@ pub(super) fn viewer_options(
         fullscreen: home.applied.fullscreen,
         narration: home.applied.narration,
         tab,
+        demo: None,
         layout: home.applied.layout,
         settings: home.settings.path.clone(),
     })
 }
 
-/// Run the viewer on what the homepage chose; false to quit.
+/// Run the viewer on what the homepage chose (on `demo`, if given); false to quit.
 pub(super) fn open(
     choice: Choice,
+    demo: Option<crate::shot::DemoId>,
     event_loop: &mut EventLoop<()>,
     home: &mut Home,
     options: &HomeOptions,
@@ -352,10 +396,12 @@ pub(super) fn open(
         narration::restart();
         return false;
     }
-    let Some(viewer_options) = viewer_options(choice, home, options, size) else {
+    let Some(mut viewer_options) = viewer_options(choice, home, options, size) else {
         return false;
     };
+    viewer_options.demo = demo;
     let exit = viewer::run_on(event_loop, viewer_options);
+    crate::remote::live::left_viewer();
     finish(exit, home)
 }
 

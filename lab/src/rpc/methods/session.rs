@@ -82,6 +82,20 @@ pub(super) fn values_list_handler(cx: &mut Ctx, params: Option<&Value>) -> Resul
     ))))
 }
 
+pub(super) fn images_list_handler(cx: &mut Ctx, params: Option<&Value>) -> Result<Reply, RpcError> {
+    protocol::empty_params(params)?;
+    let investigation = cx
+        .host
+        .investigation()
+        .ok_or_else(|| session_error(SessionError::NotOpen))?;
+    let app = cx.host.app().map_err(session_error)?;
+    let targets: Vec<Value> = crate::viewer::session::targets(app, investigation)
+        .into_iter()
+        .map(|(target, kind)| json!({"target": target, "kind": kind}))
+        .collect();
+    Ok(Reply::Now(json!({"targets": targets})))
+}
+
 pub(super) fn values_set_handler(cx: &mut Ctx, params: Option<&Value>) -> Result<Reply, RpcError> {
     let map = params_object(params, &["values"])?;
     let values = match map.and_then(|map| map.get("values")) {
