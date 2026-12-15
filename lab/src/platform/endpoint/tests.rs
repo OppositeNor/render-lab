@@ -1,0 +1,144 @@
+use super::*;
+use std::io::{BufRead, BufReader};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::Duration;
+
+/// A name no other test uses: this process's id is shared by every test in it.
+fn unique_name() -> EndpointName {
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let n = NEXT.fetch_add(1, Ordering::Relaxed);
+    let name = EndpointName::for_pid(std::process::id()).expect("an endpoint name");
+    let text = name.as_str();
+    let text = match text.strip_suffix(".sock") {
+        Some(stem) => format!("{stem}-test{n}.sock"),
+        None => format!("{text}-test{n}"),
+    };
+    EndpointName::parse(&text)
+}
+
+/// A listener on a fresh name, and a client connected to it, with the server's side of the connection.
+fn connected() -> (Listener, Connection, Connection) {
+    let listener = Listener::bind(&unique_name()).expect("a listener");
+    let name = listener.name().clone();
+    let client = std::thread::spawn(move || connect(&name).expect("a connection"));
+    let server = listener.accept().expect("an accepted connection");
+    (listener, server, client.join().unwrap())
+}
+
+#[test]
+fn a_line_goes_both_ways() {
+    let (_listener, mut server, client) = connected();
+    let mut client_reader = BufReader::new(client.clone());
+    let mut client_writer = client;
+    writeln!(client_writer, "ping").unwrap();
+    let mut line = String::new();
+    BufReader::new(server.clone()).read_line(&mut line).unwrap();
+    assert_eq!(line, "ping\n");
+    writeln!(server, "pong").unwrap();
+    line.clear();
+    client_reader.read_line(&mut line).unwrap();
+    assert_eq!(line, "pong\n");
+}
+
+#[test]
+fn one_thread_writes_while_another_reads() {
+    let (_listener, server, client) = connected();
+    // The server's reader blocks first; the writer must still get its lines out.
+    let reader = {
+        let server = server.clone();
+        std::thread::spawn(move || {
+            let mut line = String::new();
+            BufReader::new(server).read_line(&mut line).unwrap();
+            line
+        })
+    };
+    std::thread::sleep(Duration::from_millis(50));
+    let mut writer = server;
+    for i in 0..3 {
+        writeln!(writer, "note {i}").unwrap();
+    }
+    let mut client_reader = BufReader::new(client.clone());
+    for i in 0..3 {
+        let mut line = String::new();
+        client_reader.read_line(&mut line).unwrap();
+        assert_eq!(line, format!("note {i}\n"));
+    }
+    let mut client_writer = client;
+    writeln!(client_writer, "done").unwrap();
+    assert_eq!(reader.join().unwrap(), "done\n");
+}
+
+#[test]
+fn closing_wakes_a_blocked_reader() {
+    let (_listener, server, client) = connected();
+    let reader = {
+        let server = server.clone();
+        std::thread::spawn(move || {
+            let mut line = String::new();
+            BufReader::new(server).read_line(&mut line)
+        })
+    };
+    std::thread::sleep(Duration::from_millis(50));
+    server.close();
+    // The blocked read ends, with nothing read or with an error.
+    let read = reader.join().unwrap();
+    assert!(matches!(read, Ok(0) | Err(_)), "{read:?}");
+    drop(client);
+}
+
+#[test]
+fn the_peer_is_this_process_and_user() {
+    let (_listener, server, _client) = connected();
+    let peer = server.peer().expect("the peer");
+    assert!(peer.same_user);
+    if let Some(pid) = peer.pid {
+        assert_eq!(pid, std::process::id());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn the_socket_is_this_users_only_and_dropping_removes_it() {
+    use std::os::unix::fs::PermissionsExt;
+    let listener = Listener::bind(&unique_name()).expect("a listener");
+    let path = std::path::PathBuf::from(listener.name().as_str());
+    let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+    assert_eq!(mode & 0o077, 0, "the socket is {mode:o}");
+    let folder = std::fs::metadata(path.parent().unwrap())
+        .unwrap()
+        .permissions()
+        .mode();
+    assert_eq!(folder & 0o077, 0, "its folder is {folder:o}");
+    drop(listener);
+    assert!(!path.exists(), "dropping the listener removes the socket");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_stale_socket_file_is_replaced() {
+    let name = unique_name();
+    imp::prepare(&name).unwrap();
+    std::fs::write(name.as_str(), b"").unwrap();
+    let listener = Listener::bind(&name).expect("a listener over the stale file");
+    let client = connect(listener.name()).expect("a connection");
+    drop(client);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_name_fits_a_socket_path() {
+    let name = EndpointName::for_pid(u32::MAX).expect("a name");
+    assert!(name.as_str().len() <= 100, "{name}");
+    assert!(name.as_str().ends_with(&format!("{}.sock", u32::MAX)));
+}
+
+#[cfg(windows)]
+#[test]
+fn a_pipe_name_holds_the_user_and_the_process() {
+    let name = EndpointName::for_pid(42).expect("a name");
+    assert!(
+        name.as_str().starts_with(r"\\.\pipe\render-lab-S-1-"),
+        "{name}"
+    );
+    assert!(name.as_str().ends_with("-42"), "{name}");
+}

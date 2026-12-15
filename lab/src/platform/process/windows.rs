@@ -315,6 +315,21 @@ pub fn exited(child: &mut Child) -> io::Result<bool> {
     child.try_wait().map(|status| status.is_some())
 }
 
+pub fn process_alive(pid: u32) -> bool {
+    use windows_sys::Win32::Foundation::STILL_ACTIVE;
+    use windows_sys::Win32::System::Threading::GetExitCodeProcess;
+    // SAFETY: opening a process by id takes no pointers; the handle is closed below.
+    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if process.is_null() {
+        return false;
+    }
+    let mut code = 0u32;
+    // SAFETY: `process` is live and `code` receives its exit code.
+    let got = unsafe { GetExitCodeProcess(process, &mut code) };
+    unsafe { CloseHandle(process) };
+    got != 0 && code == STILL_ACTIVE as u32
+}
+
 pub fn no_console(command: &mut Command) {
     command.creation_flags(CREATE_NO_WINDOW);
 }

@@ -1,6 +1,8 @@
-//! Where files are per platform: the lab's settings folder, and a program inside a conda-style environment.
+//! Where files are per platform: the lab's settings folder, the folder of running labs' endpoints, and a program
+//! inside a conda-style environment.
 
 use std::ffi::OsString;
+use std::io;
 use std::path::{Path, PathBuf};
 
 /// The lab's settings folder: `$XDG_CONFIG_HOME/render-lab`, else `%APPDATA%\render-lab` on Windows, else
@@ -29,6 +31,70 @@ fn config_dir_from(
         .or_else(|| absolute(appdata))
         .or_else(|| home.map(|home| Path::new(&home).join(".config")))
         .map(|dir| dir.join("render-lab"))
+}
+
+/// This user's folder for running labs (their endpoints and discovery files), made private when missing:
+/// `$XDG_RUNTIME_DIR/render-lab`; else on macOS `$TMPDIR/render-lab-<uid>` (a per-user temporary folder); else
+/// `$XDG_CACHE_HOME/render-lab/run` or `~/.cache/render-lab/run`; on Windows `%LOCALAPPDATA%\render-lab\run`.
+pub fn runtime_dir() -> io::Result<PathBuf> {
+    let var = |name: &str| {
+        std::env::var_os(name)
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+    };
+    let dir = if cfg!(windows) {
+        var("LOCALAPPDATA").map(|dir| dir.join("render-lab").join("run"))
+    } else if let Some(runtime) = var("XDG_RUNTIME_DIR") {
+        Some(runtime.join("render-lab"))
+    } else if cfg!(target_os = "macos") {
+        var("TMPDIR").map(|tmp| tmp.join(format!("render-lab-{}", user_id())))
+    } else {
+        var("XDG_CACHE_HOME")
+            .or_else(|| var("HOME").map(|home| home.join(".cache")))
+            .map(|cache| cache.join("render-lab").join("run"))
+    };
+    let dir = dir.ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::NotFound,
+            "no folder for running labs (no HOME)",
+        )
+    })?;
+    private_dir(&dir)?;
+    Ok(dir)
+}
+
+/// Makes `dir` (and its parents) when missing, and checks that only this user can enter it: on Unix it must be
+/// a real folder this user owns, and its mode becomes 0700.
+pub fn private_dir(dir: &Path) -> io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let metadata = std::fs::symlink_metadata(dir)?;
+        if !metadata.is_dir() || metadata.uid() != user_id() {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!("{} is not a folder of this user's", dir.display()),
+            ));
+        }
+        if metadata.mode() & 0o077 != 0 {
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+        }
+    }
+    Ok(())
+}
+
+/// This process's effective user id (0 where there is none, on Windows).
+fn user_id() -> u32 {
+    #[cfg(unix)]
+    {
+        // SAFETY: `geteuid` takes nothing and cannot fail.
+        unsafe { libc::geteuid() }
+    }
+    #[cfg(not(unix))]
+    {
+        0
+    }
 }
 
 /// `program` inside a conda-style environment: Windows keeps its binaries in `Library/bin` under their `.exe`
@@ -81,6 +147,18 @@ mod tests {
             Some(home.join(".config").join("render-lab"))
         );
         assert_eq!(path(None, None, None), None);
+    }
+
+    #[test]
+    fn the_runtime_folder_is_private() {
+        let dir = runtime_dir().expect("a runtime folder");
+        assert!(dir.is_dir());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&dir).unwrap().permissions().mode();
+            assert_eq!(mode & 0o077, 0, "{} is {mode:o}", dir.display());
+        }
     }
 
     /// The regression this fixes: on Windows the settings go to `%APPDATA%`, not to the `$HOME/.config` the lab

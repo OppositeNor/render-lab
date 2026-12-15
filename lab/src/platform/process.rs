@@ -45,6 +45,11 @@ pub fn no_console(command: &mut Command) {
     imp::no_console(command);
 }
 
+/// Whether process `pid` is running.
+pub fn process_alive(pid: u32) -> bool {
+    imp::process_alive(pid)
+}
+
 /// The program that opens a folder in the desktop's file manager.
 pub fn folder_opener() -> &'static str {
     if cfg!(target_os = "windows") {
@@ -78,6 +83,16 @@ mod tests {
             .stdout(Stdio::null())
             .stderr(Stdio::null());
         command
+    }
+
+    #[test]
+    fn this_process_is_alive_and_a_reaped_child_is_not() {
+        assert!(process_alive(std::process::id()));
+        let (mut child, tree) = Tree::spawn(&mut a_minute()).expect("a child");
+        let pid = child.id();
+        assert!(process_alive(pid));
+        tree.kill(&mut child);
+        assert!(!process_alive(pid));
     }
 
     #[test]

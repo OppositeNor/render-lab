@@ -32,3 +32,13 @@ pub fn exited(child: &mut Child) -> io::Result<bool> {
 }
 
 pub fn no_console(_command: &mut Command) {}
+
+pub fn process_alive(pid: u32) -> bool {
+    let Ok(pid) = libc::pid_t::try_from(pid) else {
+        return false;
+    };
+    // SAFETY: signal 0 checks that the process exists without sending anything.
+    let sent = unsafe { libc::kill(pid, 0) };
+    // Another user's process exists too: the signal is refused, not missing.
+    sent == 0 || io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+}
