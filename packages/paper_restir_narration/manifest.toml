@@ -5,8 +5,10 @@
 name = "paper_restir_narration"
 author = "OppositeNor"
 license = "MIT"
-import = ["paper_restir"]
 export = []
+
+[import]
+required = ["paper_restir"]
 
 [[provides]]
 type = "resource"

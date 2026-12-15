@@ -5,8 +5,10 @@
 name = "godot_voxelgi_narration"
 author = "OppositeNor"
 license = "MIT"
-import = ["godot_voxelgi"]
 export = []
+
+[import]
+required = ["godot_voxelgi"]
 
 [[provides]]
 type = "resource"

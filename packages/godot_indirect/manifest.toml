@@ -6,8 +6,10 @@
 name = "godot_indirect"
 author = "OppositeNor"
 license = "MIT"
-import = ["godot_ssr", "godot_sdfgi", "godot_voxelgi"]
 export = []
+
+[import]
+required = ["godot_ssr", "godot_sdfgi", "godot_voxelgi"]
 
 [[provides]]
 type = "series"

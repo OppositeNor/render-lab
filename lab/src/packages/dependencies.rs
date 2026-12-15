@@ -602,7 +602,7 @@ mod tests {
 
     #[test]
     fn an_optional_import_orders_its_importer_and_never_makes_it_wait() {
-        let optional = |names: &str| format!("optional-import = [{names}]\n");
+        let optional = |names: &str| format!("import.optional = [{names}]\n");
         let dir = directory(
             "optional",
             &[
@@ -649,7 +649,7 @@ mod tests {
 
     #[test]
     fn every_package_of_overlapping_optional_cycles_waits() {
-        let optional = |names: &str| format!("optional-import = [{names}]\n");
+        let optional = |names: &str| format!("import.optional = [{names}]\n");
         for order in ["\"b\", \"c\"", "\"c\", \"b\""] {
             let dir = directory(
                 "overlapping",
@@ -700,7 +700,7 @@ mod tests {
             &[
                 (
                     "a",
-                    &(manifest("a", "\"c\"", "") + "optional-import = [\"b\"]\n"),
+                    &(manifest("a", "\"c\"", "") + "import.optional = [\"b\"]\n"),
                 ),
                 ("b", &manifest("b", "", "")),
                 ("c", &manifest("c", "\"a\"", "")),
@@ -714,7 +714,7 @@ mod tests {
     #[test]
     fn packages_cooked_without_each_other_load_together() {
         let without = |other: &str| {
-            format!("optional-import = [\"{other}\"]\ncooked-without = [\"{other}\"]\n")
+            format!("import.optional = [\"{other}\"]\ncooked-without = [\"{other}\"]\n")
         };
         let dir = directory(
             "cooked-without-pair",
@@ -753,25 +753,25 @@ mod tests {
             &[
                 (
                     "a",
-                    &(manifest("a", "", "") + "optional-import = [\"9q\"]\n"),
+                    &(manifest("a", "", "") + "import.optional = [\"9q\"]\n"),
                 ),
                 (
                     "b",
-                    &(manifest("b", "", "") + "optional-import = [\"a_1b\", \"a1b\"]\n"),
+                    &(manifest("b", "", "") + "import.optional = [\"a_1b\", \"a1b\"]\n"),
                 ),
                 // `Import* std` brings in `std` and its definitions, such as `map`.
                 (
                     "c",
-                    &(manifest("c", "", "") + "optional-import = [\"std\"]\n"),
+                    &(manifest("c", "", "") + "import.optional = [\"std\"]\n"),
                 ),
                 (
                     "d",
-                    &(manifest("d", "", "") + "optional-import = [\"map\"]\n"),
+                    &(manifest("d", "", "") + "import.optional = [\"map\"]\n"),
                 ),
                 // Lamlet reads `true` and `false` as its literals.
                 (
                     "e",
-                    &(manifest("e", "", "") + "optional-import = [\"true\"]\n"),
+                    &(manifest("e", "", "") + "import.optional = [\"true\"]\n"),
                 ),
             ],
         );
