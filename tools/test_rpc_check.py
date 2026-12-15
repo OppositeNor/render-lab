@@ -54,6 +54,13 @@ class Discovery(unittest.TestCase):
             rpc_check.runtime_dir({"LOCALAPPDATA": r"C:\Users\a\AppData\Local"}, "win32", None),
             Path(r"C:\Users\a\AppData\Local") / "render-lab" / "run",
         )
+        # Without `LOCALAPPDATA`: the profile's local folder, never a temporary one.
+        self.assertEqual(
+            rpc_check.runtime_dir({"USERPROFILE": r"C:\Users\a", "TEMP": r"C:\T"}, "win32", None),
+            Path(r"C:\Users\a") / "AppData" / "Local" / "render-lab" / "run",
+        )
+        self.assertIsNone(rpc_check.runtime_dir({"TEMP": r"C:\T"}, "win32", None))
+        self.assertIsNone(rpc_check.runtime_dir({}, "win32", None))
 
     def test_a_discovery_file_names_its_process_and_endpoint(self) -> None:
         entry = {

@@ -24,9 +24,10 @@ impl App {
         self.renderer.is_none()
     }
 
-    /// The free camera the window shows: the one the user moved, else the state's.
+    /// The free camera the window shows: the one the user moved, else the playing timeline's, else the state's.
     pub fn free_camera_shown(&self) -> crate::camera::FreeCamera {
-        self.free_view.unwrap_or(self.state.free_camera)
+        self.free_view
+            .unwrap_or_else(|| self.render_state().free_camera)
     }
 
     /// Whether the camera still glides into the shot, as a viewer opens (the intro).

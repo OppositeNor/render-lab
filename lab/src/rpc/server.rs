@@ -8,13 +8,80 @@ use super::host::Host;
 use super::hub::{ConnId, Dispatch, Hub, STDIO};
 use crate::remote::{Event, Service};
 use std::io::{BufRead, BufReader, Read, Write};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender, SyncSender};
 use std::time::{Duration, Instant};
 
 /// How long the loop waits for a line before it routes a running job's notifications and checks waiting answers.
 const IDLE: Duration = Duration::from_millis(50);
-/// How long the loop waits for stdout's writer to drain what is queued once stdin closes.
+/// How long the loop waits for stdout's writer to drain what is queued once stdin closes, when remote clients
+/// are served too (plain stdio drains it all).
 const WRITER_WAIT: Duration = Duration::from_secs(2);
+/// The most bytes of answers waiting for stdout: past it, a session that also serves remote clients ends rather
+/// than wait for a parent that does not read, and a plain stdio session waits.
+const STDOUT_HELD: usize = 64 << 20;
+/// Stdin's next line waits while more than this waits for stdout, so a parent that sends without reading does
+/// not pile up answers.
+const STDIN_HOLD: usize = 8 << 20;
+
+/// Stdout's queue, its writer thread, and the bytes waiting in it.
+struct Stdout {
+    queue: Sender<String>,
+    waiting: Arc<AtomicUsize>,
+    gone: Arc<AtomicBool>,
+    writer: std::thread::JoinHandle<()>,
+}
+
+impl Stdout {
+    fn start(writer: impl Write + Send + 'static) -> std::io::Result<Stdout> {
+        let (queue, queued) = mpsc::channel::<String>();
+        let waiting = Arc::new(AtomicUsize::new(0));
+        let gone = Arc::new(AtomicBool::new(false));
+        let writer = {
+            let (waiting, gone) = (waiting.clone(), gone.clone());
+            std::thread::Builder::new()
+                .name("render-lab-rpc-writer".into())
+                .spawn(move || {
+                    stdout_loop(writer, queued, &waiting);
+                    gone.store(true, Ordering::SeqCst);
+                })?
+        };
+        Ok(Stdout {
+            queue,
+            waiting,
+            gone,
+            writer,
+        })
+    }
+
+    /// Queues `line`; false when stdout is gone, or when `wait` is false and the queue is full.
+    fn send(&self, line: String, wait: bool) -> bool {
+        while self.waiting.load(Ordering::SeqCst) + line.len() > STDOUT_HELD {
+            // A full queue holds up a plain stdio session only; with remote clients the session ends.
+            if !wait || self.gone.load(Ordering::SeqCst) {
+                log::error!("rpc: stdout's reader stopped reading; the session ends");
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        self.waiting.fetch_add(line.len(), Ordering::SeqCst);
+        self.queue.send(line).is_ok()
+    }
+
+    /// Ends the queue and waits for what it holds to be written: all of it, or `WRITER_WAIT` when `bounded`.
+    fn finish(self, bounded: bool) {
+        drop(self.queue);
+        let started = Instant::now();
+        while bounded && !self.writer.is_finished() && started.elapsed() < WRITER_WAIT {
+            // What is still queued may wait for a parent that is not reading: a while, never forever.
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        if !bounded || self.writer.is_finished() {
+            let _ = self.writer.join();
+        }
+    }
+}
 
 /// Serves `dispatch` on `host` for stdin (`reader`/`writer`) until the reader closes, and for the remote
 /// endpoint's clients when `listen` starts a service on the channel it is given.
@@ -33,13 +100,14 @@ where
 {
     let (sender, receiver) = mpsc::sync_channel(crate::remote::INBOUND);
     let service = listen(sender.clone())?;
-    read_stdin(reader, sender)?;
     // Stdout's lines are written by a thread of their own: a parent that pauses reading stdout must not stall
-    // the loop and the remote clients' answers with it. The queue has no bound, so the loop never waits for it.
-    let (stdout, queued) = mpsc::channel::<String>();
-    let writer = std::thread::Builder::new()
-        .name("render-lab-rpc-writer".into())
-        .spawn(move || stdout_loop(writer, queued))?;
+    // the loop and the remote clients' answers with it.
+    let stdout = Stdout::start(writer)?;
+    read_stdin(
+        reader,
+        sender,
+        (stdout.waiting.clone(), stdout.gone.clone()),
+    )?;
     let mut hub = Hub::new();
     hub.open(STDIO);
     'serve: loop {
@@ -67,26 +135,19 @@ where
             break;
         }
     }
+    let listening = service.is_some();
     drop(service);
     dispatch.shutdown();
     host.shutdown();
-    drop(stdout);
-    // What is still queued may be waiting for a parent that is not reading: wait a while, never forever.
-    let started = Instant::now();
-    while !writer.is_finished() && started.elapsed() < WRITER_WAIT {
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    if writer.is_finished() {
-        let _ = writer.join();
-    }
+    stdout.finish(listening);
     Ok(())
 }
 
 /// Writes the hub's lines: stdin's to the stdout queue, the others through the service. False when stdout is gone.
-fn write_out(hub: &mut Hub, stdout: &Sender<String>, service: Option<&Service>) -> bool {
+fn write_out(hub: &mut Hub, stdout: &Stdout, service: Option<&Service>) -> bool {
     for (conn, line) in hub.take_out() {
         if conn == STDIO {
-            if stdout.send(line).is_err() {
+            if !stdout.send(line, service.is_none()) {
                 return false;
             }
         } else if let Some(service) = service {
@@ -103,19 +164,23 @@ fn write_out(hub: &mut Hub, stdout: &Sender<String>, service: Option<&Service>) 
 }
 
 /// Writes stdout's queued lines in order until the loop drops the queue or stdout fails.
-fn stdout_loop(mut writer: impl Write, queued: mpsc::Receiver<String>) {
+fn stdout_loop(mut writer: impl Write, queued: mpsc::Receiver<String>, waiting: &AtomicUsize) {
     for line in queued {
         if write_line(&mut writer, &line).is_err() {
             return;
         }
+        waiting.fetch_sub(line.len(), Ordering::SeqCst);
     }
 }
 
-/// Hands stdin's lines to the loop, then `Closed` when it ends.
+/// Hands stdin's lines to the loop, then `Closed` when it ends; each line waits while stdout holds more than
+/// `STDIN_HOLD` bytes (`stdout`: the bytes waiting, and whether its writer is gone).
 fn read_stdin<R: Read + Send + 'static>(
     reader: R,
     sender: SyncSender<(ConnId, Event)>,
+    stdout: (Arc<AtomicUsize>, Arc<AtomicBool>),
 ) -> anyhow::Result<()> {
+    let (waiting, gone) = stdout;
     std::thread::Builder::new()
         .name("render-lab-rpc-reader".into())
         .spawn(move || {
@@ -132,6 +197,14 @@ fn read_stdin<R: Read + Send + 'static>(
                         let line = String::from_utf8_lossy(&buffer)
                             .trim_end_matches(['\r', '\n'])
                             .to_string();
+                        while waiting.load(Ordering::SeqCst) > STDIN_HOLD {
+                            // Stdout's writer is gone: nothing will be answered, so the session ends.
+                            if gone.load(Ordering::SeqCst) {
+                                let _ = sender.send((STDIO, Event::Closed));
+                                return;
+                            }
+                            std::thread::sleep(Duration::from_millis(2));
+                        }
                         if sender.send((STDIO, Event::Line(line))).is_err() {
                             return;
                         }

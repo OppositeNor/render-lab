@@ -102,11 +102,10 @@ fn stopping_does_not_wait_for_a_full_inbound_queue() {
     static NEXT: AtomicU32 = AtomicU32::new(0x100);
     let n = NEXT.fetch_add(1, Ordering::Relaxed);
     let name = EndpointName::for_pid(crate::platform::endpoint::tests::test_id(0xC00 | n)).unwrap();
-    // Room for one event only: the second client's `Opened` finds the queue full while no one polls.
+    // Room for one event only, the first client's `Opened`, left queued: the second's finds the queue full.
     let (sink, events) = sync_channel(1);
     let mut service = Service::start_at(name.clone(), None, sink).unwrap();
     let first = connect(&name).unwrap();
-    assert_eq!(next(&events).1, Event::Opened);
     let second = connect(&name).unwrap();
     let waited = std::time::Instant::now();
     while service.connections() < 2 && waited.elapsed() < Duration::from_secs(5) {
@@ -121,9 +120,43 @@ fn stopping_does_not_wait_for_a_full_inbound_queue() {
         stopped.elapsed()
     );
     assert!(connect(&name).is_err(), "the stopped listener is gone");
+    // Only the first `Opened` got through; the second was never announced.
+    assert_eq!(events.try_recv().map(|(_, event)| event), Ok(Event::Opened));
     drop(first);
     drop(second);
-    // The listener was released before `stop` returned: the same name can be listened on at once.
-    let mut again = Service::start_at(name, None, sync_channel(1).0).unwrap();
-    again.stop();
+    // The listener was released before `stop` returned: on Unix its socket file is gone and the same name can be
+    // listened on at once. A Windows pipe's name lasts while any of its handles is open (a production name is new
+    // for every run).
+    if cfg!(unix) {
+        let mut again = Service::start_at(name, None, sync_channel(1).0).unwrap();
+        again.stop();
+    }
+}
+
+#[test]
+fn stopping_writes_the_replies_queued_while_a_reader_waits_for_room() {
+    static NEXT: AtomicU32 = AtomicU32::new(0x200);
+    let n = NEXT.fetch_add(1, Ordering::Relaxed);
+    let name = EndpointName::for_pid(crate::platform::endpoint::tests::test_id(0xC00 | n)).unwrap();
+    // The client's `Opened` fills the queue, so the reader waits with its line when `stop` comes.
+    let (sink, _events) = sync_channel(1);
+    let mut service = Service::start_at(name.clone(), None, sink).unwrap();
+    let mut client = connect(&name).unwrap();
+    writeln!(client, "a call").unwrap();
+    let waited = std::time::Instant::now();
+    while service.connections() < 1 && waited.elapsed() < Duration::from_secs(5) {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    std::thread::sleep(Duration::from_millis(100));
+    // Larger than the socket's buffer: the writer is still writing it when `stop` closes the clients.
+    let reply = "r".repeat(4 << 20);
+    service.write(service.ids()[0], &reply);
+    let reading = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(200));
+        let mut line = String::new();
+        let _ = BufReader::new(client).read_line(&mut line);
+        line
+    });
+    service.stop();
+    assert_eq!(reading.join().unwrap().len(), reply.len() + 1);
 }

@@ -307,8 +307,8 @@ impl Animations {
     /// Moves each animation of `investigation` and demonstration `instance` to where it is at `now` on `app`;
     /// the others, and the finished, end.
     pub fn tick(&mut self, app: &mut App, investigation: &str, instance: u64, now: Instant) {
-        // Playback owns the values and the main camera from when it starts, whichever started it.
         if app.timeline_playing() {
+            // Playback owns the values and the main camera from when it starts, whichever started it.
             self.playback_started(investigation, instance);
         }
         let mut ended = Vec::new();

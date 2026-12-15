@@ -155,14 +155,15 @@ jobs:
       # The named-pipe client and transport end to end, as the Ubuntu job's RPC step runs them. Direct3D 12 on
       # WARP like the renders above: not yet proven, so it reports without blocking. Before `cargo test`, which
       # can replace the lab dylib the binary links.
+      # The RPC checks' Python dependencies, which the tests below need whether the optional check runs or not.
+      - name: Python packages
+        run: pip install numpy pillow
       - name: RPC listen check (Direct3D 12, WARP)
         continue-on-error: true
         timeout-minutes: 30
         env:
           WGPU_BACKEND: dx12
-        run: |
-          pip install numpy pillow
-          python tools/rpc_check.py --package godot_ssr --phase session --transport listen
+        run: python tools/rpc_check.py --package godot_ssr --phase session --transport listen
       - name: Unit tests
         run: cargo test --release --locked --workspace
       # The RPC checks' tests without a GPU, here for the ones only Windows runs (its UTF-8 stream and file names).

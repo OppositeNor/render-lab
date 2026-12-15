@@ -87,8 +87,8 @@ pub fn write_in(dir: &Path, entry: &Discovered) -> std::io::Result<PathBuf> {
     let path = path_of(dir, entry.pid);
     let partial = dir.join(format!("{}.json.partial", entry.pid));
     std::fs::write(&partial, format!("{:#}\n", entry.json()))?;
-    // A failed rename (the old file held open on Windows) must not leave the partial behind.
     if let Err(e) = std::fs::rename(&partial, &path) {
+        // A failed rename (the old file held open on Windows) must not leave the partial behind.
         let _ = std::fs::remove_file(&partial);
         return Err(e);
     }
@@ -128,8 +128,8 @@ fn clean_in(dir: &Path, alive: impl Fn(u32) -> bool) {
             let _ = std::fs::remove_file(path);
         }
     }
-    // A lab that crashed between writing its partial file and renaming it leaves this behind.
     for item in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        // A lab that crashed between writing its partial file and renaming it leaves one behind.
         let path = item.path();
         let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
             continue;

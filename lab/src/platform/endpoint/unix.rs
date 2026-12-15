@@ -51,6 +51,13 @@ pub fn bound(name: &super::EndpointName) -> io::Result<()> {
     std::fs::set_permissions(name.as_str(), std::fs::Permissions::from_mode(0o600))
 }
 
+/// Makes an accepted socket blocking: on macOS (and the BSDs) it inherits the listener's non-blocking flag, and a
+/// reader would see `WouldBlock` as the client leaving.
+pub fn accepted(stream: &Stream) -> io::Result<()> {
+    let Stream::UdSocket(socket) = stream;
+    socket.inner().set_nonblocking(false)
+}
+
 pub fn peer(creds: &PeerCreds) -> io::Result<Peer> {
     // SAFETY: `geteuid` takes nothing and cannot fail.
     let me = unsafe { libc::geteuid() };

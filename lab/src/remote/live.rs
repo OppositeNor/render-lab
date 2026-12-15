@@ -144,10 +144,9 @@ fn poll(app: Option<&mut App>) -> Option<wgpu::Buffer> {
     // Clients the tag disconnects are closed, and their calls dropped, before anything else runs.
     let mut gone = std::mem::take(&mut *lock(&DISCONNECT));
     if DISCONNECT_ALL.swap(false, Ordering::Relaxed) {
-        // Include connections accepted before their `Opened` event was drained; any accepted while this runs is
-        // closed by the service's epoch guard instead of being announced.
-        gone = service.ids();
-        service.drop_all();
+        // The ids come under the lock that bumps the epoch: one accepted before is among them, its `Opened` drained
+        // or not, and one accepted after is closed by the epoch guard instead of being announced.
+        gone = service.drop_all();
     }
     for conn in gone {
         service.close(conn);

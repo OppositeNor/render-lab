@@ -70,9 +70,12 @@ impl Listener {
         })
     }
 
-    /// Waits for the next client.
+    /// Waits for the next client (or, with `set_nonblocking_accept`, returns `WouldBlock`). The connection reads
+    /// and writes blocking, whatever the listener's mode.
     pub fn accept(&self) -> io::Result<Connection> {
-        Ok(Connection::new(self.inner.accept()?))
+        let stream = self.inner.accept()?;
+        imp::accepted(&stream)?;
+        Ok(Connection::new(stream))
     }
 
     /// Makes `accept` return `WouldBlock` when no client is waiting, so a caller can poll and stop promptly.

@@ -47,6 +47,11 @@ pub fn bound(_name: &super::EndpointName) -> io::Result<()> {
     Ok(())
 }
 
+/// A pipe instance the listener accepts is already blocking.
+pub fn accepted(_stream: &Stream) -> io::Result<()> {
+    Ok(())
+}
+
 pub fn peer(creds: &PeerCreds) -> io::Result<Peer> {
     let pid = creds.pid();
     let same_user = match pid {

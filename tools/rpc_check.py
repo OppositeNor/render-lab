@@ -79,7 +79,9 @@ def runtime_dir(env: dict[str, str], platform: str, uid: int | None) -> Path | N
         return None
 
     if platform == "win32":
-        local = absolute("LOCALAPPDATA")
+        # `LOCALAPPDATA`, else the profile's `AppData\Local`.
+        profile = absolute("USERPROFILE")
+        local = absolute("LOCALAPPDATA") or (profile / "AppData" / "Local" if profile else None)
         return local / "render-lab" / "run" if local else None
     runtime = absolute("XDG_RUNTIME_DIR")
     if runtime:

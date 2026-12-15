@@ -47,9 +47,12 @@ const STOP_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 /// The most lines a client's writer holds; a client that lets more wait is not reading, and is let go.
 const QUEUED_LINES: usize = 256;
 
-/// How long the accept thread, or a sender waiting for room in the inbound queue, waits before checking whether the
-/// service is stopping.
-const ACCEPT_WAIT: std::time::Duration = std::time::Duration::from_millis(2);
+/// How long the accept thread waits, when no client is waiting, before it checks again (and whether the service is
+/// stopping).
+const ACCEPT_WAIT: std::time::Duration = std::time::Duration::from_millis(50);
+
+/// How long a sender waiting for room in the inbound queue waits before it tries again.
+const ROOM_WAIT: std::time::Duration = std::time::Duration::from_millis(2);
 
 /// What a client's writer does next: write a line, or close the connection after the lines before.
 enum Out {
@@ -177,14 +180,16 @@ impl Service {
         lock(&self.connections).len()
     }
 
-    /// Closes every client's connection; the endpoint keeps listening.
-    pub fn drop_all(&self) {
+    /// Closes every client's connection and returns their ids; the endpoint keeps listening.
+    pub fn drop_all(&self) -> Vec<ConnId> {
         let connections = lock(&self.connections);
-        // Bumped under the lock an accept takes to insert: a client accepted now is seen as dropped.
+        // Bumped under the lock an accept takes to insert: a client accepted now is seen as dropped, and every
+        // client registered before is in the ids returned.
         self.epoch.fetch_add(1, Ordering::SeqCst);
         for client in connections.values() {
             client.connection.close();
         }
+        connections.keys().copied().collect()
     }
 
     /// The clients' connections, by id.
@@ -202,7 +207,7 @@ impl Service {
             let _ = std::fs::remove_file(path);
         }
         // The accept thread polls with a short wait and sees `stopping`: joining it releases the listener before
-        // `stop` returns, so the same name can be listened on again at once.
+        // `stop` returns (a Unix socket's file is removed then, never a later listener's).
         if let Some(accept) = self.accept.take() {
             let _ = accept.join();
         }
@@ -287,8 +292,8 @@ fn accept_loop(
             out,
         };
         lock(&connections).insert(conn, client);
-        // Disconnect-all ran while this client was being accepted: close it without announcing it.
         if epoch.load(Ordering::SeqCst) != before {
+            // Disconnect-all ran while this client was being accepted: it is closed without being announced.
             lock(&connections).remove(&conn);
             connection.close();
             continue;
@@ -299,9 +304,9 @@ fn accept_loop(
             connection.close();
             return;
         }
-        // Disconnect-all ran after the `Opened` was queued: tell the poller at once, and start no reader that
-        // could queue a call for a client that has already been disconnected.
         if epoch.load(Ordering::SeqCst) != before {
+            // Disconnect-all ran after the `Opened` was queued: the poller is told at once, and no reader starts
+            // that could queue a call for a client already disconnected.
             lock(&connections).remove(&conn);
             connection.close();
             let _ = send_event(&sink, &stopping, (conn, Event::Closed));
@@ -326,17 +331,16 @@ fn accept_loop(
 }
 
 /// Writes a client's queued lines until the service drops its queue or a write fails (the connection is then
-/// closed, and its reader sends `Closed`).
+/// closed, and its reader sends `Closed`). It flushes only before a close: on Windows a flush waits until the
+/// client has read every line, and closing a pipe discards what it has not.
 fn write_loop(mut connection: Connection, queued: mpsc::Receiver<Out>) {
     while let Ok(out) = queued.recv() {
         let Out::Line(line) = out else {
+            let _ = connection.flush();
             connection.close();
             return;
         };
-        if writeln!(connection, "{line}")
-            .and_then(|_| connection.flush())
-            .is_err()
-        {
+        if writeln!(connection, "{line}").is_err() {
             connection.close();
             return;
         }
@@ -368,6 +372,11 @@ fn read_loop(
                     .trim_end_matches(['\r', '\n'])
                     .to_string();
                 if !send_event(&sink, &stopping, (conn, Event::Line(line))) {
+                    // While stopping, the line is dropped and the connection read on until `stop` closes it after
+                    // the replies queued for it; with no one polling, the client is let go now.
+                    if stopping.load(Ordering::SeqCst) {
+                        continue;
+                    }
                     break;
                 }
             }
@@ -393,7 +402,7 @@ fn send_event(
             Ok(()) => return true,
             Err(TrySendError::Full(returned)) => {
                 event = returned;
-                std::thread::sleep(ACCEPT_WAIT);
+                std::thread::sleep(ROOM_WAIT);
             }
             Err(TrySendError::Disconnected(_)) => return false,
         }
