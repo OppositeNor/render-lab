@@ -259,7 +259,10 @@ def check_camera_values(client: Client, values: list[Json]) -> None:
 
 
 def differing(a: np.ndarray, b: np.ndarray) -> int:
-    """How many of the frame's pixels differ between `a` and `b`."""
+    """How many of the frame's pixels differ between `a` and `b`; all of the larger one's when their sizes differ (a
+    value that resizes the scene area)."""
+    if a.shape != b.shape:
+        return max(a.shape[0] * a.shape[1], b.shape[0] * b.shape[1])
     return int(np.count_nonzero(np.any(a != b, axis=2)))
 
 
