@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import subprocess
 import sys
 from unittest import mock
 import tempfile
@@ -18,6 +19,8 @@ from frame_identity import (  # noqa: E402
     Still,
     draw,
     duplicates,
+    environment,
+    left_out,
     outside,
     prepare,
     Result,
@@ -34,6 +37,7 @@ from frame_identity import (  # noqa: E402
     parse_size,
     pixel_hash,
     report_markdown,
+    seen_packages,
     timeline_stills,
     union,
     write_whole,
@@ -225,6 +229,49 @@ class Inputs(unittest.TestCase):
             odd.write_text(json.dumps({"beats": beats}))
             self.assertEqual(timeline_stills(str(odd))[0].package, "baz")
             self.assertEqual(timeline_stills(f"qux={odd}")[0].timeline, odd.resolve())
+
+
+def checkout(root: Path, name: str, published: list[str], local: list[str]) -> Path:
+    """A git checkout with a manifest per package: `published` tracked, `local` ignored (`.git/info/exclude`)."""
+    path = root / name
+    for package in [*published, *local]:
+        (path / "packages" / package).mkdir(parents=True)
+        (path / "packages" / package / "manifest.toml").write_text("")
+    subprocess.run(["git", "init", "-q", str(path)], check=True)
+    (path / ".git/info/exclude").write_text("".join(f"packages/{p}/\n" for p in local))
+    subprocess.run(["git", "-C", str(path), "add", "packages"], check=True)
+    return path
+
+
+class Packages(unittest.TestCase):
+    def test_a_local_package_only_the_head_holds_is_left_out(self) -> None:
+        with tempfile.TemporaryDirectory() as root:
+            base = checkout(Path(root), "base", ["render_lab", "a"], [])
+            head = checkout(Path(root), "head", ["render_lab", "a", "new"], ["local"])
+            self.assertEqual(seen_packages(base, head), "a,render_lab")
+            # A package the change adds is published, so the head sees it; the local one is left out.
+            self.assertEqual(seen_packages(head, base), "a,new,render_lab")
+            self.assertEqual(left_out(head, seen_packages(head, base)), ["local"])
+
+    def test_a_local_package_both_checkouts_hold_is_compared(self) -> None:
+        with tempfile.TemporaryDirectory() as root:
+            base = checkout(Path(root), "base", ["render_lab"], ["local"])
+            head = checkout(Path(root), "head", ["render_lab"], ["local"])
+            self.assertEqual(seen_packages(base, head), "local,render_lab")
+            self.assertEqual(seen_packages(head, base), "local,render_lab")
+
+    def test_a_binary_outside_a_checkout_sees_every_package(self) -> None:
+        with tempfile.TemporaryDirectory() as root:
+            head = checkout(Path(root), "head", ["render_lab"], ["local"])
+            self.assertIsNone(seen_packages(None, head))
+            self.assertEqual(seen_packages(head, None), "render_lab")
+            self.assertEqual(left_out(None, None), [])
+
+    def test_the_environment_names_only_the_packages_given(self) -> None:
+        with mock.patch.dict("os.environ", {"RENDER_LAB_ONLY_PACKAGES": "x", "RENDER_LAB_ROOT": "/r"}):
+            self.assertNotIn("RENDER_LAB_ONLY_PACKAGES", environment())
+            self.assertNotIn("RENDER_LAB_ROOT", environment("a"))
+            self.assertEqual(environment("a,b")["RENDER_LAB_ONLY_PACKAGES"], "a,b")
 
 
 class Output(unittest.TestCase):

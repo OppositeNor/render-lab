@@ -803,9 +803,12 @@ pub fn cook(root: &Path, source_dir: &Path, out_dir: &Path) -> Result<Report, St
         let built = |p: &Package| ours(p) && name == std::ffi::OsStr::new(&p.name);
         sources.active.iter().any(built) || sources.waiting.iter().any(|(p, _)| built(p))
     };
+    // A built package of here that no source builds any more is removed; one the lab does not see is left.
+    let unseen = |name: &std::ffi::OsStr| !packages::seen(&name.to_string_lossy());
     for entry in fs::read_dir(out_dir).into_iter().flatten().flatten() {
         let dir = entry.path();
-        if from_here(&dir) && !dir.file_name().is_some_and(kept) {
+        let name = dir.file_name().unwrap_or_default();
+        if from_here(&dir) && !kept(name) && !unseen(name) {
             fs::remove_dir_all(&dir)
                 .map_err(|e| format!("packages: remove {}: {e}", dir.display()))?;
             report.removed.push(dir);

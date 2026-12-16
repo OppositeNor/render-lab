@@ -392,7 +392,9 @@ theirs is an error, so rename one of them.
 imports, demos, series, fields; then the waiting packages with what they miss, and the refused ones with the error;
 `--json` gives each a `status`), `series`, `resources`, and `cook` report them (AGENTS.md, Validation). `RENDER_LAB_ROOT` (or `--root`) names the source checkout whose packages are built (by default the one the lab was
 built from; a binary without one only reads what is beside it). `RENDER_LAB_PACKAGES` is the built packages' folder,
-instead of `packages/` beside the binary.
+instead of `packages/` beside the binary. `RENDER_LAB_ONLY_PACKAGES` (names, comma-separated) makes the lab see only
+those packages: the others, sources and built, are not scanned, built, or removed (`tools/frame_identity.py` gives
+both builds the same packages with it).
 
 | Message | Meaning |
 |---|---|

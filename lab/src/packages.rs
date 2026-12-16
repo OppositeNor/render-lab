@@ -84,7 +84,7 @@ mod fields;
 mod imports;
 mod report;
 mod resolve;
-pub use dependencies::{Missing, Scan, Why, scan, scan_beside};
+pub use dependencies::{Missing, Scan, Why, scan, scan_beside, seen};
 pub use fields::Field;
 pub use report::{
     Loaded as LibraryLoaded, json as report_json, library as library_report, status, unavailable,
