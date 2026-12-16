@@ -88,7 +88,8 @@ cargo run --release -- --package o3de_lighting selftest --report o3de.json   # t
 `render-lab rpc` speaks newline-delimited JSON-RPC 2.0 on stdin/stdout and keeps one offscreen viewer alive between
 calls: open a demonstration once, set its values and camera, step frames, read images and inspected resources, query
 the frame graph and GPU times, reload edited content, and run experiments and self-tests as jobs. Logs go to stderr;
-`describe` lists every method with its parameters and result as JSON Schemas. The interface is generic: it takes
+`describe` lists every method with its parameters and result as JSON Schemas, and every error a client can receive:
+each error answer's `data.kind` names it (several kinds share a code). The interface is generic: it takes
 package, investigation, demonstration, and value names as strings and reads what is installed at run time.
 
 ```bash
@@ -182,7 +183,8 @@ was left before it opened, is refused (`moved-on`) rather than left waiting.
   cannot stall agents' replies. While more than 8 MiB of answers wait, stdin's next request waits too (at most two
   seconds, so stdin's end is still seen); once more than 64 MiB wait, the session ends rather than hold the agents
   up (one answer larger than that, such as a large raw frame, still goes). Once stdin ends, the process waits about two seconds for the
-  writer to drain them (plain `rpc`, without `--listen`, writes every answer before it exits).
+  writer to drain them (plain `rpc`, without `--listen`, waits as long as the writer makes progress, and gives up
+  after two seconds without any, so a parent that closed stdin and never reads stdout does not keep it alive).
 - **Checks:** `home --snapshot … --page viewer-remote` serves an offscreen viewer to a client on the endpoint and
   checks its answers; `python3 tools/rpc_check.py --attach` starts the desktop lab in a window (it needs a display)
   and drives it; with `--headless` it starts it headless instead, as the CI does.

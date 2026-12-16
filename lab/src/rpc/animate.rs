@@ -160,6 +160,8 @@ pub struct Animations {
     running: Vec<Animation>,
     waited: std::collections::BTreeSet<u64>,
     ended: std::collections::BTreeMap<u64, &'static str>,
+    /// Whether the viewer was in timeline mode at the last tick (`timeline_mode_seen`).
+    timeline_mode: Option<bool>,
 }
 
 impl Animations {
@@ -305,9 +307,25 @@ impl Animations {
         self.end(ended);
     }
 
+    /// The viewer is in timeline mode or not (`mode`). Entering or leaving it gives the free camera back to the shot
+    /// (`ViewerAction::ToggleTimeline`), which is not the user's move: each camera track takes the free camera placed
+    /// now (`placed`) as where it left it.
+    fn timeline_mode_seen(&mut self, mode: bool, placed: Option<FreeCamera>) {
+        if self.timeline_mode == Some(mode) {
+            return;
+        }
+        self.timeline_mode = Some(mode);
+        for animation in &mut self.running {
+            if let Track::Camera { left_free, .. } = &mut animation.track {
+                *left_free = placed;
+            }
+        }
+    }
+
     /// Moves each animation of `investigation` and demonstration `instance` to where it is at `now` on `app`;
     /// the others, and the finished, end.
     pub fn tick(&mut self, app: &mut App, investigation: &str, instance: u64, now: Instant) {
+        self.timeline_mode_seen(app.timeline_mode, app.free_camera_placed());
         if app.timeline_playing() {
             // Playback owns the values and the main camera from when it starts, whichever started it.
             self.playback_started(investigation, instance);
@@ -617,5 +635,38 @@ mod tests {
         ));
         assert!(animations.cancel(both));
         assert_eq!(animations.outcome(both), Some("cancelled"));
+    }
+
+    #[test]
+    fn entering_timeline_mode_is_not_a_move_of_the_free_camera() {
+        let mut animations = Animations::default();
+        let placed = FreeCamera {
+            yaw: 30.0,
+            ..FreeCamera::default()
+        };
+        animations.timeline_mode_seen(false, Some(placed));
+        let free = animations.start(
+            "p/a".into(),
+            1,
+            1.0,
+            Easing::Linear,
+            Track::Camera {
+                main: None,
+                free: Some((Pose::of_free(&placed), Pose::of_free(&placed))),
+                left_main: OrbitCamera::default(),
+                left_free: Some(placed),
+            },
+        );
+        // Timeline mode clears the placed free camera: the track takes that as where it left it.
+        animations.timeline_mode_seen(true, None);
+        let left = |animations: &Animations| match &animations.running[0].track {
+            Track::Camera { left_free, .. } => *left_free,
+            Track::Values(_) => panic!("a camera track"),
+        };
+        assert_eq!(left(&animations), None);
+        // In the same mode, a change of the placed camera stays the user's, for `tick` to see.
+        animations.timeline_mode_seen(true, Some(placed));
+        assert_eq!(left(&animations), None);
+        assert!(animations.cancel(free));
     }
 }

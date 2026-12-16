@@ -189,6 +189,8 @@ class Client:
     notifications: list[Json] = field(init=False, default_factory=list)
     endpoint: Endpoint | None = field(init=False, default=None)
     discovered: Json | None = field(init=False, default=None)
+    # Every error answered in this session, as its code and `data.kind`.
+    errors_seen: set[tuple[int, str]] = field(init=False, default_factory=set)
 
     def __post_init__(self) -> None:
         self.config_dir = Path(tempfile.mkdtemp(prefix="render-lab-rpc-config-"))
@@ -314,7 +316,19 @@ class Client:
             fail(f"the RPC closed; stderr: {self.tail()}")
         if "invalid" in message:
             fail(f"stdout is not JSON-RPC: {message['invalid']}")
+        if isinstance(message.get("error"), dict):
+            # Every error carries its kind, for `check_errors_described`.
+            error = message["error"]
+            self.errors_seen.add((error.get("code"), (error.get("data") or {}).get("kind", "")))
         return message
+
+    def check_errors_described(self) -> None:
+        """Every error the session answered is one `describe` lists: its code, and its `data.kind`."""
+        listed = {(entry["code"], entry["kind"]) for entry in self.request("describe")["errors"]}
+        missing = sorted(self.errors_seen - listed)
+        if missing:
+            fail(f"errors that describe does not list (code, kind): {missing}")
+        note(f"error kinds answered: {len(self.errors_seen)}, each in describe's list")
 
     def request(self, method: str, params: Json | None = None) -> Json:
         """Sends one request and returns its result; a JSON-RPC error is raised as a CheckError."""
@@ -1229,6 +1243,7 @@ def main() -> int:
                 return 1
             try:
                 run_phase(client, phase, work, options)
+                client.check_errors_described()
             except CheckError as error:
                 print(f"FAIL {error}", file=sys.stderr)
                 print(f"stderr: {client.tail()}", file=sys.stderr)

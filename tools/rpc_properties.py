@@ -554,6 +554,7 @@ def main() -> int:
         client = Client(options.binary, ROOT, transport=options.transport)
         try:
             CHECKS[phase](client, options.package)
+            client.check_errors_described()
         except CheckError as error:
             print(f"FAIL {phase}: {error}", file=sys.stderr)
             print(f"stderr: {client.tail()}", file=sys.stderr)

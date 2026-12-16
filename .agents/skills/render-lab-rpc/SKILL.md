@@ -36,9 +36,13 @@ answer lines. Logs go to stderr. A request's `id` comes back on its answer; noti
 A listening lab writes a discovery file, `<runtime dir>/<pid>.json`, naming its `endpoint`, `host`, `version`,
 `protocol`, `root` (its checkout), and start time.
 
-- **Where the runtime folder is:** `$XDG_RUNTIME_DIR/render-lab` on Linux, else `~/.cache/render-lab/run`;
-  `$TMPDIR/render-lab-<uid>` on macOS; `%LOCALAPPDATA%\render-lab\run` on Windows. `tools/rpc_check.py`'s
-  `runtime_dir` finds it as the lab does.
+- **Where the runtime folder is:**
+  - **Linux:** `$XDG_RUNTIME_DIR/render-lab`, else `$XDG_CACHE_HOME/render-lab/run`, else `~/.cache/render-lab/run`.
+  - **macOS:** `$XDG_RUNTIME_DIR/render-lab` when it is set, else `$TMPDIR/render-lab-<uid>`.
+  - **Windows:** `%LOCALAPPDATA%\render-lab\run`, else `%USERPROFILE%\AppData\Local\render-lab\run`.
+  - With none of these set, the lab starts no listener: it never falls back to a temporary folder other users
+    share.
+  - `tools/rpc_check.py`'s `runtime_dir` finds it as the lab does (`lab/src/platform/dirs.rs`).
 - **Which file:** pick the newest whose process is alive and whose `root` is the checkout you mean.
 - **The endpoint:** a Unix socket path (connect with `AF_UNIX`), or a Windows named pipe (`\\.\pipe\render-lab-…`,
   opened as a file). `tools/rpc_check.py`'s `Endpoint` class does both.
@@ -122,22 +126,29 @@ once.
 
 ## 5. Errors
 
-An error answer has `code`, `message`, and `data.kind`; `-32602` (`invalid-params`) also names the parameter and why.
-`describe`'s `errors` lists them all. What to do:
+Every error answer has `code`, `message`, and `data.kind`, a name for what went wrong. Several kinds share a code, so
+route on `data.kind`. `data` adds what a client needs: the parameter, the `key` and its `range`, the names `known`,
+the agents `connected`. `describe`'s `errors` lists every code and kind a client can receive.
 
-| Kind (code) | Means | Do |
-|---|---|---|
-| `invalid-params` (-32602) | missing, unknown, wrong type, out of the schema's range | fix the call from `describe`'s schema |
-| `not-open` (-32000) | nothing is open | `open` first |
-| `unknown-investigation` / `unknown-demo` / `unknown-value` (-32001/-32003/-32005) | no such name | list them (`investigations`, `values.list`) |
-| `unavailable-investigation` (-32002) | it cannot run on this machine | pick another |
-| `load-failed` (-32004) | the scene did not load | read the message; check the package with `render-lab packages` |
-| `out-of-range` (-32006) | the value is outside its range | `values.list` gives `range` |
-| `busy` (-32007) | a job runs | wait for `job.finished`, or `job.cancel` |
-| `unavailable` (-32012) | this host does not offer it | `describe` says why; use `render-lab rpc` |
-| `name-taken` / `unnamed` (-32013/-32014) | endpoint naming | `hello` with a free name |
-| `playing` (-32015) | a timeline plays | `timeline.pause` first, or leave it |
-| `moved-on` | the user or a later `open` took the window elsewhere | ask, or `open` again if that is wanted |
+| Code | Kinds | Means | Do |
+|---|---|---|---|
+| -32700, -32600, -32601 | `parse`, `invalid-request`, `method-not-found` | the line is not a JSON-RPC 2.0 request, or no such method | fix the request; `describe` lists the methods |
+| -32600 | `already-named` | this connection said `hello` already | say it once |
+| -32602 | `parameters`, `unknown-parameter`, `missing-parameter`, `parameter-type` | `params` is not an object; a parameter is unknown, missing, of the wrong type, or outside the schema's range | fix the call from `describe`'s schema |
+| -32602 | `bad-value`, `bad-name` | a value of the wrong shape for its key; a `hello` name that is empty or too long | see `data.key` / the message |
+| -32602 | `unknown-target`, `unknown-node`, `unknown-resource`, `unknown-view`, `unknown-image`, `unknown-tab` | a `read` target, an inspector name, a view, an image, or a dock tab that does not exist | pick one from `data.known` (or `graph`, `images.list`) |
+| -32603 | `internal` | the method failed inside the lab | read the message; report it |
+| -32000 | `not-open` | nothing is open | `open` first |
+| -32001, -32003, -32005 | `unknown-investigation`, `unknown-demo`, `unknown-value` | no such name | list them (`investigations`, `values.list`) |
+| -32002 | `unavailable-investigation` | it cannot run on this machine | pick another |
+| -32004 | `load-failed` | the scene did not load | read the message; check the package with `render-lab packages` |
+| -32006 | `out-of-range` | the value is outside its range | `data.range`, or `values.list` |
+| -32007 | `busy` | a job runs | wait for `job.finished`, or `job.cancel` |
+| -32008, -32009, -32010, -32011 | `unknown-job`, `reload-failed`, `gpu-unavailable`, `io` | as named | read the message |
+| -32012 | `unavailable` | the host does not offer the method (its `describe` entry's `unavailable` says why: use `render-lab rpc`), **or** the call cannot work in this state: a timeline method with no timeline loaded, a headless `wait` for frames (use `step`) | read the message: it says which |
+| -32012 | `moved-on` | on the window, an `open` replaced by a later `open`, or whose viewer the user left or moved to another demonstration | ask, or `open` again if that is still wanted |
+| -32013, -32014 | `name-taken`, `unnamed` | endpoint naming | `hello` with a free name |
+| -32015 | `playing` | a timeline plays | `timeline.pause` first, or leave it |
 
 A refused call changes nothing (`tools/rpc_properties.py` checks this).
 
@@ -148,7 +159,10 @@ The methods live in `lab/src/rpc/methods.rs` (the table, `describe`, the errors)
 and `lab/src/rpc/host/live.rs`, and the transport is `lab/src/rpc/server.rs` and `lab/src/remote/`.
 - **Contract:** each method's schema is a public contract. `describe` must accept exactly what the handler accepts,
   because `tools/rpc_properties.py` sends what the schema refuses and expects `-32602`.
-- **A new refusal:** a new error kind goes into `lab/src/rpc/protocol.rs`, the `errors` table, and `docs/usage.md`.
+- **A new refusal:** a new code goes into `lab/src/rpc/protocol.rs`; every new kind (a new code's, or another kind
+  on an existing code) goes into `describe`'s `errors` in `lab/src/rpc/methods.rs`, this skill's table, and
+  `docs/usage.md`. `tools/rpc_check.py` and `tools/rpc_properties.py` fail on an error whose code and kind
+  `describe` does not list.
 - **Both hosts:** a method must behave the same on `headless` and `live`, or be listed as unavailable on one with a
   reason.
 - **Docs:** document a method in `docs/usage.md`.

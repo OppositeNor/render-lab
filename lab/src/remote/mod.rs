@@ -123,7 +123,7 @@ impl Service {
                 (stopping.clone(), connections.clone(), epoch.clone());
             std::thread::Builder::new()
                 .name("render-lab-remote-accept".into())
-                .spawn(move || accept_loop(listener, stopping, connections, epoch, sink))
+                .spawn(move || accept_loop(listener, stopping, connections, (epoch, 0), sink))
         };
         // A service that cannot accept does not stay advertised.
         let accept = match accept {
@@ -189,8 +189,8 @@ impl Service {
     /// buffered events by id.
     pub fn drop_all(&self) -> (Vec<ConnId>, ConnId) {
         let connections = lock(&self.connections);
-        // Bumped under the lock an accept takes to insert: a client accepted now is seen as dropped, and every
-        // client registered before is in the ids returned.
+        // Bumped under the lock `register` holds: a client registered before is among the ids returned, below the
+        // cutoff, and one being accepted now is refused (the accept thread also drains those waiting).
         self.epoch.fetch_add(1, Ordering::SeqCst);
         let cutoff = ConnId(NEXT_CONN.load(Ordering::SeqCst));
         for client in connections.values() {
@@ -250,14 +250,22 @@ fn accept_loop(
     listener: Listener,
     stopping: Arc<AtomicBool>,
     connections: Connections,
-    epoch: Arc<AtomicU64>,
+    // The disconnect-all count, and its value when the service started: one that ran before this thread did is
+    // still seen.
+    (epoch, mut seen): (Arc<AtomicU64>, u64),
     sink: SyncSender<(ConnId, Event)>,
 ) {
     loop {
         if stopping.load(Ordering::SeqCst) {
             return;
         }
-        let before = epoch.load(Ordering::SeqCst);
+        let now = epoch.load(Ordering::SeqCst);
+        if now != seen {
+            // Disconnect-all ran: the clients already waiting to be accepted connected before it, and are closed.
+            drain(&listener);
+            seen = now;
+        }
+        let before = seen;
         let connection = match listener.accept() {
             Ok(connection) => connection,
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
@@ -280,8 +288,16 @@ fn accept_loop(
             connection.close();
             continue;
         }
-        let conn = ConnId(NEXT_CONN.fetch_add(1, Ordering::SeqCst));
         let (out, queued) = mpsc::sync_channel(QUEUED_LINES);
+        let client = Client {
+            connection: connection.clone(),
+            out,
+        };
+        let Some(conn) = register(&connections, &epoch, before, client) else {
+            // Disconnect-all ran while this client was being accepted: it is closed without being announced.
+            connection.close();
+            continue;
+        };
         let writer = {
             let connection = connection.clone();
             std::thread::Builder::new()
@@ -290,16 +306,6 @@ fn accept_loop(
         };
         if writer.is_err() {
             log::warn!("remote: could not start a connection's writer");
-            connection.close();
-            continue;
-        }
-        let client = Client {
-            connection: connection.clone(),
-            out,
-        };
-        lock(&connections).insert(conn, client);
-        if epoch.load(Ordering::SeqCst) != before {
-            // Disconnect-all ran while this client was being accepted: it is closed without being announced.
             lock(&connections).remove(&conn);
             connection.close();
             continue;
@@ -333,6 +339,31 @@ fn accept_loop(
             connection.close();
             let _ = send_event(&sink, &stopping, (conn, Event::Closed));
         }
+    }
+}
+
+/// Gives `client` its id and registers it, unless a disconnect-all ran since the accept cycle began (`before`, the
+/// epoch then). It holds the lock `drop_all` holds, so a client is either registered first (and among the ids
+/// `drop_all` closes, below its cutoff) or refused (its id, never taken, at or above that cutoff).
+fn register(
+    connections: &Connections,
+    epoch: &AtomicU64,
+    before: u64,
+    client: Client,
+) -> Option<ConnId> {
+    let mut connections = lock(connections);
+    if epoch.load(Ordering::SeqCst) != before {
+        return None;
+    }
+    let conn = ConnId(NEXT_CONN.fetch_add(1, Ordering::SeqCst));
+    connections.insert(conn, client);
+    Some(conn)
+}
+
+/// Accepts and closes every client waiting on `listener`, until none is.
+fn drain(listener: &Listener) {
+    while let Ok(connection) = listener.accept() {
+        connection.close();
     }
 }
 

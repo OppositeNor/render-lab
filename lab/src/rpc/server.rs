@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 /// How long the loop waits for a line before it routes a running job's notifications and checks waiting answers.
 const IDLE: Duration = Duration::from_millis(50);
 /// How long the loop waits for stdout's writer to drain what is queued once stdin closes, when remote clients
-/// are served too (plain stdio drains it all).
+/// are served too; plain stdio waits while the writer makes progress, and this long without any.
 const WRITER_WAIT: Duration = Duration::from_secs(2);
 /// The most bytes of answers waiting for stdout before the next is held (with the answer that crosses it): past it,
 /// a session that also serves remote clients ends rather than wait for a parent that does not read, and a plain
@@ -31,6 +31,8 @@ struct Stdout {
     queue: Sender<String>,
     waiting: Arc<AtomicUsize>,
     gone: Arc<AtomicBool>,
+    /// The bytes written to stdout so far: whether the writer still makes progress.
+    written: Arc<AtomicUsize>,
     writer: std::thread::JoinHandle<()>,
 }
 
@@ -39,8 +41,13 @@ impl Stdout {
         let (queue, queued) = mpsc::channel::<String>();
         let waiting = Arc::new(AtomicUsize::new(0));
         let gone = Arc::new(AtomicBool::new(false));
+        let written = Arc::new(AtomicUsize::new(0));
         let writer = {
             let (waiting, gone) = (waiting.clone(), gone.clone());
+            let writer = Counted {
+                inner: writer,
+                written: written.clone(),
+            };
             std::thread::Builder::new()
                 .name("render-lab-rpc-writer".into())
                 .spawn(move || {
@@ -52,6 +59,7 @@ impl Stdout {
             queue,
             waiting,
             gone,
+            written,
             writer,
         })
     }
@@ -72,15 +80,30 @@ impl Stdout {
         self.queue.send(line).is_ok()
     }
 
-    /// Ends the queue and waits for what it holds to be written: all of it, or `WRITER_WAIT` when `bounded`.
+    /// Ends the queue and waits for what it holds to be written: at most `WRITER_WAIT` in all when `bounded` (remote
+    /// clients are served), else while the writer makes progress, giving up after `WRITER_WAIT` without any (a
+    /// parent that closed stdin and never reads stdout must not keep the process alive).
     fn finish(self, bounded: bool) {
         drop(self.queue);
         let started = Instant::now();
-        while bounded && !self.writer.is_finished() && started.elapsed() < WRITER_WAIT {
+        let (mut progress, mut written) = (Instant::now(), self.written.load(Ordering::SeqCst));
+        while !self.writer.is_finished() {
             // What is still queued may wait for a parent that is not reading: a while, never forever.
+            let now = self.written.load(Ordering::SeqCst);
+            if now != written {
+                (progress, written) = (Instant::now(), now);
+            }
+            let since = if bounded {
+                started
+            } else {
+                progress
+            };
+            if since.elapsed() >= WRITER_WAIT {
+                break;
+            }
             std::thread::sleep(Duration::from_millis(5));
         }
-        if !bounded || self.writer.is_finished() {
+        if self.writer.is_finished() {
             let _ = self.writer.join();
         }
     }
@@ -165,6 +188,24 @@ fn write_out(hub: &mut Hub, stdout: &Stdout, service: Option<&Service>) -> bool 
         }
     }
     true
+}
+
+/// A writer that counts the bytes it has written.
+struct Counted<W> {
+    inner: W,
+    written: Arc<AtomicUsize>,
+}
+
+impl<W: Write> Write for Counted<W> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let n = self.inner.write(buf)?;
+        self.written.fetch_add(n, Ordering::SeqCst);
+        Ok(n)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.inner.flush()
+    }
 }
 
 /// Writes stdout's queued lines in order until the loop drops the queue or stdout fails.

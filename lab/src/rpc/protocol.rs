@@ -42,12 +42,17 @@ pub struct RpcError {
 }
 
 impl RpcError {
+    /// One of JSON-RPC's own errors; its `data.kind` names it (`parse`, `invalid-request`, `method-not-found`,
+    /// `internal`), as every error's does.
     pub fn new(code: i32, message: impl Into<String>) -> RpcError {
-        RpcError {
-            code,
-            message: message.into(),
-            data: None,
-        }
+        let kind = match code {
+            code::PARSE => "parse",
+            code::INVALID_REQUEST => "invalid-request",
+            code::METHOD_NOT_FOUND => "method-not-found",
+            code::INVALID_PARAMS => "parameters",
+            _ => "internal",
+        };
+        RpcError::app(code, kind, message, Value::Null)
     }
 
     /// The line was not JSON.
@@ -67,8 +72,8 @@ impl RpcError {
         )
     }
 
-    /// Parameters a method cannot take: the kind is `unknown-parameter`, `missing-parameter`, or
-    /// `parameter-type`.
+    /// Parameters a method cannot take: the kind is `parameters`, `unknown-parameter`, `missing-parameter`,
+    /// `parameter-type`, or one a method names (`unknown-target`, `unknown-tab`, …).
     pub fn invalid_params(message: impl Into<String>, kind: &str) -> RpcError {
         let message = message.into();
         RpcError {

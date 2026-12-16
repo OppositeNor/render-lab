@@ -499,6 +499,37 @@ fn a_buffered_open_does_not_reopen_a_connection_disconnected_first() {
     assert_eq!(hub.connections(), 0);
 }
 
+/// A stdout no one reads: every write waits until the test lets it fail.
+struct Unread(std::sync::mpsc::Receiver<()>);
+
+impl Write for Unread {
+    fn write(&mut self, _buf: &[u8]) -> std::io::Result<usize> {
+        let _ = self.0.recv();
+        Err(std::io::Error::from(std::io::ErrorKind::BrokenPipe))
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn a_parent_that_closes_stdin_and_never_reads_stdout_does_not_keep_the_session_alive() {
+    let (release, unread) = std::sync::mpsc::channel();
+    let started = std::time::Instant::now();
+    serve(
+        Cursor::new(format!("{}\n", request(1, "echo")).into_bytes()),
+        Unread(unread),
+        Mock::default(),
+        FakeHost::default(),
+        |_| Ok(None),
+    )
+    .expect("the loop");
+    // The writer made no progress: `serve` gave up on it after `WRITER_WAIT` instead of waiting forever.
+    assert!(started.elapsed() < std::time::Duration::from_secs(10));
+    drop(release);
+}
+
 #[test]
 fn a_disconnect_all_closes_every_connection_below_its_cutoff_and_ignores_their_buffered_events() {
     let (mut hub, mut mock, mut host) = (Hub::new(), Mock::default(), FakeHost::default());

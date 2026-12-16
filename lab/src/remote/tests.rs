@@ -160,3 +160,22 @@ fn stopping_writes_the_replies_queued_while_a_reader_waits_for_room() {
     service.stop();
     assert_eq!(reading.join().unwrap().len(), reply.len() + 1);
 }
+
+#[test]
+fn a_client_that_connected_before_a_disconnect_all_is_closed() {
+    let (service, _events) = started(None);
+    for _ in 0..20 {
+        // Waiting to be accepted, being accepted, or registered: each is closed.
+        let client = connect(service.endpoint()).unwrap();
+        service.drop_all();
+        let (sender, ended) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut line = String::new();
+            let _ = sender.send(BufReader::new(client).read_line(&mut line).ok());
+        });
+        let read = ended
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the client was closed");
+        assert!(matches!(read, Some(0) | None), "{read:?}");
+    }
+}
