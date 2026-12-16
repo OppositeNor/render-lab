@@ -24,6 +24,14 @@ impl App {
         self.renderer.is_none()
     }
 
+    /// The free camera placed once timeline mode is entered or left: none, the shot's showing.
+    pub const PLACED_AFTER_TOGGLE: Option<crate::camera::FreeCamera> = None;
+
+    /// How many times timeline mode was entered or left, each time leaving `PLACED_AFTER_TOGGLE`.
+    pub fn timeline_toggles(&self) -> u64 {
+        self.timeline_toggles
+    }
+
     /// The free camera the user (or an agent) placed, if any: only their moves change it, never a timeline.
     pub fn free_camera_placed(&self) -> Option<crate::camera::FreeCamera> {
         self.free_view

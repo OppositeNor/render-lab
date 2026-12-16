@@ -118,7 +118,7 @@ pub(super) fn values_animate_handler(
     if app.timeline_playing() {
         return Err(session_error(SessionError::Playing { what: "the values" }));
     }
-    let (instance, mode) = (app.demo_instance(), app.timeline_mode);
+    let (instance, toggles) = (app.demo_instance(), app.timeline_toggles());
     let shown_free = app.free_camera_shown();
     // Each channel moves from what the window shows now (a free camera's from the camera drawn, which the user's
     // drag may have moved); a whole number, flag, or choice jumps at the end.
@@ -140,7 +140,7 @@ pub(super) fn values_animate_handler(
             }
         })
         .collect();
-    cx.lab.animations.timeline_mode_at_start(mode);
+    cx.lab.animations.toggles_at_start(toggles);
     let id = cx.lab.animations.start(
         investigation,
         instance,
@@ -181,7 +181,7 @@ pub(super) fn camera_animate_handler(
             what: "the main camera",
         }));
     }
-    let (instance, mode) = (app.demo_instance(), app.timeline_mode);
+    let (instance, toggles) = (app.demo_instance(), app.timeline_toggles());
     let (to_main, to_free) =
         viewer_session::camera_targets(app, main, free).map_err(session_error)?;
     // Each camera starts from what the window shows, and is let go if the user moves it before the first step.
@@ -192,7 +192,7 @@ pub(super) fn camera_animate_handler(
         left_main: app.state.camera,
         left_free: app.free_camera_placed(),
     };
-    cx.lab.animations.timeline_mode_at_start(mode);
+    cx.lab.animations.toggles_at_start(toggles);
     let id = cx
         .lab
         .animations

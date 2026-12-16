@@ -169,8 +169,9 @@ pub struct Animations {
     running: Vec<Animation>,
     waited: std::collections::BTreeSet<u64>,
     ended: std::collections::BTreeMap<u64, &'static str>,
-    /// Whether the viewer was in timeline mode at the last tick (`timeline_mode_seen`).
-    timeline_mode: Option<bool>,
+    /// The viewer's count of timeline mode changes at the last tick, or at the start of the first animation since
+    /// one (`toggles_seen`).
+    toggles: Option<u64>,
 }
 
 impl Animations {
@@ -316,26 +317,27 @@ impl Animations {
         self.end(ended);
     }
 
-    /// An animation starts while the viewer is in timeline mode or not (`mode`). With none running, no tick has
-    /// seen the mode since the last one ended: the mode now is the one the new track's ends were taken in, and only
-    /// a later change of it gives the free camera back to the shot.
-    pub fn timeline_mode_at_start(&mut self, mode: bool) {
+    /// An animation starts after the viewer's `toggles`-th change of timeline mode. With none running, no tick has
+    /// counted them since the last one ended: the count now is the one the new track's ends were taken at, and only
+    /// a later change gives the free camera back to the shot.
+    pub fn toggles_at_start(&mut self, toggles: u64) {
         if self.running.is_empty() {
-            self.timeline_mode = Some(mode);
+            self.toggles = Some(toggles);
         }
     }
 
-    /// The viewer is in timeline mode or not (`mode`). Entering or leaving it gives the free camera back to the shot
-    /// (`ViewerAction::ToggleTimeline`), which is not the user's move: each camera track takes the free camera placed
-    /// now (`placed`) as where it left it.
-    fn timeline_mode_seen(&mut self, mode: bool, placed: Option<FreeCamera>) {
-        if self.timeline_mode == Some(mode) {
+    /// The viewer has changed timeline mode `toggles` times. A change since the last count gave the free camera
+    /// back to the shot (`ViewerAction::ToggleTimeline`), which is not the user's move: each camera track takes
+    /// what the change leaves (`App::PLACED_AFTER_TOGGLE`) as where it left the free camera, so a drag after the
+    /// change, before this tick, is still the user's.
+    fn toggles_seen(&mut self, toggles: u64) {
+        if self.toggles == Some(toggles) {
             return;
         }
-        self.timeline_mode = Some(mode);
+        self.toggles = Some(toggles);
         for animation in &mut self.running {
             if let Track::Camera { left_free, .. } = &mut animation.track {
-                *left_free = placed;
+                *left_free = App::PLACED_AFTER_TOGGLE;
             }
         }
     }
@@ -343,7 +345,7 @@ impl Animations {
     /// Moves each animation of `investigation` and demonstration `instance` to where it is at `now` on `app`;
     /// the others, and the finished, end.
     pub fn tick(&mut self, app: &mut App, investigation: &str, instance: u64, now: Instant) {
-        self.timeline_mode_seen(app.timeline_mode, app.free_camera_placed());
+        self.toggles_seen(app.timeline_toggles());
         if app.timeline_playing() {
             // Playback owns the values and the main camera from when it starts, whichever started it.
             self.playback_started(investigation, instance);
@@ -673,9 +675,9 @@ mod tests {
     #[test]
     fn a_first_animation_takes_the_mode_it_starts_in() {
         let mut animations = Animations::default();
-        // An earlier animation ended in timeline mode; this one starts outside it.
-        animations.timeline_mode_seen(true, None);
-        animations.timeline_mode_at_start(false);
+        // An earlier animation ended after one change of mode; this one starts after a second.
+        animations.toggles_seen(1);
+        animations.toggles_at_start(2);
         let placed = FreeCamera::default();
         animations.start(
             "p/a".into(),
@@ -689,12 +691,8 @@ mod tests {
                 left_free: Some(placed),
             },
         );
-        // The user's drag before the first tick is still theirs: the same mode does not reset the track.
-        let dragged = FreeCamera {
-            yaw: 60.0,
-            ..placed
-        };
-        animations.timeline_mode_seen(false, Some(dragged));
+        // The user's drag before the first tick is still theirs: the same count does not reset the track.
+        animations.toggles_seen(2);
         let Track::Camera { left_free, .. } = &animations.running[0].track else {
             panic!("a camera track");
         };
@@ -708,7 +706,7 @@ mod tests {
             yaw: 30.0,
             ..FreeCamera::default()
         };
-        animations.timeline_mode_seen(false, Some(placed));
+        animations.toggles_seen(0);
         let free = animations.start(
             "p/a".into(),
             1,
@@ -721,16 +719,17 @@ mod tests {
                 left_free: Some(placed),
             },
         );
-        // Timeline mode clears the placed free camera: the track takes that as where it left it.
-        animations.timeline_mode_seen(true, None);
+        // A change of mode clears the placed free camera: the track takes that as where it left it, whatever the
+        // user placed after the change (for `tick` to see as their move).
+        animations.toggles_seen(1);
         let left = |animations: &Animations| match &animations.running[0].track {
             Track::Camera { left_free, .. } => *left_free,
             Track::Values(_) => panic!("a camera track"),
         };
-        assert_eq!(left(&animations), None);
-        // In the same mode, a change of the placed camera stays the user's, for `tick` to see.
-        animations.timeline_mode_seen(true, Some(placed));
-        assert_eq!(left(&animations), None);
+        assert_eq!(left(&animations), App::PLACED_AFTER_TOGGLE);
+        // Entering and leaving between ticks counts as a change too.
+        animations.toggles_seen(3);
+        assert_eq!(left(&animations), App::PLACED_AFTER_TOGGLE);
         assert!(animations.cancel(free));
     }
 }

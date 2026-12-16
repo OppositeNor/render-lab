@@ -121,7 +121,7 @@ pub(super) fn job_status_handler(cx: &mut Ctx, params: Option<&Value>) -> Result
     let id = job_id(map)?;
     cx.lab
         .jobs
-        .status(id)
+        .status(id, cx.conn)
         .map(|status| Reply::Now(status.json()))
         .ok_or_else(|| {
             RpcError::app(
@@ -136,9 +136,9 @@ pub(super) fn job_status_handler(cx: &mut Ctx, params: Option<&Value>) -> Result
 pub(super) fn job_cancel_handler(cx: &mut Ctx, params: Option<&Value>) -> Result<Reply, RpcError> {
     let map = params_object(params, &["id"])?;
     let id = job_id(map)?;
-    let cancelled = cx.lab.jobs.cancel(id);
+    let cancelled = cx.lab.jobs.cancel(id, cx.conn);
     // The job's state after the request: still `running` (and `cancelling`) until its child is killed and reaped.
-    let Some(status) = cx.lab.jobs.status(id) else {
+    let Some(status) = cx.lab.jobs.status(id, cx.conn) else {
         return Err(RpcError::app(
             code::APP_UNKNOWN_JOB,
             "unknown-job",

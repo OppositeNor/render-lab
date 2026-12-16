@@ -184,6 +184,9 @@ pub struct App {
     /// whatever the state or a playing timeline says, until Reset or a
     /// change of mode.
     free_view: Option<crate::camera::FreeCamera>,
+    /// How many times timeline mode was entered or left (`ViewerAction::ToggleTimeline`, which gives the free
+    /// camera back to the shot): a camera animation tells that reset from the user's move by it.
+    timeline_toggles: u64,
     pub demo_time: f32,
     /// Demo time at which the camera sway of the playing animation started.
     drift_from: f32,
@@ -322,6 +325,7 @@ impl App {
             state,
             demo_instance: NEXT_DEMO_INSTANCE.fetch_add(1, Ordering::Relaxed),
             free_view: None,
+            timeline_toggles: 0,
             demo_time: 0.0,
             drift_from: 0.0,
             playing: false,

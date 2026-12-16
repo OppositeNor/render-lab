@@ -47,9 +47,18 @@ pub fn bound(_name: &super::EndpointName) -> io::Result<()> {
     Ok(())
 }
 
+/// The most clients waiting to be accepted: `interprocess` keeps one pipe instance ready, and a client that finds
+/// it taken waits on its own side until the next one is created.
+pub const MOST_WAITING: usize = 1;
+
 /// A pipe instance the listener accepts is already blocking.
 pub fn accepted(_stream: &Stream) -> io::Result<()> {
     Ok(())
+}
+
+/// A pipe's server reads what its client wrote before it learns the client closed: it cannot tell sooner.
+pub fn peer_gone(_stream: &Stream) -> bool {
+    false
 }
 
 pub fn peer(creds: &PeerCreds) -> io::Result<Peer> {

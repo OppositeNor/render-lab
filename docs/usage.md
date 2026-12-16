@@ -124,7 +124,8 @@ printf '%s\n' \
   `job.finished` notifications report them, `job.status` carries their result (the self-test's report, the
   experiment's manifest and results), and `job.cancel` ends a run and what it started (the child's process group on
   Unix, its job object on Windows); its answer's `state` stays `running`, with `cancelling` set, until
-  `job.finished` reports the run `cancelled`. One GPU job runs at a time: while one does, drawing and loading
+  `job.finished` reports the run `cancelled`. A job is its connection's: another connection's `job.status` and
+  `job.cancel` answer `unknown-job`, and closing a connection cancels the jobs it still runs. One GPU job runs at a time: while one does, drawing and loading
   methods answer `busy`. Their results go under `build/rpc/` unless a folder is named.
 - **Demonstrating:** `caption.show`/`caption.clear` put a line of the agent's own (at most 500 characters on 6 lines) in a card
   at the bottom of the scene area, after the word "Agent"; `values.animate` and `camera.animate` move values or a
@@ -160,7 +161,8 @@ camera's opening glide has ended (another investigation goes through the homepag
 draws, and a `read` of the `frame`, the `viewport`, or a `view:<name>` answers with the next frame drawn (the
 inspector's images, resources, and `image:` targets answer at once); `width`, `height`, and `uiScale` are the window's. An `open`
 that a later one replaced, whose demonstration the window left for another (you went elsewhere), or whose viewer
-was left before it opened, is refused (`moved-on`) rather than left waiting.
+was left before it opened, is refused (`moved-on`) rather than left waiting; so is a `step`, frame `wait`, or frame
+`read` whose demonstration the window left (another one, or another viewer) before drawing its frames.
 
 - **Where:** a local socket in the user's runtime folder (`$XDG_RUNTIME_DIR/render-lab/<pid>.sock`, mode 600, in a
   folder of mode 700) or, on Windows, a named pipe only the user's account can open

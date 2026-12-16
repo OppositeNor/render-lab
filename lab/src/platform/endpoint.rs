@@ -78,6 +78,10 @@ impl Listener {
         Ok(Connection::new(stream))
     }
 
+    /// The most clients that can wait to be accepted at once: accepting this many (in the order they came) reaches
+    /// every client that was waiting before.
+    pub const MOST_WAITING: usize = imp::MOST_WAITING;
+
     /// Makes `accept` return `WouldBlock` when no client is waiting, so a caller can poll and stop promptly.
     pub fn set_nonblocking_accept(&self, on: bool) -> io::Result<()> {
         let mode = if on {
@@ -127,6 +131,12 @@ impl Connection {
     pub fn peer(&self) -> io::Result<Peer> {
         let creds = self.stream.peer_creds()?;
         imp::peer(&creds)
+    }
+
+    /// Whether the client is known to have closed its end, before what it sent last is read: on Unix, where the
+    /// socket says so; never on Windows, where a pipe's server learns it only after reading.
+    pub fn peer_gone(&self) -> bool {
+        imp::peer_gone(&self.stream)
     }
 
     /// Ends the connection for every clone: a read blocked in another thread returns, and the client sees it

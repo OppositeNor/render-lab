@@ -120,6 +120,9 @@ impl HomeApp<'_> {
             self.home,
             None,
         );
+        // The page may have turned remote control off (Config): applied before an agent's `open` is taken, so off
+        // drops it and no viewer inherits the listener.
+        crate::remote::live::set_enabled(self.options.remote.unwrap_or(self.home.applied.remote));
         // An agent's `open` leaves the homepage as a click on the investigation would.
         let choice = choice.or_else(|| {
             let navigate = crate::remote::live::take_navigation()?;

@@ -78,9 +78,6 @@ type Connections = Arc<Mutex<BTreeMap<ConnId, Client>>>;
 /// socket's file goes with the thread.
 type Shared = Arc<Mutex<Option<Listener>>>;
 
-/// The longest `drop_all` spends closing the clients waiting to be accepted.
-const DRAIN_WAIT: std::time::Duration = std::time::Duration::from_millis(100);
-
 /// A listening endpoint and its clients; stopped when dropped.
 pub struct Service {
     name: EndpointName,
@@ -289,11 +286,14 @@ fn take_clients(
         if stopping.load(Ordering::SeqCst) {
             return;
         }
-        // The epoch read before the accept: a disconnect-all after it refuses this client at `register`.
-        let before = epoch.load(Ordering::SeqCst);
-        let accepted = match lock(listener).as_ref() {
-            Some(listener) => listener.accept(),
-            None => return,
+        // The epoch is read under the listener's lock, as `drop_all` bumps it: a client accepted with it connected
+        // before any disconnect-all that follows (which `register` then refuses), and after any that came before.
+        let (before, accepted) = {
+            let listener = lock(listener);
+            let Some(listener) = listener.as_ref() else {
+                return;
+            };
+            (epoch.load(Ordering::SeqCst), listener.accept())
         };
         let connection = match accepted {
             Ok(connection) => connection,
@@ -339,7 +339,7 @@ fn take_clients(
             connection.close();
             continue;
         }
-        if !send_event(sink, stopping, (conn, Event::Opened)) {
+        if !send_event(sink, stopping, (conn, Event::Opened), &|| false) {
             // No one polls any more: the client is let go.
             lock(connections).remove(&conn);
             connection.close();
@@ -350,7 +350,7 @@ fn take_clients(
             // that could queue a call for a client already disconnected.
             lock(connections).remove(&conn);
             connection.close();
-            let _ = send_event(sink, stopping, (conn, Event::Closed));
+            let _ = send_event(sink, stopping, (conn, Event::Closed), &|| false);
             continue;
         }
         let reader = {
@@ -366,7 +366,7 @@ fn take_clients(
             log::warn!("remote: could not start a connection's reader");
             lock(connections).remove(&conn);
             connection.close();
-            let _ = send_event(sink, stopping, (conn, Event::Closed));
+            let _ = send_event(sink, stopping, (conn, Event::Closed), &|| false);
         }
     }
 }
@@ -389,11 +389,14 @@ fn register(
     Some(conn)
 }
 
-/// Accepts and closes every client waiting on `listener`, until none is, the service stops, or `DRAIN_WAIT` has
-/// passed (clients that keep arriving never hold it).
+/// Accepts and closes the clients waiting on `listener`, until none is, the service stops, or it has closed
+/// `Listener::MOST_WAITING`: clients are accepted in the order they came and no more can wait, so every client
+/// waiting when it began is closed, and clients that keep arriving never hold it longer.
 fn drain(listener: &Listener, stopping: &AtomicBool) {
-    let started = std::time::Instant::now();
-    while !stopping.load(Ordering::SeqCst) && started.elapsed() < DRAIN_WAIT {
+    for _ in 0..Listener::MOST_WAITING {
+        if stopping.load(Ordering::SeqCst) {
+            return;
+        }
         let Ok(connection) = listener.accept() else {
             return;
         };
@@ -442,9 +445,11 @@ fn read_loop(
                 let line = String::from_utf8_lossy(&buffer)
                     .trim_end_matches(['\r', '\n'])
                     .to_string();
-                if !send_event(&sink, &stopping, (conn, Event::Line(line))) {
+                let left = || connection.peer_gone();
+                if !send_event(&sink, &stopping, (conn, Event::Line(line)), &left) {
                     // While stopping, the line is dropped and the connection read on until `stop` closes it after
-                    // the replies queued for it; with no one polling, the client is let go now.
+                    // the replies queued for it; with no one polling, or the client gone while its line waited for
+                    // room, the client is let go now.
                     if stopping.load(Ordering::SeqCst) {
                         continue;
                     }
@@ -455,15 +460,17 @@ fn read_loop(
     }
     lock(&connections).remove(&conn);
     connection.close();
-    let _ = send_event(&sink, &stopping, (conn, Event::Closed));
+    let _ = send_event(&sink, &stopping, (conn, Event::Closed), &|| false);
 }
 
-/// Hands `event` to the poller, waiting while the inbound queue is full; false once the service is stopping or no
-/// one polls any more. A full queue never holds up stopping.
+/// Hands `event` to the poller, waiting while the inbound queue is full; false once the service is stopping, no
+/// one polls any more, or (while it waits) `left` says its client is gone. A full queue never holds up stopping,
+/// and a client that leaves while its line waits is unregistered at once, so the poller closes it.
 fn send_event(
     sink: &SyncSender<(ConnId, Event)>,
     stopping: &AtomicBool,
     mut event: (ConnId, Event),
+    left: &dyn Fn() -> bool,
 ) -> bool {
     loop {
         if stopping.load(Ordering::SeqCst) {
@@ -472,6 +479,9 @@ fn send_event(
         match sink.try_send(event) {
             Ok(()) => return true,
             Err(TrySendError::Full(returned)) => {
+                if left() {
+                    return false;
+                }
                 event = returned;
                 std::thread::sleep(ROOM_WAIT);
             }

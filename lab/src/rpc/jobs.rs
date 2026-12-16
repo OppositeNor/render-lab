@@ -271,14 +271,22 @@ impl Jobs {
         }
     }
 
-    /// One job's status.
-    pub fn status(&self, id: u64) -> Option<Status> {
-        self.jobs.get(&id).map(|job| lock(job).copy())
+    /// The job `id`, if `conn` started it: another connection's jobs are not its own to see or stop (with
+    /// `rpc --listen`, stdin's and each endpoint client's are apart).
+    fn owned(&self, id: u64, conn: ConnId) -> Option<&Shared> {
+        self.jobs
+            .get(&id)
+            .filter(|job| lock(job).owner.is_none_or(|owner| owner == conn))
     }
 
-    /// Asks a running job to stop; `true` if it was running.
-    pub fn cancel(&self, id: u64) -> bool {
-        let Some(job) = self.jobs.get(&id) else {
+    /// One job's status, to the connection that started it.
+    pub fn status(&self, id: u64, conn: ConnId) -> Option<Status> {
+        self.owned(id, conn).map(|job| lock(job).copy())
+    }
+
+    /// Asks a running job `conn` started to stop; `true` if it was running.
+    pub fn cancel(&self, id: u64, conn: ConnId) -> bool {
+        let Some(job) = self.owned(id, conn) else {
             return false;
         };
         let mut status = lock(job);
@@ -289,6 +297,17 @@ impl Jobs {
         }
         status.cancelling = true;
         true
+    }
+
+    /// `conn` left: the jobs it started and that still run are asked to stop, as no one else may follow or stop
+    /// them. It does not wait for them.
+    pub fn connection_left(&self, conn: ConnId) {
+        for job in self.jobs.values() {
+            let mut status = lock(job);
+            if status.owner == Some(conn) && status.state == State::Running && !status.exited {
+                status.cancelling = true;
+            }
+        }
     }
 
     /// Stops every job and waits for its thread (the client closed stdin).
@@ -446,4 +465,46 @@ fn load_experiment(out: &Path) -> Value {
 /// A JSON file the job wrote, if it did (`start` removed any earlier one).
 fn read_json(path: &Path) -> Option<Value> {
     serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A running job of `owner`'s, without a child.
+    fn running(id: u64, owner: ConnId) -> Shared {
+        Arc::new(Mutex::new(Status {
+            id,
+            kind: "selftest",
+            state: State::Running,
+            started: Instant::now(),
+            finished: None,
+            cancelling: false,
+            exited: false,
+            exit: None,
+            lines: VecDeque::new(),
+            result: None,
+            error: None,
+            out: PathBuf::new(),
+            report: None,
+            owner: Some(owner),
+        }))
+    }
+
+    #[test]
+    fn a_job_is_its_connections_and_ends_when_it_leaves() {
+        let (mine, theirs) = (ConnId(1), ConnId(2));
+        let mut jobs = Jobs::new();
+        jobs.jobs.insert(1, running(1, mine));
+        jobs.jobs.insert(2, running(2, theirs));
+        // Another connection neither sees nor stops it.
+        assert!(jobs.status(1, theirs).is_none());
+        assert!(!jobs.cancel(1, theirs));
+        assert!(jobs.status(1, mine).is_some());
+        // Its connection leaving asks it to stop; the other connection's job runs on.
+        jobs.connection_left(mine);
+        assert!(lock(&jobs.jobs[&1]).cancelling);
+        assert!(!lock(&jobs.jobs[&2]).cancelling);
+        assert!(jobs.cancel(2, theirs));
+    }
 }

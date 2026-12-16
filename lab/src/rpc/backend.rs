@@ -146,6 +146,8 @@ impl Dispatch for Lab {
 
     fn closed(&mut self, conn: ConnId) {
         self.agents.forget(conn);
+        // Its jobs' notifications would reach no one, and no other connection may stop them.
+        self.jobs.connection_left(conn);
     }
 
     fn complete(&mut self, token: u64) -> Option<Result<Value, RpcError>> {

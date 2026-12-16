@@ -9,6 +9,9 @@ use std::path::{Path, PathBuf};
 /// The longest socket path every Unix takes (macOS's `sun_path` holds 104 bytes with its NUL).
 const MAX_PATH: usize = 100;
 
+/// The most clients waiting to be accepted: the backlog `interprocess` listens with (the system may cap it lower).
+pub const MOST_WAITING: usize = libc::SOMAXCONN as usize;
+
 pub fn name_for_pid(pid: u32) -> io::Result<String> {
     let file = format!("{pid}.sock");
     let path = crate::platform::dirs::runtime_dir()?.join(&file);
@@ -70,6 +73,21 @@ pub fn peer(creds: &PeerCreds) -> io::Result<Peer> {
 /// Writes are already in the socket; nothing to send.
 pub fn flush(_stream: &Stream) -> io::Result<()> {
     Ok(())
+}
+
+/// Whether the other end closed (or this one did): a socket whose peer is gone polls as hung up, even while what
+/// it wrote before is still unread.
+pub fn peer_gone(stream: &Stream) -> bool {
+    use std::os::fd::AsRawFd;
+    let Stream::UdSocket(socket) = stream;
+    let mut poll = libc::pollfd {
+        fd: socket.inner().as_raw_fd(),
+        events: 0,
+        revents: 0,
+    };
+    // SAFETY: one valid `pollfd` for an open descriptor, and no wait.
+    let ready = unsafe { libc::poll(&raw mut poll, 1, 0) };
+    ready > 0 && poll.revents & (libc::POLLHUP | libc::POLLERR) != 0
 }
 
 pub fn close(stream: &Stream) {

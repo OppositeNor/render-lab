@@ -39,9 +39,34 @@ struct Wanted {
     failed: Option<String>,
 }
 
-/// Frames a `step` or `wait` waits for: the viewer's frame count when it was asked, how many, and the answer.
+/// When a `read`, `step`, or `wait` was asked: the viewer's frame count, the demonstration instance on screen
+/// (`App::demo_instance`), and whether that viewer has closed since. Its answer comes from frames of that instance
+/// only: another viewer or demonstration makes it `moved-on`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Asked {
+    frame: u64,
+    instance: u64,
+    left: bool,
+}
+
+impl Asked {
+    fn now(app: &App) -> Asked {
+        Asked {
+            frame: app.presented(),
+            instance: app.demo_instance(),
+            left: false,
+        }
+    }
+
+    /// Whether the window has moved on from what was asked: its viewer closed, or `app` shows another instance.
+    fn gone(&self, app: Option<&App>) -> bool {
+        self.left || app.is_some_and(|app| app.demo_instance() != self.instance)
+    }
+}
+
+/// Frames a `step` or `wait` waits for: when it was asked, how many, and the answer.
 struct Step {
-    asked: u64,
+    asked: Asked,
     frames: u64,
     result: Value,
 }
@@ -57,7 +82,7 @@ struct Drawn {
 #[derive(Default)]
 pub struct LiveState {
     next: u64,
-    reads: BTreeMap<u64, (ReadRequest, u64)>,
+    reads: BTreeMap<u64, (ReadRequest, Asked)>,
     opens: BTreeMap<u64, Wanted>,
     steps: BTreeMap<u64, Step>,
     /// Where the homepage is to go, and the `open` that asked.
@@ -107,14 +132,14 @@ impl LiveState {
         });
     }
 
-    /// The viewer closed: the next one counts its frames from zero, so what waited for this one's frames waits
-    /// for the next one's. When it `failed` to open, the `open`s waiting for it are refused with why.
+    /// The viewer closed: the reads and frame waits asked in it are answered `moved-on` (the next viewer's frames
+    /// show another subject). When it `failed` to open, the `open`s waiting for it are refused with why.
     pub fn left_viewer(&mut self, failed: Option<&str>) {
         for (_, asked) in self.reads.values_mut() {
-            *asked = 0;
+            asked.left = true;
         }
         for step in self.steps.values_mut() {
-            step.asked = 0;
+            step.asked.left = true;
         }
         for wanted in self.opens.values_mut() {
             wanted.asked = None;
@@ -188,6 +213,19 @@ fn moved_on(why: &str) -> RpcError {
         code::APP_UNAVAILABLE,
         "moved-on",
         format!("the demonstration was not opened: {why}"),
+        Value::Null,
+    )
+}
+
+/// Why a `read`, `step`, or `wait` (`what`) stopped waiting: the window moved on before it drew the frames.
+fn subject_gone(what: &str) -> RpcError {
+    RpcError::app(
+        code::APP_UNAVAILABLE,
+        "moved-on",
+        format!(
+            "the {what} was not answered: the window left the demonstration it was asked on (another viewer or \
+             demonstration) before drawing its frames"
+        ),
         Value::Null,
     )
 }
@@ -280,9 +318,13 @@ impl Live<'_> {
     /// The answer of the `step` or `wait` that `token` names, once the viewer has drawn its frames.
     fn complete_step(&mut self, token: u64) -> Option<Result<Value, RpcError>> {
         let step = self.state.steps.get(&token)?;
+        if step.asked.gone(self.app.as_deref()) {
+            self.state.steps.remove(&token);
+            return Some(Err(subject_gone("step or wait")));
+        }
         let app = self.app.as_deref()?;
         let frame = app.presented();
-        if app.is_loading() || frame < step.asked + step.frames {
+        if app.is_loading() || frame < step.asked.frame + step.frames {
             return None;
         }
         let mut result = step.result.clone();
@@ -294,8 +336,19 @@ impl Live<'_> {
     /// The answer of the `read` that `token` names, once a frame has been read back after it was asked.
     fn complete_read(&mut self, token: u64) -> Option<Result<Value, RpcError>> {
         let (request, asked) = self.state.reads.get(&token)?;
+        if asked.gone(self.app.as_deref()) {
+            self.state.reads.remove(&token);
+            if self.state.reads.is_empty() {
+                self.state.drawn = None;
+            }
+            return Some(Err(subject_gone("read")));
+        }
         let app = self.app.as_deref()?;
-        let drawn = self.state.drawn.as_ref().filter(|d| d.frame > *asked)?;
+        let drawn = self
+            .state
+            .drawn
+            .as_ref()
+            .filter(|d| d.frame > asked.frame)?;
         let answer = crop(app, drawn, &request.target)
             .map_err(session_error)
             .and_then(|image| read_json(request, &image, drawn.frame));
@@ -394,7 +447,7 @@ impl Host for Live<'_> {
     }
 
     fn wait_frames(&mut self, frames: u32, result: Value) -> Result<Reply, RpcError> {
-        let asked = self.loaded().map_err(session_error)?.presented();
+        let asked = Asked::now(self.loaded().map_err(session_error)?);
         let token = self.state.token();
         let frames = u64::from(frames);
         self.state.steps.insert(
@@ -436,7 +489,7 @@ impl Host for Live<'_> {
         if let Target::View(name) = &request.target {
             session::check_view(app, name).map_err(session_error)?;
         }
-        let asked = app.presented();
+        let asked = Asked::now(app);
         let token = self.state.token();
         self.state.reads.insert(token, (request, asked));
         Ok(Reply::Later(Pending::Host { token }))
@@ -525,10 +578,15 @@ mod tests {
     }
 
     #[test]
-    fn leaving_the_viewer_makes_waiting_reads_wait_for_the_next_ones_frames() {
+    fn leaving_the_viewer_answers_its_waiting_reads_and_steps_moved_on() {
         let mut state = LiveState::default();
+        let asked = Asked {
+            frame: 900,
+            instance: 7,
+            left: false,
+        };
         let token = state.token();
-        state.reads.insert(token, (read("frame"), 900));
+        state.reads.insert(token, (read("frame"), asked));
         state.drawn = Some(Drawn {
             rgba: vec![0; 4],
             size: [1, 1],
@@ -538,22 +596,29 @@ mod tests {
         state.steps.insert(
             step,
             Step {
-                asked: 900,
+                asked,
                 frames: 2,
                 result: json!({}),
             },
         );
+        let forgotten = state.token();
+        state.reads.insert(forgotten, (read("frame"), asked));
         state.left_viewer(None);
-        assert_eq!(state.reads[&token].1, 0);
-        assert_eq!(state.steps[&step].asked, 0);
         assert!(state.drawn.is_none());
-        // A forgotten call is gone.
         let mut host = Live {
             app: None,
             state: &mut state,
         };
-        host.forget(token);
-        host.forget(step);
+        // A forgotten call is gone; the others are answered at once, on the homepage too.
+        host.forget(forgotten);
+        let kind = |answer: Option<Result<Value, RpcError>>| {
+            answer
+                .and_then(Result::err)
+                .and_then(|e| e.data)
+                .map(|data| data["kind"].clone())
+        };
+        assert_eq!(kind(host.complete(token)), Some(json!("moved-on")));
+        assert_eq!(kind(host.complete(step)), Some(json!("moved-on")));
         assert!(host.state.reads.is_empty());
         assert!(host.state.steps.is_empty());
     }

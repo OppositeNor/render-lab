@@ -197,3 +197,37 @@ fn a_client_that_connects_after_a_disconnect_all_returns_is_kept() {
         assert_eq!(next(&events), (conn, Event::Line("still here".into())));
     }
 }
+
+#[test]
+fn a_client_that_leaves_while_its_reader_waits_for_room_is_unregistered() {
+    static NEXT: AtomicU32 = AtomicU32::new(0x300);
+    let n = NEXT.fetch_add(1, Ordering::Relaxed);
+    let name = EndpointName::for_pid(crate::platform::endpoint::tests::test_id(0xC00 | n)).unwrap();
+    // Room for one event: the client's `Opened` is taken, its first line fills the queue, and its reader waits with
+    // the second.
+    let (sink, events) = sync_channel(1);
+    let service = Service::start_at(name.clone(), None, sink).unwrap();
+    let mut client = connect(&name).unwrap();
+    let (conn, opened) = next(&events);
+    assert_eq!(opened, Event::Opened);
+    writeln!(client, "first").unwrap();
+    writeln!(client, "second").unwrap();
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(service.ids(), vec![conn]);
+    drop(client);
+    // On Unix the socket says its peer hung up: the reader stops waiting and unregisters it, though nothing has
+    // made room. A Windows pipe's server learns it only once it reads on (`Connection::peer_gone`).
+    let waited = std::time::Instant::now();
+    while cfg!(unix) && !service.ids().is_empty() && waited.elapsed() < Duration::from_secs(5) {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    if cfg!(unix) {
+        assert!(service.ids().is_empty(), "the client is still registered");
+    }
+    assert_eq!(next(&events), (conn, Event::Line("first".into())));
+    // Its waiting line was dropped; its `Closed` follows.
+    let after = next(&events);
+    if cfg!(unix) {
+        assert_eq!(after, (conn, Event::Closed));
+    }
+}
