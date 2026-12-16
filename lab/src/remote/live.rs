@@ -24,6 +24,10 @@ const BUDGET: Duration = Duration::from_millis(8);
 /// The most events one poll takes from the clients: the rest wait for the next frame.
 const MOST_EVENTS: usize = 256;
 
+/// The most calls the hub holds: while it holds this many, the clients' lines wait in the service's bounded queue,
+/// and their readers with them.
+const MOST_QUEUED: usize = 256;
+
 /// The service and what its calls share between polls.
 struct Remote {
     service: Service,
@@ -158,14 +162,21 @@ fn poll(app: Option<&mut App>) -> Option<wgpu::Buffer> {
         // The hub's own connections below it go too (a reader that left before its `Closed` was drained), and any
         // event of theirs still buffered is ignored.
         hub.close_before(cutoff, lab, &mut host);
-        if hub.connections() == 0 {
-            super::caption::clear(None);
-            lab.animations.clear();
+        clear_if_unnamed(lab);
+    }
+    // A client whose reader left is closed now, even while its `Closed` waits behind other clients' lines.
+    let registered = service.ids();
+    for conn in hub.ids() {
+        if !registered.contains(&conn) {
+            left(conn, hub, lab, &mut host);
         }
     }
-    // The lines that came in since the last poll are queued, at most `MOST_EVENTS` of them; the hub runs them
-    // within the budget.
+    // The lines that came in since the last poll are queued, at most `MOST_EVENTS` of them and while the hub holds
+    // fewer than `MOST_QUEUED` calls; the hub runs them within the budget.
     for _ in 0..MOST_EVENTS {
+        if hub.queued() >= MOST_QUEUED {
+            break;
+        }
         let Ok((conn, event)) = events.try_recv() else {
             break;
         };
@@ -192,7 +203,13 @@ fn poll(app: Option<&mut App>) -> Option<wgpu::Buffer> {
 /// on screen goes too.
 fn left(conn: ConnId, hub: &mut Hub, lab: &mut Lab, host: &mut Live<'_>) {
     hub.close(conn, lab, host);
-    if hub.connections() == 0 {
+    clear_if_unnamed(lab);
+}
+
+/// With no named agent left, the caption and the animations go: only a named one can show them, and a connection
+/// that never said `hello` keeps nothing on screen.
+fn clear_if_unnamed(lab: &mut Lab) {
+    if lab.agents.is_empty() {
         super::caption::clear(None);
         lab.animations.clear();
     }

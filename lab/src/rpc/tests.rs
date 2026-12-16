@@ -9,7 +9,7 @@ use crate::viewer::App;
 use crate::viewer::session::SessionError;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
-use std::io::{Cursor, Write};
+use std::io::{Cursor, Read, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -178,6 +178,7 @@ impl Host for FakeHost {
 struct Mock {
     notes: Vec<(Option<ConnId>, String)>,
     shut_down: Arc<AtomicBool>,
+    refused: Vec<ConnId>,
 }
 
 impl Dispatch for Mock {
@@ -215,12 +216,25 @@ impl Dispatch for Mock {
                 Ok(Reply::Now(json!("slow")))
             }
             "boom" => panic!("a broken method"),
+            "refuse" => {
+                self.refused.push(conn);
+                Err(RpcError::app(
+                    code::APP_NAME_TAKEN,
+                    "name-taken",
+                    "taken",
+                    json!({}),
+                ))
+            }
             _ => Err(RpcError::method_not_found(method)),
         }
     }
 
     fn drain_notifications(&mut self) -> Vec<(Option<ConnId>, String)> {
         std::mem::take(&mut self.notes)
+    }
+
+    fn drain_closing(&mut self) -> Vec<ConnId> {
+        std::mem::take(&mut self.refused)
     }
 
     fn shutdown(&mut self) {
@@ -598,4 +612,99 @@ fn read_targets_parse_by_their_prefix() {
         })
     );
     assert_eq!(Target::parse("nothing"), None);
+}
+
+#[test]
+fn a_connection_refused_a_name_runs_nothing_after_the_refusal() {
+    let (refused, other) = (ConnId(7), ConnId(8));
+    let (mut hub, mut mock, mut host) = (Hub::new(), Mock::default(), FakeHost::default());
+    hub.open(refused);
+    hub.open(other);
+    hub.push_line(refused, &request(1, "refuse"));
+    hub.push_line(refused, &request(2, "echo"));
+    hub.push_line(other, &request(3, "echo"));
+    hub.poll(&mut mock, &mut host, None);
+    hub.push_line(refused, &request(4, "echo"));
+    hub.poll(&mut mock, &mut host, None);
+    let lines = lines_by_conn(&mut hub);
+    let ids: Vec<(ConnId, Value)> = lines
+        .iter()
+        .map(|(conn, line)| (*conn, line["id"].clone()))
+        .collect();
+    assert_eq!(ids, vec![(refused, json!(1)), (other, json!(3))]);
+    assert_eq!(lines[0].1["error"]["data"]["kind"], "name-taken");
+    assert_eq!(hub.take_closing(), vec![refused]);
+}
+
+/// Stdin that sends one request, then stays open until the test drops its sender.
+struct OpenStdin {
+    first: Option<Vec<u8>>,
+    open: std::sync::mpsc::Receiver<()>,
+}
+
+impl Read for OpenStdin {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if let Some(first) = self.first.take() {
+            buf[..first.len()].copy_from_slice(&first);
+            return Ok(first.len());
+        }
+        let _ = self.open.recv();
+        Ok(0)
+    }
+}
+
+/// Stdout whose reader closed: every write fails.
+struct Closed;
+
+impl Write for Closed {
+    fn write(&mut self, _buf: &[u8]) -> std::io::Result<usize> {
+        Err(std::io::Error::from(std::io::ErrorKind::BrokenPipe))
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn a_parent_that_closes_stdout_but_keeps_stdin_open_ends_the_session() {
+    let (keep_open, open) = std::sync::mpsc::channel();
+    let shut_down = Arc::new(AtomicBool::new(false));
+    let mock = Mock {
+        shut_down: shut_down.clone(),
+        ..Mock::default()
+    };
+    let started = std::time::Instant::now();
+    let stdin = OpenStdin {
+        first: Some(format!("{}\n", request(1, "echo")).into_bytes()),
+        open,
+    };
+    serve(stdin, Closed, mock, FakeHost::default(), |_| Ok(None)).expect("the loop");
+    assert!(started.elapsed() < Duration::from_secs(5));
+    assert!(shut_down.load(Ordering::SeqCst));
+    drop(keep_open);
+}
+
+#[test]
+fn a_listening_session_holds_consecutive_stdin_lines_once_in_all() {
+    use super::server::{STDIN_HOLD, wait_for_room};
+    let waiting = std::sync::atomic::AtomicUsize::new(STDIN_HOLD + 1);
+    let gone = AtomicBool::new(false);
+    let mut held = None;
+    let started = std::time::Instant::now();
+    assert!(wait_for_room(&waiting, &gone, true, &mut held));
+    let first = started.elapsed();
+    // Stdout is still full: the next lines pass at once, on the same deadline.
+    for _ in 0..5 {
+        assert!(wait_for_room(&waiting, &gone, true, &mut held));
+    }
+    assert!(started.elapsed() - first < Duration::from_millis(500));
+    // Once stdout has room the hold ends, and the next one starts afresh.
+    waiting.store(0, Ordering::SeqCst);
+    assert!(wait_for_room(&waiting, &gone, true, &mut held));
+    assert!(held.is_none());
+    // A gone writer ends the wait.
+    waiting.store(STDIN_HOLD + 1, Ordering::SeqCst);
+    gone.store(true, Ordering::SeqCst);
+    assert!(!wait_for_room(&waiting, &gone, false, &mut held));
 }

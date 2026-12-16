@@ -69,7 +69,8 @@ call(1, "hello", {"name": "beta"})
 ## 2. The workflow
 
 1. **`describe`**: every method with its parameter and result JSON Schemas, the error table, the `host`, and the
-   methods this host does not offer (with why). Read it rather than guessing a method's parameters.
+   methods this host does not offer (with why). Read it rather than guessing a method's parameters. Leave out an
+   optional parameter you do not set: `null` is not a value of any of them (`parameter-type`).
 2. **`investigations`** (and `packages`): what is installed. `open` takes `package` as the package or
    `<package>:<engine>/<feature>`.
 3. **`open`** `{"package": "godot_ssr", "demo": "room", "width": 1280, "height": 720}`: loads and settles the scene as
@@ -96,8 +97,9 @@ Only in a lab the user asked you to drive, and only after `hello`.
 
 - **`caption.show`** `{"text": "…", "seconds": 8}`: at most 500 characters on 6 lines, shown after the word "Agent"
   and your name. `caption.clear` removes it. Say what the user is looking at, not what you are doing.
-- **`camera.animate`** / **`values.animate`** `{"main": {…}, "seconds": 2, "wait": true}`: move from where things
-  are.
+- **`camera.animate`** `{"main": {…}, "seconds": 2, "wait": true}` (or `free`) and **`values.animate`**
+  `{"values": {"<key>": <value>}, "seconds": 2, "wait": true}` (its keys from `values.list`): move from where things
+  are, as the window shows them.
   - **The answer:** with `wait`, it comes when the animation ends, with `ended`: `finished`, `cancelled`,
     `replaced`, `moved` (the user dragged that camera: stop and let them look), `stopped` (the viewer left or the
     demonstration changed), or `interrupted` (timeline playback took the values or the main camera). Without
@@ -136,7 +138,7 @@ the agents `connected`. `describe`'s `errors` lists every code and kind a client
 | -32600 | `already-named` | this connection said `hello` already | say it once |
 | -32602 | `parameters`, `unknown-parameter`, `missing-parameter`, `parameter-type` | `params` is not an object; a parameter is unknown, missing, of the wrong type, or outside the schema's range | fix the call from `describe`'s schema |
 | -32602 | `bad-value`, `bad-name` | a value of the wrong shape for its key; a `hello` name that is empty or too long | see `data.key` / the message |
-| -32602 | `unknown-target`, `unknown-node`, `unknown-resource`, `unknown-view`, `unknown-image`, `unknown-tab` | a `read` target, an inspector name, a view, an image, or a dock tab that does not exist | pick one from `data.known` (or `graph`, `images.list`) |
+| -32602 | `unknown-target`, `unknown-node`, `unknown-resource`, `unknown-view`, `unknown-image`, `unknown-tab`, `unknown-panel` | a `read` target, an inspector name, a view, an image, a dock tab, or a panel that does not exist | pick one from `data.known` (or `graph`, `images.list`) |
 | -32603 | `internal` | the method failed inside the lab | read the message; report it |
 | -32000 | `not-open` | nothing is open | `open` first |
 | -32001, -32003, -32005 | `unknown-investigation`, `unknown-demo`, `unknown-value` | no such name | list them (`investigations`, `values.list`) |

@@ -474,8 +474,8 @@ def check_notifications(client: Client) -> None:
 
 def bad_params(schema: Json, good: Json) -> list[tuple[str, Json]]:
     """Parameters a method's schema refuses: an unknown one, each required one left out, each typed one of
-    another type, and each bounded number past its bounds; the required ones are otherwise `good`'s, so each
-    set has one fault."""
+    another type or `null` (no schema's type includes it), and each bounded number past its bounds; the required
+    ones are otherwise `good`'s, so each set has one fault."""
     properties: Json = schema.get("properties", {})
     required: list[str] = schema.get("required", [])
     filled = {name: good.get(name, "x") for name in required}
@@ -489,6 +489,8 @@ def bad_params(schema: Json, good: Json) -> list[tuple[str, Json]]:
         bad.append(("none of its alternatives", filled))
     for name, spec in properties.items():
         kind = spec.get("type")
+        if kind is not None:
+            bad.append((f"{name} null", {**filled, name: None}))
         if kind in ("integer", "number"):
             bad.append((f"{name} a string", {**filled, name: "not a number"}))
             if "minimum" in spec:

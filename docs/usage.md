@@ -89,7 +89,8 @@ cargo run --release -- --package o3de_lighting selftest --report o3de.json   # t
 calls: open a demonstration once, set its values and camera, step frames, read images and inspected resources, query
 the frame graph and GPU times, reload edited content, and run experiments and self-tests as jobs. Logs go to stderr;
 `describe` lists every method with its parameters and result as JSON Schemas, and every error a client can receive:
-each error answer's `data.kind` names it (several kinds share a code). The interface is generic: it takes
+each error answer's `data.kind` names it (several kinds share a code). A handler takes what its schema takes, so an
+optional parameter is left out rather than sent as `null`. The interface is generic: it takes
 package, investigation, demonstration, and value names as strings and reads what is installed at run time.
 
 ```bash

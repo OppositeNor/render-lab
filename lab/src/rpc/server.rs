@@ -24,7 +24,7 @@ const WRITER_WAIT: Duration = Duration::from_secs(2);
 const STDOUT_HELD: usize = 64 << 20;
 /// Stdin's next line waits while more than this waits for stdout, so a parent that sends without reading does
 /// not pile up answers.
-const STDIN_HOLD: usize = 8 << 20;
+pub(super) const STDIN_HOLD: usize = 8 << 20;
 
 /// Stdout's queue, its writer thread, and the bytes waiting in it.
 struct Stdout {
@@ -138,6 +138,11 @@ where
     let mut hub = Hub::new();
     hub.open(STDIO);
     'serve: loop {
+        // Stdout's writer failed (its reader closed): nothing more can be answered on stdin's connection.
+        if stdout.gone.load(Ordering::SeqCst) {
+            log::error!("rpc: stdout closed; the session ends");
+            break;
+        }
         let mut next = match receiver.recv_timeout(IDLE) {
             Ok(event) => Some(event),
             Err(RecvTimeoutError::Timeout) => None,
@@ -247,6 +252,9 @@ fn read_stdin<R: Read + Send + 'static>(
         .spawn(move || {
             let mut reader = BufReader::new(reader);
             let mut buffer = Vec::new();
+            // When the hold began, kept across lines while stdout stays full: a listening session's lines wait
+            // `HOLD_WAIT` in all, not each.
+            let mut held: Option<Instant> = None;
             loop {
                 buffer.clear();
                 match reader.read_until(b'\n', &mut buffer) {
@@ -258,16 +266,10 @@ fn read_stdin<R: Read + Send + 'static>(
                         let line = String::from_utf8_lossy(&buffer)
                             .trim_end_matches(['\r', '\n'])
                             .to_string();
-                        let held = Instant::now();
-                        while waiting.load(Ordering::SeqCst) > STDIN_HOLD
-                            && !(listening && held.elapsed() > HOLD_WAIT)
-                        {
+                        if !wait_for_room(&waiting, &gone, listening, &mut held) {
                             // Stdout's writer is gone: nothing will be answered, so the session ends.
-                            if gone.load(Ordering::SeqCst) {
-                                let _ = sender.send((STDIO, Event::Closed));
-                                return;
-                            }
-                            std::thread::sleep(Duration::from_millis(2));
+                            let _ = sender.send((STDIO, Event::Closed));
+                            return;
                         }
                         if sender.send((STDIO, Event::Line(line))).is_err() {
                             return;
@@ -277,6 +279,28 @@ fn read_stdin<R: Read + Send + 'static>(
             }
         })?;
     Ok(())
+}
+
+/// Waits while stdout holds more than `STDIN_HOLD` bytes; a listening session waits until `HOLD_WAIT` after `held`,
+/// the hold's start, which stays set while stdout stays full. False when stdout's writer is gone.
+pub(super) fn wait_for_room(
+    waiting: &AtomicUsize,
+    gone: &AtomicBool,
+    listening: bool,
+    held: &mut Option<Instant>,
+) -> bool {
+    while waiting.load(Ordering::SeqCst) > STDIN_HOLD {
+        if gone.load(Ordering::SeqCst) {
+            return false;
+        }
+        let since = *held.get_or_insert_with(Instant::now);
+        if listening && since.elapsed() > HOLD_WAIT {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    *held = None;
+    true
 }
 
 /// One message, one line, flushed.

@@ -344,6 +344,7 @@ pub fn describe_value(host: &dyn Host) -> Value {
             {"code": code::INVALID_PARAMS, "kind": "unknown-view", "description": "no view of that name in the frame (`known` lists them)"},
             {"code": code::INVALID_PARAMS, "kind": "unknown-image", "description": "no image of that key (`known` lists them)"},
             {"code": code::INVALID_PARAMS, "kind": "unknown-tab", "description": "no dock tab of that id (`known` lists them)"},
+            {"code": code::INVALID_PARAMS, "kind": "unknown-panel", "description": "no panel of that name (`known` lists them)"},
             {"code": code::INTERNAL, "kind": "internal", "description": "the method failed inside the lab"},
             {"code": code::APP_NOT_OPEN, "kind": "not-open", "description": "no demonstration is open"},
             {"code": code::APP_UNKNOWN_INVESTIGATION, "kind": "unknown-investigation", "description": "no investigation has that name"},
@@ -565,7 +566,7 @@ pub(super) fn optional_str(
     key: &str,
 ) -> Result<Option<String>, RpcError> {
     match map.and_then(|m| m.get(key)) {
-        None | Some(Value::Null) => Ok(None),
+        None => Ok(None),
         Some(Value::String(text)) => Ok(Some(text.clone())),
         Some(_) => Err(wrong_type(key, "string")),
     }
@@ -576,7 +577,7 @@ pub(super) fn optional_u32(
     key: &str,
 ) -> Result<Option<u32>, RpcError> {
     match map.and_then(|m| m.get(key)) {
-        None | Some(Value::Null) => Ok(None),
+        None => Ok(None),
         Some(Value::Number(number)) => number
             .as_u64()
             .and_then(|n| u32::try_from(n).ok())
@@ -591,7 +592,7 @@ pub(super) fn optional_i64(
     key: &str,
 ) -> Result<Option<i64>, RpcError> {
     match map.and_then(|m| m.get(key)) {
-        None | Some(Value::Null) => Ok(None),
+        None => Ok(None),
         Some(Value::Number(number)) => number
             .as_i64()
             .map(Some)
@@ -643,7 +644,7 @@ pub(super) fn optional_u64(
     key: &str,
 ) -> Result<Option<u64>, RpcError> {
     match map.and_then(|m| m.get(key)) {
-        None | Some(Value::Null) => Ok(None),
+        None => Ok(None),
         Some(Value::Number(number)) => number
             .as_u64()
             .map(Some)
@@ -657,7 +658,7 @@ pub(super) fn optional_f32(
     key: &str,
 ) -> Result<Option<f32>, RpcError> {
     match map.and_then(|m| m.get(key)) {
-        None | Some(Value::Null) => Ok(None),
+        None => Ok(None),
         Some(Value::Number(number)) => number
             .as_f64()
             .map(|n| Some(n as f32))

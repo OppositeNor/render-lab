@@ -316,11 +316,15 @@ class Client:
             fail(f"the RPC closed; stderr: {self.tail()}")
         if "invalid" in message:
             fail(f"stdout is not JSON-RPC: {message['invalid']}")
+        self.record_error(message)
+        return message
+
+    def record_error(self, message: Json) -> None:
+        """Notes an error answer's code and kind, from this session or a connection of its own, for
+        `check_errors_described`."""
         if isinstance(message.get("error"), dict):
-            # Every error carries its kind, for `check_errors_described`.
             error = message["error"]
             self.errors_seen.add((error.get("code"), (error.get("data") or {}).get("kind", "")))
-        return message
 
     def check_errors_described(self) -> None:
         """Every error the session answered is one `describe` lists: its code, and its `data.kind`."""
@@ -467,10 +471,12 @@ def first_investigation(client: Client, package: str | None) -> Json:
     return available[0]
 
 
-def endpoint_call(endpoint: Endpoint, method: str, params: Json) -> Json:
-    """One call on a connection of its own, and its answer."""
+def endpoint_call(client: Client, endpoint: Endpoint, method: str, params: Json) -> Json:
+    """One call on a connection of its own, and its answer; an error answer is recorded with `client`'s."""
     endpoint.write(json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}))
-    return json.loads(endpoint.readline())
+    answer: Json = json.loads(endpoint.readline())
+    client.record_error(answer)
+    return answer
 
 
 def check_names(client: Client) -> None:
@@ -479,12 +485,12 @@ def check_names(client: Client) -> None:
     assert client.discovered is not None
     other = Endpoint(client.discovered["endpoint"])
     try:
-        answer = endpoint_call(other, "investigations", {})
+        answer = endpoint_call(client, other, "investigations", {})
         if answer.get("error", {}).get("code") != -32014:
             fail(f"a call before hello answered {answer}")
-        if "result" not in endpoint_call(other, "describe", {}):
+        if "result" not in endpoint_call(client, other, "describe", {}):
             fail("describe before hello was refused")
-        answer = endpoint_call(other, "hello", {"name": AGENT_NAME.upper()})
+        answer = endpoint_call(client, other, "hello", {"name": AGENT_NAME.upper()})
         error = answer.get("error", {})
         if error.get("code") != -32013 or AGENT_NAME not in error.get("data", {}).get("connected", []):
             fail(f"a name in use answered {answer}")
@@ -494,7 +500,7 @@ def check_names(client: Client) -> None:
         other.close()
     second = Endpoint(client.discovered["endpoint"])
     try:
-        answer = endpoint_call(second, "hello", {"name": "rpc-check-second"})
+        answer = endpoint_call(client, second, "hello", {"name": "rpc-check-second"})
         if answer.get("result", {}).get("connected") != [AGENT_NAME, "rpc-check-second"]:
             fail(f"a free name answered {answer}")
     finally:
@@ -1130,10 +1136,13 @@ def check_demo(client: Client, out: Path, package: str | None) -> None:
     answer = client.call("ui.open", {"tab": "no-such-tab"})
     if answer.get("error", {}).get("data", {}).get("kind") != "unknown-tab":
         fail(f"an unknown tab answered {answer}")
+    answer = client.call("ui.open", {"panel": "no-such-panel"})
+    if answer.get("error", {}).get("data", {}).get("kind") != "unknown-panel":
+        fail(f"an unknown panel answered {answer}")
     answer = client.call("timeline.play", {})
     if answer.get("error", {}).get("code") != -32012:
         fail(f"timeline.play without a timeline answered {answer}")
-    note("wait, ui.open (and its unknown tab), and timeline.play without a timeline answer as they should")
+    note("wait, ui.open (and its unknown tab and panel), and timeline.play without a timeline answer as they should")
 
 
 def check_attach(client: Client, package: str | None) -> None:

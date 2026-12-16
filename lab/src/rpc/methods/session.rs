@@ -132,7 +132,7 @@ fn camera_object<'a>(
     key: &str,
 ) -> Result<Option<&'a Map<String, Value>>, RpcError> {
     match map.and_then(|map| map.get(key)) {
-        None | Some(Value::Null) => Ok(None),
+        None => Ok(None),
         Some(Value::Object(object)) => Ok(Some(object)),
         Some(_) => Err(wrong_type(key, "object")),
     }

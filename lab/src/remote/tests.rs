@@ -179,3 +179,21 @@ fn a_client_that_connected_before_a_disconnect_all_is_closed() {
         assert!(matches!(read, Some(0) | None), "{read:?}");
     }
 }
+
+#[test]
+fn a_client_that_connects_after_a_disconnect_all_returns_is_kept() {
+    let (service, events) = started(None);
+    for _ in 0..20 {
+        let (_, cutoff) = service.drop_all();
+        let mut client = connect(service.endpoint()).unwrap();
+        // The events of the clients before are passed over until this one's `Opened`.
+        let conn = loop {
+            match next(&events) {
+                (conn, Event::Opened) if conn >= cutoff => break conn,
+                (conn, event) => assert!(conn < cutoff, "{conn:?} {event:?}"),
+            }
+        };
+        writeln!(client, "still here").unwrap();
+        assert_eq!(next(&events), (conn, Event::Line("still here".into())));
+    }
+}

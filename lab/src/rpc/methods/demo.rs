@@ -65,7 +65,7 @@ fn timing(map: Option<&Map<String, Value>>) -> Result<(f32, Easing, bool), RpcEr
         })?,
     };
     let wait = match map.and_then(|m| m.get("wait")) {
-        None | Some(Value::Null) => false,
+        None => false,
         Some(Value::Bool(wait)) => *wait,
         Some(_) => return Err(wrong_type("wait", "boolean")),
     };
@@ -118,14 +118,15 @@ pub(super) fn values_animate_handler(
     if app.timeline_playing() {
         return Err(session_error(SessionError::Playing { what: "the values" }));
     }
-    let instance = app.demo_instance();
-    // Each channel moves from what it is now; a whole number, flag, or choice jumps at the end.
+    let (instance, mode) = (app.demo_instance(), app.timeline_mode);
+    let shown_free = app.free_camera_shown();
+    // Each channel moves from what the window shows now (a free camera's from the camera drawn, which the user's
+    // drag may have moved); a whole number, flag, or choice jumps at the end.
     let channels = resolved
         .into_iter()
         .map(|(key, to)| {
-            let from = app
-                .state
-                .try_get_scoped(&key)
+            let from = crate::values::Reflect::get(&shown_free, &key)
+                .or_else(|| app.state.try_get_scoped(&key))
                 .and_then(|value| value.components().first().copied())
                 .unwrap_or(to);
             // A view's own value (`view.<name>.<key>`) moves as its key does.
@@ -139,6 +140,7 @@ pub(super) fn values_animate_handler(
             }
         })
         .collect();
+    cx.lab.animations.timeline_mode_at_start(mode);
     let id = cx.lab.animations.start(
         investigation,
         instance,
@@ -155,7 +157,7 @@ pub(super) fn camera_animate_handler(
 ) -> Result<Reply, RpcError> {
     let map = params_object(params, &["main", "free", "seconds", "easing", "wait"])?;
     let camera = |key: &str| match map.and_then(|m| m.get(key)) {
-        None | Some(Value::Null) => Ok(None),
+        None => Ok(None),
         Some(Value::Object(fields)) => Ok(Some(fields)),
         Some(_) => Err(wrong_type(key, "object")),
     };
@@ -179,7 +181,7 @@ pub(super) fn camera_animate_handler(
             what: "the main camera",
         }));
     }
-    let instance = app.demo_instance();
+    let (instance, mode) = (app.demo_instance(), app.timeline_mode);
     let (to_main, to_free) =
         viewer_session::camera_targets(app, main, free).map_err(session_error)?;
     // Each camera starts from what the window shows, and is let go if the user moves it before the first step.
@@ -190,6 +192,7 @@ pub(super) fn camera_animate_handler(
         left_main: app.state.camera,
         left_free: app.free_camera_placed(),
     };
+    cx.lab.animations.timeline_mode_at_start(mode);
     let id = cx
         .lab
         .animations

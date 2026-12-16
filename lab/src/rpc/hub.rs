@@ -86,6 +86,8 @@ pub struct Hub {
     closed_before: Option<ConnId>,
     out: Vec<(ConnId, String)>,
     closing: Vec<ConnId>,
+    /// Remote connections refused a name: closed once their answers are written, their later calls dropped.
+    refused: BTreeSet<ConnId>,
 }
 
 impl Hub {
@@ -110,6 +112,7 @@ impl Hub {
         self.closed.insert(conn);
         dispatch.closed(conn);
         self.closing.retain(|c| *c != conn);
+        self.refused.remove(&conn);
         self.queue.retain(|(c, _)| *c != conn);
         self.waiting.retain(|w| {
             let keep = w.conn != conn;
@@ -152,6 +155,11 @@ impl Hub {
         self.connections.len()
     }
 
+    /// The calls queued, not yet run.
+    pub fn queued(&self) -> usize {
+        self.queue.len()
+    }
+
     /// Whether calls are queued or answers wait (a live host polls again soon).
     pub fn busy(&self) -> bool {
         !self.queue.is_empty() || !self.waiting.is_empty()
@@ -159,8 +167,8 @@ impl Hub {
 
     /// One line from `conn`: a request queued, or a malformed line answered on that connection only.
     pub fn push_line(&mut self, conn: ConnId, line: &str) {
-        // A line buffered before its connection's disconnect must not reopen it.
-        if !self.connections.contains(&conn) {
+        // A line buffered before its connection's disconnect, or sent after it was refused a name, is dropped.
+        if !self.connections.contains(&conn) || self.refused.contains(&conn) {
             return;
         }
         if line.trim().is_empty() {
@@ -201,13 +209,14 @@ impl Hub {
         let started = Instant::now();
         while let Some((conn, call)) = self.queue.pop_front() {
             self.run(dispatch, host, conn, call);
+            self.refuse(dispatch.drain_closing());
             if budget.is_some_and(|budget| started.elapsed() >= budget) {
                 break;
             }
         }
         // A call that waits for nothing the host does (a time) may be ready already.
         self.complete(dispatch, host);
-        self.closing.extend(dispatch.drain_closing());
+        self.refuse(dispatch.drain_closing());
         for (to, line) in dispatch.drain_notifications() {
             match to {
                 Some(conn) if self.connections.contains(&conn) => self.out.push((conn, line)),
@@ -217,6 +226,18 @@ impl Hub {
                         self.out.push((*conn, line.clone()));
                     }
                 }
+            }
+        }
+    }
+
+    /// Closes each of `conns` once its answers are written, and drops the calls it queued after the refusal; the
+    /// refusal itself is already among the lines to write. Stdin's connection ends only with stdin, and keeps its calls.
+    fn refuse(&mut self, conns: Vec<ConnId>) {
+        for conn in conns {
+            self.closing.push(conn);
+            if conn != STDIO {
+                self.refused.insert(conn);
+                self.queue.retain(|(c, _)| *c != conn);
             }
         }
     }

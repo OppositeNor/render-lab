@@ -996,7 +996,7 @@ fn optional_number(
 ) -> Result<Option<f32>, SessionError> {
     // A number is checked after its conversion: a finite f64 can still overflow f32 (1e100).
     match map.get(key) {
-        None | Some(serde_json::Value::Null) => Ok(None),
+        None => Ok(None),
         Some(serde_json::Value::Number(number)) => match number.as_f64().map(|n| n as f32) {
             Some(n) if n.is_finite() => Ok(Some(n)),
             _ => Err(bad(scope, key, "a finite number".into())),

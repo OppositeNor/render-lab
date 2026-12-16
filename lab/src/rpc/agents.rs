@@ -90,6 +90,11 @@ impl Agents {
         self.names.values().cloned().collect()
     }
 
+    /// Whether no connected agent has a name.
+    pub fn is_empty(&self) -> bool {
+        self.names.is_empty()
+    }
+
     /// The connected agents, with their connections.
     pub fn list(&self) -> Vec<(ConnId, String)> {
         self.names

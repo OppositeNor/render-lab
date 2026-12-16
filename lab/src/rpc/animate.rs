@@ -34,8 +34,17 @@ impl Easing {
     }
 }
 
+/// `t` of the way from `a` to `b`, in f64 so that finite ends (near f32's limit too) give a finite value; the ends
+/// themselves at 0 and 1.
 fn lerp(a: f32, b: f32, t: f32) -> f32 {
-    a + (b - a) * t
+    match t {
+        t if t <= 0.0 => a,
+        t if t >= 1.0 => b,
+        t => {
+            let (a, b) = (f64::from(a), f64::from(b));
+            (a + (b - a) * f64::from(t)) as f32
+        }
+    }
 }
 
 /// A yaw in degrees between `a` and `b`, the short way round, kept in -180..180.
@@ -305,6 +314,15 @@ impl Animations {
             }
         });
         self.end(ended);
+    }
+
+    /// An animation starts while the viewer is in timeline mode or not (`mode`). With none running, no tick has
+    /// seen the mode since the last one ended: the mode now is the one the new track's ends were taken in, and only
+    /// a later change of it gives the free camera back to the shot.
+    pub fn timeline_mode_at_start(&mut self, mode: bool) {
+        if self.running.is_empty() {
+            self.timeline_mode = Some(mode);
+        }
     }
 
     /// The viewer is in timeline mode or not (`mode`). Entering or leaving it gives the free camera back to the shot
@@ -635,6 +653,52 @@ mod tests {
         ));
         assert!(animations.cancel(both));
         assert_eq!(animations.outcome(both), Some("cancelled"));
+    }
+
+    #[test]
+    fn a_move_between_finite_ends_near_the_limit_stays_finite() {
+        let (a, b) = (-3e38_f32, 3e38_f32);
+        assert_eq!(lerp(a, b, 0.0), a);
+        assert_eq!(lerp(a, b, 1.0), b);
+        assert!(lerp(a, b, 0.25).is_finite());
+        let channel = Channel {
+            key: "x".into(),
+            from: a,
+            to: b,
+            snaps: false,
+        };
+        assert_eq!(channel.at(1.0), b);
+    }
+
+    #[test]
+    fn a_first_animation_takes_the_mode_it_starts_in() {
+        let mut animations = Animations::default();
+        // An earlier animation ended in timeline mode; this one starts outside it.
+        animations.timeline_mode_seen(true, None);
+        animations.timeline_mode_at_start(false);
+        let placed = FreeCamera::default();
+        animations.start(
+            "p/a".into(),
+            1,
+            1.0,
+            Easing::Linear,
+            Track::Camera {
+                main: None,
+                free: Some((Pose::of_free(&placed), Pose::of_free(&placed))),
+                left_main: OrbitCamera::default(),
+                left_free: Some(placed),
+            },
+        );
+        // The user's drag before the first tick is still theirs: the same mode does not reset the track.
+        let dragged = FreeCamera {
+            yaw: 60.0,
+            ..placed
+        };
+        animations.timeline_mode_seen(false, Some(dragged));
+        let Track::Camera { left_free, .. } = &animations.running[0].track else {
+            panic!("a camera track");
+        };
+        assert_eq!(*left_free, Some(placed));
     }
 
     #[test]
