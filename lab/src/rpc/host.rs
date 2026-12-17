@@ -135,6 +135,7 @@ pub fn open_json(info: &OpenInfo) -> Value {
         "height": info.height,
         "uiScale": info.ui_scale,
         "frame": info.frame,
+        "instance": info.instance,
     })
 }
 

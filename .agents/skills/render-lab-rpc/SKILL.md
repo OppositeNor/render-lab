@@ -114,6 +114,9 @@ Only in a lab the user asked you to drive, and only after `hello`.
   your connection, and an `open` the user navigated away from answers `moved-on`, as does a `read`, `step`, or `wait`
   for frames when the window leaves that demonstration first (its pixels would be of another). Do not fight it:
   stop, or ask.
+- **Keep to what you opened:** `open` answers the demonstration's `instance`. Pass it as `instance` to any later
+  call that needs an open demonstration (`step`, `read`, `values.set`, `camera.animate`, …): if the user has moved
+  the window on since, the call is refused `moved-on` instead of running on whatever the window shows now.
 - **When you are done:** clear your caption and disconnect. Your captions and animations end when the last agent
   leaves.
 
@@ -152,7 +155,7 @@ the agents `connected`. `describe`'s `errors` lists every code and kind a client
 | -32007 | `busy` | a job runs | wait for `job.finished`, or `job.cancel` |
 | -32008, -32009, -32010, -32011 | `unknown-job`, `reload-failed`, `gpu-unavailable`, `io` | as named | read the message |
 | -32012 | `unavailable` | the host does not offer the method (its `describe` entry's `unavailable` says why: use `render-lab rpc`), **or** the call cannot work in this state: a timeline method with no timeline loaded, a headless `wait` for frames (use `step`) | read the message: it says which |
-| -32012 | `moved-on` | on the window, an `open` replaced by a later `open`, or whose viewer the user left or moved to another demonstration; a `read`, `step`, or frame `wait` whose demonstration the window left before drawing its frames | ask, or `open` again if that is still wanted |
+| -32012 | `moved-on` | on the window, an `open` replaced by a later `open`, or whose viewer the user left or moved to another demonstration; a `read`, `step`, or frame `wait` whose demonstration the window left before drawing its frames; a call whose `instance` is no longer the one shown | ask, or `open` again if that is still wanted |
 | -32013, -32014 | `name-taken`, `unnamed` | endpoint naming | `hello` with a free name |
 | -32015 | `playing` | a timeline plays | `timeline.pause` first, or leave it |
 

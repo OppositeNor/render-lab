@@ -540,6 +540,20 @@ def check_session(client: Client, out: Path, package: str | None, demos_wanted: 
         if stepped["frame"] <= opened["frame"]:
             fail("step did not draw a frame")
         note(f"{demo}: frame and viewport equal the snapshot, step drew a frame")
+        check_instance(client, opened, demo)
+
+
+def check_instance(client: Client, opened: Json, demo: str) -> None:
+    """A call that names the demonstration instance `open` answered runs; one that names another is `moved-on`."""
+    instance = opened.get("instance")
+    if not isinstance(instance, int):
+        fail(f"{demo}: open answered no instance: {opened}")
+    client.request("step", {"frames": 1, "instance": instance})
+    answer = client.call("read", {"target": "frame", "instance": instance + 1})
+    error = answer.get("error") or {}
+    if error.get("code") != -32012 or (error.get("data") or {}).get("kind") != "moved-on":
+        fail(f"{demo}: a read of instance {instance + 1}, {instance} shown, answered {answer}")
+    note(f"{demo}: a call naming its instance runs, one naming another is moved-on")
 
 
 def open_first(client: Client, package: str | None) -> tuple[Json, Json]:
@@ -1175,6 +1189,7 @@ def check_attach(client: Client, package: str | None) -> None:
         if waited["frame"] < stepped["frame"] + 2 or waited.get("waited") != {"frames": 2}:
             fail(f"{demo}: wait for 2 frames answered {waited} after frame {stepped['frame']}")
         note(f"{demo}: opened in the window, its frame and viewport read, step and wait waited for its frames")
+        check_instance(client, opened, demo)
     answer = client.call("experiment", {"file": "none.toml"})
     if answer.get("error", {}).get("code") != -32012:
         fail(f"experiment on the window answered {answer}, not -32012")

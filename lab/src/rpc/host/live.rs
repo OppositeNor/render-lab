@@ -201,6 +201,7 @@ fn opened(app: &App, wanted: &Wanted) -> Value {
         height: size[1],
         ui_scale: app.ui_scale(),
         frame: app.presented(),
+        instance: app.demo_instance(),
     });
     answer["window"] = json!(size);
     answer["ignored"] = json!(["width", "height", "uiScale"]);

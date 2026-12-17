@@ -314,6 +314,9 @@ pub fn describe_value(host: &dyn Host) -> Value {
                 "draws": m.draws,
                 "available": true,
             });
+            if m.needs_session {
+                with_instance(&mut method["params"]);
+            }
             if let Some(why) = host.unavailable(m.name) {
                 method["available"] = json!(false);
                 method["unavailable"] = json!(why);
@@ -359,7 +362,7 @@ pub fn describe_value(host: &dyn Host) -> Value {
             {"code": code::APP_GPU_UNAVAILABLE, "kind": "gpu-unavailable", "description": "no GPU could be opened"},
             {"code": code::APP_IO, "kind": "io", "description": "a file or process failed"},
             {"code": code::APP_UNAVAILABLE, "kind": "unavailable", "description": "this host does not offer the method (its entry's `unavailable` says why), or the call cannot work in this state (a timeline method with no timeline loaded; a headless `wait` for frames): the message says which"},
-            {"code": code::APP_UNAVAILABLE, "kind": "moved-on", "description": "on the window, an `open` replaced by a later one, or whose viewer the user left or moved to another demonstration; a `read`, `step`, or frame `wait` whose viewer or demonstration the window left before drawing its frames"},
+            {"code": code::APP_UNAVAILABLE, "kind": "moved-on", "description": "on the window, an `open` replaced by a later one, or whose viewer the user left or moved to another demonstration; a `read`, `step`, or frame `wait` whose viewer or demonstration the window left before drawing its frames; a call whose `instance` is no longer the demonstration shown"},
             {"code": code::APP_NAME_TAKEN, "kind": "name-taken", "description": "another agent connected has that name; `connected` lists them, and the connection is closed"},
             {"code": code::APP_UNNAMED, "kind": "unnamed", "description": "a connection on the endpoint says `hello` with a name before any method but `describe`"},
             {"code": code::APP_PLAYING, "kind": "playing", "description": "the timeline plays its own shot: the panel, the inspector, and the main camera wait for `timeline.pause`"},
@@ -637,6 +640,48 @@ pub(super) fn bounded_f32(
         ));
     }
     Ok(value)
+}
+
+/// A method that needs an open demonstration may name the one it means, `instance` (as `open` answered it): it
+/// runs only while the host still shows that one, and is answered `moved-on` otherwise. The parameters without
+/// `instance` come back for the method to read, or `None` when it was not given.
+pub(super) fn shown_instance(
+    host: &mut dyn Host,
+    params: Option<&Value>,
+) -> Result<Option<Value>, RpcError> {
+    let Some(Value::Object(map)) = params else {
+        return Ok(None);
+    };
+    let Some(asked) = optional_u64(Some(map), "instance")? else {
+        return Ok(None);
+    };
+    let shown = host
+        .app()
+        .map_err(super::backend::session_error)?
+        .demo_instance();
+    if asked != shown {
+        return Err(RpcError::app(
+            code::APP_UNAVAILABLE,
+            "moved-on",
+            format!(
+                "demonstration instance {asked} is no longer shown (instance {shown} is): the window moved on \
+                 since it was opened"
+            ),
+            json!({"instance": asked, "shown": shown}),
+        ));
+    }
+    let mut rest = map.clone();
+    rest.remove("instance");
+    Ok(Some(Value::Object(rest)))
+}
+
+/// The parameter every method that needs an open demonstration takes (`shown_instance`), added to its schema.
+fn with_instance(schema: &mut Value) {
+    schema["properties"]["instance"] = json!({
+        "type": "integer",
+        "minimum": 0,
+        "description": "the demonstration instance `open` answered: the call runs only while it is the one shown, and is `moved-on` otherwise"
+    });
 }
 
 pub(super) fn optional_u64(

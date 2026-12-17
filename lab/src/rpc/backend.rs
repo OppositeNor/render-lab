@@ -67,12 +67,17 @@ impl Lab {
                 Value::Null,
             ));
         }
+        let rest = if entry.needs_session {
+            methods::shown_instance(host, params)?
+        } else {
+            None
+        };
         let mut cx = Ctx {
             lab: self,
             host,
             conn,
         };
-        (entry.handler)(&mut cx, params)
+        (entry.handler)(&mut cx, rest.as_ref().or(params))
     }
 
     /// Refuses a method that draws while a job holds the GPU.

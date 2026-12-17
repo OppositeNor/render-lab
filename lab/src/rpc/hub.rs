@@ -124,6 +124,13 @@ impl Hub {
         self.out.retain(|(c, _)| *c != conn);
     }
 
+    /// A connection's last event (its reader's `Closed`): it is closed if it is still open, and then forgotten, as
+    /// no event of its own comes after this one.
+    pub fn ended(&mut self, conn: ConnId, dispatch: &mut dyn Dispatch, host: &mut dyn Host) {
+        self.close(conn, dispatch, host);
+        self.closed.remove(&conn);
+    }
+
     /// Closes every remote connection below `cutoff`, those open and those whose `Opened` is still buffered: an
     /// event of theirs that arrives later is ignored. Stdin's is not a remote connection and stays.
     pub fn close_before(
@@ -138,11 +145,19 @@ impl Hub {
             }
         }
         self.closed_before = self.closed_before.max(Some(cutoff));
+        // The cutoff covers the remote connections below it: their own entries go.
+        self.closed.retain(|conn| *conn == STDIO || *conn >= cutoff);
     }
 
     fn is_closed(&self, conn: ConnId) -> bool {
         self.closed.contains(&conn)
             || (conn != STDIO && self.closed_before.is_some_and(|cutoff| conn < cutoff))
+    }
+
+    /// How many closed connections it remembers, to ignore their buffered events.
+    #[cfg(test)]
+    pub(super) fn remembered(&self) -> usize {
+        self.closed.len()
     }
 
     /// The connections open now, by id.

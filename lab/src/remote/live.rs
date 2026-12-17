@@ -183,7 +183,10 @@ fn poll(app: Option<&mut App>) -> Option<wgpu::Buffer> {
         match event {
             Event::Opened => hub.open(conn),
             Event::Line(line) => hub.push_line(conn, &line),
-            Event::Closed => left(conn, hub, lab, &mut host),
+            Event::Closed => {
+                left(conn, hub, lab, &mut host);
+                hub.ended(conn, lab, &mut host);
+            }
         }
     }
     hub.poll(lab, &mut host, Some(BUDGET));

@@ -154,7 +154,7 @@ where
                 Event::Opened => hub.open(conn),
                 Event::Line(line) => hub.push_line(conn, &line),
                 Event::Closed if conn == STDIO => break 'serve,
-                Event::Closed => hub.close(conn, &mut dispatch, &mut host),
+                Event::Closed => hub.ended(conn, &mut dispatch, &mut host),
             }
             hub.poll(&mut dispatch, &mut host, None);
             if !write_out(&mut hub, &stdout, service.as_ref()) {

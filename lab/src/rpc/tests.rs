@@ -565,6 +565,26 @@ fn a_disconnect_all_closes_every_connection_below_its_cutoff_and_ignores_their_b
 }
 
 #[test]
+fn a_connection_is_forgotten_once_its_last_event_or_a_disconnect_all_covers_it() {
+    let (mut hub, mut mock, mut host) = (Hub::new(), Mock::default(), FakeHost::default());
+    let (tagged, ended, below) = (ConnId(1), ConnId(2), ConnId(3));
+    for conn in [tagged, ended, below] {
+        hub.open(conn);
+    }
+    // The tag disconnects one, then its reader's `Closed` comes; another's reader just ends.
+    hub.close(tagged, &mut mock, &mut host);
+    hub.ended(tagged, &mut mock, &mut host);
+    hub.ended(ended, &mut mock, &mut host);
+    assert_eq!(hub.remembered(), 0);
+    // One closed before a disconnect-all is covered by its cutoff, and its own entry goes.
+    hub.close(below, &mut mock, &mut host);
+    hub.close_before(ConnId(4), &mut mock, &mut host);
+    assert_eq!(hub.remembered(), 0);
+    hub.open(below);
+    assert!(hub.ids().is_empty());
+}
+
+#[test]
 fn a_method_the_host_does_not_offer_is_unavailable() {
     let mut lab = super::backend::Lab::new(&super::Options {
         default_package: None,

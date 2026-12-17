@@ -94,18 +94,39 @@ pub fn flush(_stream: &Stream) -> io::Result<()> {
 }
 
 /// Whether the other end closed (or this one did): a socket whose peer is gone polls as hung up, even while what
-/// it wrote before is still unread.
+/// it wrote before is still unread. It is polled for reading: macOS answers a hang-up only then (its poll asks
+/// kqueue's read filter, whose end of file is the hang-up), where Linux answers it whatever is asked.
 pub fn peer_gone(stream: &Stream) -> bool {
     use std::os::fd::AsRawFd;
     let Stream::UdSocket(socket) = stream;
+    let fd = socket.inner().as_raw_fd();
     let mut poll = libc::pollfd {
-        fd: socket.inner().as_raw_fd(),
-        events: 0,
+        fd,
+        events: libc::POLLIN,
         revents: 0,
     };
     // SAFETY: one valid `pollfd` for an open descriptor, and no wait.
-    let ready = unsafe { libc::poll(&raw mut poll, 1, 0) };
-    ready > 0 && poll.revents & (libc::POLLHUP | libc::POLLERR) != 0
+    if unsafe { libc::poll(&raw mut poll, 1, 0) } <= 0 {
+        return false;
+    }
+    if poll.revents & (libc::POLLHUP | libc::POLLERR) != 0 {
+        return true;
+    }
+    if poll.revents & libc::POLLIN == 0 {
+        return false;
+    }
+    // Readable without a hang-up: the socket is at its end if a peek finds nothing left to read.
+    let mut byte = 0u8;
+    // SAFETY: one byte of room, a peek that does not wait, on an open descriptor.
+    let peeked = unsafe {
+        libc::recv(
+            fd,
+            (&raw mut byte).cast(),
+            1,
+            libc::MSG_PEEK | libc::MSG_DONTWAIT,
+        )
+    };
+    peeked == 0
 }
 
 pub fn close(stream: &Stream) {

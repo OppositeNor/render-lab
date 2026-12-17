@@ -140,6 +140,8 @@ pub struct OpenInfo {
     pub height: u32,
     pub ui_scale: f32,
     pub frame: u64,
+    /// The demonstration instance it shows (`App::demo_instance`), which later calls may name.
+    pub instance: u64,
 }
 
 /// One offscreen viewer.
@@ -292,6 +294,7 @@ impl Session {
             height: size[1],
             ui_scale,
             frame: snapshot::SETTLE_FRAMES as u64,
+            instance: app.demo_instance(),
         };
         self.size = size;
         self.frames = snapshot::SETTLE_FRAMES as u64;

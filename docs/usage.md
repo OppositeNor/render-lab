@@ -162,7 +162,10 @@ draws, and a `read` of the `frame`, the `viewport`, or a `view:<name>` answers w
 inspector's images, resources, and `image:` targets answer at once); `width`, `height`, and `uiScale` are the window's. An `open`
 that a later one replaced, whose demonstration the window left for another (you went elsewhere), or whose viewer
 was left before it opened, is refused (`moved-on`) rather than left waiting; so is a `step`, frame `wait`, or frame
-`read` whose demonstration the window left (another one, or another viewer) before drawing its frames.
+`read` whose demonstration the window left (another one, or another viewer) before drawing its frames. `open`
+answers the demonstration's `instance` (each viewer and demonstration has its own); any method that needs an open
+demonstration takes it as an optional `instance` parameter, and is refused `moved-on` when the window no longer
+shows that instance, so a client's later calls cannot run on a demonstration the user switched to in between.
 
 - **Where:** a local socket in the user's runtime folder (`$XDG_RUNTIME_DIR/render-lab/<pid>.sock`, mode 600, in a
   folder of mode 700) or, on Windows, a named pipe only the user's account can open
