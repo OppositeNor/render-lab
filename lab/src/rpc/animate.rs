@@ -169,8 +169,7 @@ pub struct Animations {
     running: Vec<Animation>,
     waited: std::collections::BTreeSet<u64>,
     ended: std::collections::BTreeMap<u64, &'static str>,
-    /// The viewer's count of timeline mode changes at the last tick, or at the start of the first animation since
-    /// one (`toggles_seen`).
+    /// The viewer's count of timeline mode changes at the last tick or the last start (`toggles_seen`).
     toggles: Option<u64>,
 }
 
@@ -317,13 +316,11 @@ impl Animations {
         self.end(ended);
     }
 
-    /// An animation starts after the viewer's `toggles`-th change of timeline mode. With none running, no tick has
-    /// counted them since the last one ended: the count now is the one the new track's ends were taken at, and only
-    /// a later change gives the free camera back to the shot.
+    /// An animation starts after the viewer's `toggles`-th change of timeline mode. A change no tick has counted yet
+    /// resets the tracks already running now, before the new one joins them: the count now is the one the new
+    /// track's ends were taken at, and only a later change gives its free camera back to the shot.
     pub fn toggles_at_start(&mut self, toggles: u64) {
-        if self.running.is_empty() {
-            self.toggles = Some(toggles);
-        }
+        self.toggles_seen(toggles);
     }
 
     /// The viewer has changed timeline mode `toggles` times. A change since the last count gave the free camera
@@ -731,5 +728,33 @@ mod tests {
         animations.toggles_seen(3);
         assert_eq!(left(&animations), App::PLACED_AFTER_TOGGLE);
         assert!(animations.cancel(free));
+    }
+
+    #[test]
+    fn a_change_before_a_new_animation_resets_only_the_ones_already_running() {
+        let mut animations = Animations::default();
+        let placed = FreeCamera {
+            yaw: 30.0,
+            ..FreeCamera::default()
+        };
+        let orbit = OrbitCamera::default();
+        let track = |main: bool| Track::Camera {
+            main: main.then(|| (Pose::of_main(&orbit), Pose::of_main(&orbit))),
+            free: Some((Pose::of_free(&placed), Pose::of_free(&placed))),
+            left_main: orbit,
+            left_free: Some(placed),
+        };
+        // The first moves both cameras; the second, started after a change of mode no tick has counted, the free one.
+        animations.toggles_at_start(0);
+        animations.start("p/a".into(), 1, 1.0, Easing::Linear, track(true));
+        animations.toggles_at_start(1);
+        animations.start("p/a".into(), 1, 1.0, Easing::Linear, track(false));
+        animations.toggles_seen(1);
+        let left = |index: usize| match &animations.running[index].track {
+            Track::Camera { left_free, .. } => *left_free,
+            Track::Values(_) => panic!("a camera track"),
+        };
+        assert_eq!(left(0), App::PLACED_AFTER_TOGGLE);
+        assert_eq!(left(1), Some(placed));
     }
 }

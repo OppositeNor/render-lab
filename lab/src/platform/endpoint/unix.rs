@@ -9,8 +9,13 @@ use std::path::{Path, PathBuf};
 /// The longest socket path every Unix takes (macOS's `sun_path` holds 104 bytes with its NUL).
 const MAX_PATH: usize = 100;
 
-/// The most clients waiting to be accepted: the backlog `interprocess` listens with (the system may cap it lower).
-pub const MOST_WAITING: usize = libc::SOMAXCONN as usize;
+/// The backlog the socket listens with (`listening`); the system may cap it lower. `interprocess` listens with -1,
+/// which Linux reads as `net.core.somaxconn`, a setting the user can raise.
+const BACKLOG: libc::c_int = libc::SOMAXCONN;
+
+/// The most clients waiting to be accepted: Linux queues one past the backlog, and the BSDs (macOS) up to half as
+/// many again.
+pub const MOST_WAITING: usize = BACKLOG as usize * 3 / 2 + 1;
 
 pub fn name_for_pid(pid: u32) -> io::Result<String> {
     let file = format!("{pid}.sock");
@@ -52,6 +57,19 @@ pub fn secure(options: ListenerOptions<'_>) -> io::Result<ListenerOptions<'_>> {
 pub fn bound(name: &super::EndpointName) -> io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(name.as_str(), std::fs::Permissions::from_mode(0o600))
+}
+
+/// Listens again with `BACKLOG`, so that `MOST_WAITING` bounds the clients waiting whatever the system's setting:
+/// `listen` on a socket already listening only changes its backlog.
+pub fn listening(listener: &interprocess::local_socket::Listener) -> io::Result<()> {
+    use std::os::fd::AsRawFd;
+    let interprocess::local_socket::Listener::UdSocket(listener) = listener;
+    // SAFETY: the descriptor is the listener's own, open while it is borrowed.
+    if unsafe { libc::listen(listener.inner().as_raw_fd(), BACKLOG) } == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
 }
 
 /// Makes an accepted socket blocking: on macOS (and the BSDs) it inherits the listener's non-blocking flag, and a

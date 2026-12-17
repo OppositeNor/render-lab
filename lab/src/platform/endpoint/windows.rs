@@ -47,6 +47,11 @@ pub fn bound(_name: &super::EndpointName) -> io::Result<()> {
     Ok(())
 }
 
+/// A pipe has no backlog to set.
+pub fn listening(_listener: &interprocess::local_socket::Listener) -> io::Result<()> {
+    Ok(())
+}
+
 /// The most clients waiting to be accepted: `interprocess` keeps one pipe instance ready, and a client that finds
 /// it taken waits on its own side until the next one is created.
 pub const MOST_WAITING: usize = 1;

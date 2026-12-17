@@ -63,6 +63,7 @@ impl Listener {
             .name(name.0.as_str().to_fs_name::<GenericFilePath>()?)
             .try_overwrite(true);
         let inner = imp::secure(options)?.create_sync()?;
+        imp::listening(&inner)?;
         imp::bound(name)?;
         Ok(Listener {
             inner,
