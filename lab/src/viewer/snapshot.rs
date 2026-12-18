@@ -641,7 +641,8 @@ pub fn snapshot_page(
         // The page's values go in as the dock would set them once the viewer has settled, and settle again, so
         // the page is the same still the RPC session draws after `values.set` and `step`.
         let map: serde_json::Map<String, serde_json::Value> = values.iter().cloned().collect();
-        super::session::apply_values(&mut app, &map).map_err(|e| anyhow::anyhow!("{e}"))?;
+        super::session::apply_values(&mut app, Source::Script, &map)
+            .map_err(|e| anyhow::anyhow!("{e}"))?;
         settle(&mut app, &buffer, SETTLE_FRAMES)?;
     }
     write_png(

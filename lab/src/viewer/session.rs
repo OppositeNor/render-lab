@@ -260,15 +260,16 @@ impl Session {
         // The client asks for `reload`; the desktop's live shader watch would put a notice over the frame.
         app.set_auto_reload(false);
         let state = app.default_state(demo);
-        app.model.state = state;
-        app.model.demo_time = 0.0;
-        app.model.drift_from = 0.0;
-        if let Some((values, camera, free)) = saved {
-            app.model.state.values = values;
-            app.model.state.camera = camera;
-            app.model.state.free_camera = free;
-            if free.on {
-                app.place_free_camera(free);
+        let _ = app.send(Msg::new(Source::Script, Change::ResetShot(Box::new(state))));
+        if let Some((values, camera, free_camera)) = saved {
+            let parts = Change::SetShotParts {
+                values,
+                camera,
+                free_camera,
+            };
+            let _ = app.send(Msg::new(Source::Script, parts));
+            if free_camera.on {
+                app.place_free_camera(Source::Script, free_camera);
             }
         }
         // `perf` reports per-pass GPU times; no panel has to be open for the RPC session.
@@ -553,8 +554,9 @@ pub fn performance(app: &mut App) -> Result<crate::ui::PerformanceView, SessionE
 }
 
 /// Places the main and/or free camera, from the fields each given object names; returns the cameras after.
-pub fn set_camera(
+pub(crate) fn set_camera(
     app: &mut App,
+    source: Source,
     main: Option<&serde_json::Map<String, serde_json::Value>>,
     free: Option<&serde_json::Map<String, serde_json::Value>>,
 ) -> Result<(crate::camera::OrbitCamera, crate::camera::FreeCamera), SessionError> {
@@ -567,10 +569,10 @@ pub fn set_camera(
     }
     let (camera, free_camera) = camera_targets(app, main, free)?;
     if main.is_some() {
-        app.place_camera(camera);
+        app.place_camera(source.clone(), camera);
     }
     if free.is_some() {
-        app.place_free_camera(free_camera);
+        app.place_free_camera(source, free_camera);
     }
     Ok(app.cameras())
 }
@@ -867,8 +869,9 @@ pub(crate) fn resolve_values(
 
 /// Applies `values` to `app` as the dock does: each key is resolved and range-checked (`resolve_values`), then set
 /// through `App::set_value` (the dock's own path), and every input key is read back.
-pub fn apply_values(
+pub(crate) fn apply_values(
     app: &mut App,
+    source: Source,
     map: &serde_json::Map<String, serde_json::Value>,
 ) -> Result<serde_json::Map<String, serde_json::Value>, SessionError> {
     // A playing timeline draws its own shot: a value set now would not show.
@@ -877,7 +880,7 @@ pub fn apply_values(
     }
     let resolved = resolve_values(map)?;
     for (channel, number) in &resolved {
-        app.set_value(channel, *number);
+        app.set_value(source.clone(), channel, *number);
     }
     let mut read_back = serde_json::Map::new();
     for key in map.keys() {

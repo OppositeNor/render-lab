@@ -78,32 +78,27 @@ impl App {
             .collect()
     }
 
-    /// Plays the timeline, from `seconds` into it if given (into timeline mode first); false without a timeline.
-    pub fn play_timeline(&mut self, seconds: Option<f32>) -> bool {
-        let Some(fps) = self.timeline.as_ref().map(|t| t.fps) else {
-            return false;
-        };
+    /// Plays the timeline, from `seconds` into it if given (into timeline mode first); refused without a
+    /// timeline.
+    pub(crate) fn play_timeline(
+        &mut self,
+        source: Source,
+        seconds: Option<f32>,
+    ) -> Result<(), Refusal> {
         if !self.model.timeline_mode {
-            self.apply(ViewerAction::ToggleTimeline);
+            let _ = self.send(Msg::new(
+                source.clone(),
+                Change::Action(ViewerAction::ToggleTimeline),
+            ));
         }
-        if let Some(seconds) = seconds {
-            self.seek((seconds.max(0.0) * fps as f32) as u64);
-        }
-        if !self.model.playing {
-            self.play();
-        }
-        true
+        self.send(Msg::new(source, Change::PlayTimeline { from: seconds }))
+            .map(|_| ())
     }
 
-    /// Pauses the timeline where it is; false without a timeline.
-    pub fn pause_timeline(&mut self) -> bool {
-        if self.timeline.is_none() {
-            return false;
-        }
-        if self.model.timeline_mode && self.model.playing {
-            self.stop();
-        }
-        true
+    /// Pauses the timeline where it is; refused without a timeline.
+    pub(crate) fn pause_timeline(&mut self, source: Source) -> Result<(), Refusal> {
+        self.send(Msg::new(source, Change::PauseTimeline))
+            .map(|_| ())
     }
 
     /// One redraw, the remote's calls run before it, and the frame read back when one of them waits for it. An

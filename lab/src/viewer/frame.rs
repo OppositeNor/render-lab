@@ -131,7 +131,7 @@ impl App {
         // Opened on a feature's tab (a homepage button): it is selected once the scene can set up its views.
         if self.tab_opening && self.renderer.is_some() && !self.model.timeline_mode {
             self.tab_opening = false;
-            self.select_feature();
+            self.select_feature(self.model.tab);
         }
         self.update_features();
         let state = self.render_state();
@@ -217,7 +217,7 @@ impl App {
                 .iter()
                 .any(|(v, _)| *v == self.model.focus)
             {
-                self.model.focus = ViewId::MAIN;
+                let _ = self.send(Msg::user(Change::SetFocus(ViewId::MAIN)));
             }
             self.last_insets = result.report.insets;
         }
@@ -264,29 +264,12 @@ impl App {
     /// The clock moved on by `dt`: a playing timeline's frame (the wall clock since its anchor, so the
     /// narration stays in step; the autotest advances one frame per redraw), or the demonstration's time.
     fn advance(&mut self, now: Instant, dt: f32) {
-        if self.model.playing {
-            if self.model.timeline_mode {
-                if let Some(t) = &self.timeline {
-                    // The wall clock since the anchor, so the narration stays in
-                    // step; the autotest advances one frame per redraw.
-                    let frame = if self.autotest.is_some() || self.frame_by_frame {
-                        self.model.timeline_frame + 1
-                    } else {
-                        self.anchored_frame(now)
-                    };
-                    self.model.timeline_frame = frame.min(t.total_frames - 1);
-                    if self.model.timeline_frame + 1 >= t.total_frames {
-                        // The end: pause on the last frame.
-                        self.stop();
-                    }
-                }
-            } else {
-                self.model.demo_time += dt;
-            }
-        }
-        if let Some(t) = &self.timeline {
-            self.model.timeline_frame = self.model.timeline_frame.min(t.total_frames - 1);
-        }
+        let to = if self.autotest.is_some() || self.frame_by_frame {
+            self.model.timeline_frame + 1
+        } else {
+            self.anchored_frame(now)
+        };
+        let _ = self.send(Msg::new(Source::Clock, Change::Advance { to, dt }));
     }
 
     /// The viewer's chrome for this frame: the timeline's place and its chapters, the caption on screen, the

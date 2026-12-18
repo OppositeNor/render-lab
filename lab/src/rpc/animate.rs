@@ -5,6 +5,7 @@
 
 use crate::camera::{FreeCamera, OrbitCamera};
 use crate::viewer::App;
+use crate::viewer::Source;
 use std::time::Instant;
 
 /// How an animation moves between its ends.
@@ -370,7 +371,7 @@ impl Animations {
                         } else {
                             channel.at(eased)
                         };
-                        app.set_value(&channel.key, value);
+                        app.set_value(Source::Animation(animation.id), &channel.key, value);
                     }
                 }
                 Track::Camera {
@@ -398,11 +399,17 @@ impl Animations {
                         return false;
                     }
                     if let Some((from, to)) = main {
-                        app.place_camera(from.toward(to, eased).onto_main(app.model.state.camera));
+                        app.place_camera(
+                            Source::Animation(animation.id),
+                            from.toward(to, eased).onto_main(app.model.state.camera),
+                        );
                     }
                     if let Some((from, to)) = free {
                         let shown = app.free_camera_shown();
-                        app.place_free_camera(from.toward(to, eased).onto_free(shown));
+                        app.place_free_camera(
+                            Source::Animation(animation.id),
+                            from.toward(to, eased).onto_free(shown),
+                        );
                     }
                     *left_main = app.model.state.camera;
                     *left_free = app.free_camera_placed();

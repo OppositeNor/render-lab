@@ -103,8 +103,9 @@ pub(super) fn values_set_handler(cx: &mut Ctx, params: Option<&Value>) -> Result
         None | Some(Value::Null) => return Err(missing("values")),
         Some(_) => return Err(wrong_type("values", "object")),
     };
+    let source = super::demo::agent_source(cx);
     let app = cx.host.app().map_err(session_error)?;
-    let read_back = viewer_session::apply_values(app, values).map_err(session_error)?;
+    let read_back = viewer_session::apply_values(app, source, values).map_err(session_error)?;
     Ok(Reply::Now(json!({
         "set": values.keys().cloned().collect::<Vec<_>>(),
         "values": read_back,
@@ -121,8 +122,10 @@ pub(super) fn camera_set_handler(cx: &mut Ctx, params: Option<&Value>) -> Result
     let map = params_object(params, &["main", "free"])?;
     let main = camera_object(map, "main")?;
     let free = camera_object(map, "free")?;
+    let source = super::demo::agent_source(cx);
     let app = cx.host.app().map_err(session_error)?;
-    let (main, free) = viewer_session::set_camera(app, main, free).map_err(session_error)?;
+    let (main, free) =
+        viewer_session::set_camera(app, source, main, free).map_err(session_error)?;
     Ok(Reply::Now(camera_json(main, free)))
 }
 

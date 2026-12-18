@@ -336,7 +336,8 @@ impl App {
                 .try_get(key)
                 .is_none_or(|v| v.f32() != value)
             {
-                self.set_live_value(key, value);
+                let key = key.to_string();
+                let _ = self.send(Msg::user(Change::SetLiveValue { key, value }));
             }
         }
     }

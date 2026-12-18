@@ -38,7 +38,7 @@ use crate::investigation;
 use crate::loading::{self, Loading};
 use crate::record::beat_fade;
 use crate::renderer::{FrameRequest, Renderer};
-use crate::shot::{self, DemoId, SceneType, ShotState, Timeline};
+use crate::shot::{DemoId, SceneType, ShotState, Timeline};
 use crate::ui::{Chrome, DockTab, ViewerAction, ViewerChrome};
 use crate::view::ViewId;
 use crate::volume::Volume;
@@ -62,6 +62,7 @@ mod frame;
 mod headless;
 mod input;
 mod model;
+mod msg;
 mod playback;
 mod remote;
 /// The offscreen viewer the RPC session drives.
@@ -70,6 +71,8 @@ mod snapshot;
 use frame::*;
 pub use headless::run_headless;
 use model::Model;
+use msg::After;
+pub(crate) use msg::{Change, Msg, Refusal, Source};
 pub use snapshot::*;
 
 /// How long FFplay takes from starting to sounding (measured on this lab's
@@ -413,7 +416,7 @@ impl App {
 
     /// Whether the timeline is playing (and owns the shot).
     pub fn timeline_playing(&self) -> bool {
-        self.model.timeline_mode && self.model.playing && self.timeline.is_some()
+        self.model.timeline_playing()
     }
 
     /// Paused on a 2D scene of the timeline: the viewport keeps showing its
@@ -441,34 +444,8 @@ impl App {
     /// interactive state (a paused timeline's shot, or a demonstration with
     /// its animation applied while it plays).
     pub fn render_state(&self) -> ShotState {
-        let mut s = match &self.timeline {
-            Some(t) if self.timeline_playing() => t.state_at(self.model.timeline_frame),
-            _ => {
-                let mut s = self.model.state.clone();
-                if self.model.playing && !self.model.timeline_mode {
-                    for (k, v) in investigation::current().animation(s.demo, self.model.demo_time) {
-                        s.set(k, v);
-                    }
-                    crate::script::runtime::animate(s.demo, self.model.demo_time, &mut s);
-                    s.camera = shot::camera_drift(
-                        s.camera,
-                        self.model.drift_from,
-                        self.model.demo_time,
-                        drift(&s),
-                    );
-                }
-                s
-            }
-        };
-        if let Some(free) = self.model.free_view {
-            s.free_camera = free;
-        }
-        // A read's inspection holds for its render, whatever it draws: a timeline's frame, or the shot a render
-        // that ends the timeline leaves.
-        if let Some(key) = &self.inspecting {
-            crate::feature::graph::inspect(&mut s, Some(key.clone()));
-        }
-        s
+        self.model
+            .render_state(self.timeline.as_ref(), self.inspecting.as_deref())
     }
 
     /// The free camera the user moves: theirs, else the shown one, now theirs.
@@ -493,8 +470,8 @@ impl App {
     /// Stop the intro where it is, keeping its camera, so the user's camera input carries on from what they see.
     fn end_intro(&mut self) {
         if let Some((intro, started)) = self.intro.take() {
-            self.model.state.camera =
-                intro.camera(self.model.state.camera, started.elapsed().as_secs_f32());
+            let camera = intro.camera(self.model.state.camera, started.elapsed().as_secs_f32());
+            let _ = self.send(Msg::user(Change::EndIntro { camera }));
         }
     }
 

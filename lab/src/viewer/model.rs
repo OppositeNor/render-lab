@@ -9,6 +9,9 @@ use crate::ui::windows::Preset;
 use crate::view::ViewId;
 use crate::volume::Volume;
 
+mod update;
+pub(crate) use update::{UpdateCtx, anchored_frame, update};
+
 /// What the model knows of the loaded timeline: that there is one, and its clock. The timeline itself is content
 /// the viewer holds beside the model.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -108,5 +111,45 @@ impl Model {
             focus: ViewId::MAIN,
             layout: opening.layout,
         }
+    }
+
+    /// Whether the timeline is playing (and owns the shot).
+    pub fn timeline_playing(&self) -> bool {
+        self.timeline_mode && self.playing && self.timeline.is_some()
+    }
+
+    /// The state that is rendered: the playing timeline's frame (of `timeline`, the loaded one), or the
+    /// interactive state (a paused timeline's shot, or a demonstration with its animation applied while it
+    /// plays); the inspector key a read draws (`inspecting`) shown in it.
+    pub fn render_state(&self, timeline: Option<&Timeline>, inspecting: Option<&str>) -> ShotState {
+        let mut s = match timeline {
+            Some(t) if self.timeline_playing() => t.state_at(self.timeline_frame),
+            _ => {
+                let mut s = self.state.clone();
+                if self.playing && !self.timeline_mode {
+                    for (k, v) in crate::investigation::current().animation(s.demo, self.demo_time)
+                    {
+                        s.set(k, v);
+                    }
+                    crate::script::runtime::animate(s.demo, self.demo_time, &mut s);
+                    s.camera = crate::shot::camera_drift(
+                        s.camera,
+                        self.drift_from,
+                        self.demo_time,
+                        super::drift(&s),
+                    );
+                }
+                s
+            }
+        };
+        if let Some(free) = self.free_view {
+            s.free_camera = free;
+        }
+        // A read's inspection holds for its render, whatever it draws: a timeline's frame, or the shot a render
+        // that ends the timeline leaves.
+        if let Some(key) = inspecting {
+            crate::feature::graph::inspect(&mut s, Some(key.to_string()));
+        }
+        s
     }
 }
