@@ -70,7 +70,7 @@ pub mod session;
 mod snapshot;
 use frame::*;
 pub use headless::run_headless;
-use model::Model;
+pub(crate) use model::Model;
 use msg::After;
 pub(crate) use msg::{CameraTarget, Change, Msg, Refusal, Source};
 pub use snapshot::*;
@@ -179,7 +179,7 @@ struct Pending {
 pub struct App {
     options: ViewerOptions,
     /// What the user and agents change (model.rs); only `update` writes it.
-    pub(crate) model: Model,
+    model: Model,
     pub surface: Option<Surface>,
     pub renderer: Option<Renderer>,
     pending: Option<Pending>,
@@ -399,6 +399,11 @@ impl App {
         audio
     }
 
+    /// What the user and agents change: read it here; change it with `send`.
+    pub(crate) fn model(&self) -> &Model {
+        &self.model
+    }
+
     pub fn renderer(&self) -> &Renderer {
         self.renderer.as_ref().expect("renderer")
     }
@@ -424,9 +429,9 @@ impl App {
     pub fn paused_page(&self) -> bool {
         match (
             &self.timeline,
-            self.model.timeline_mode && !self.model.playing,
+            self.model.timeline_mode() && !self.model.playing(),
         ) {
-            (Some(t), true) => t.beat_at(self.model.timeline_frame).1.kind == SceneType::TwoD,
+            (Some(t), true) => t.beat_at(self.model.timeline_frame()).1.kind == SceneType::TwoD,
             _ => false,
         }
     }
@@ -437,7 +442,7 @@ impl App {
             && self
                 .timeline
                 .as_ref()
-                .is_some_and(|t| t.beat_at(self.model.timeline_frame).1.shows_diagram())
+                .is_some_and(|t| t.beat_at(self.model.timeline_frame()).1.shows_diagram())
     }
 
     /// The state that is rendered: the playing timeline's frame, or the
@@ -464,7 +469,7 @@ impl App {
     /// Stop the intro where it is, keeping its camera, so the user's camera input carries on from what they see.
     fn end_intro(&mut self) {
         if let Some((intro, started)) = self.intro.take() {
-            let camera = intro.camera(self.model.state.camera, started.elapsed().as_secs_f32());
+            let camera = intro.camera(self.model.shot().camera, started.elapsed().as_secs_f32());
             let _ = self.send(Msg::user(Change::EndIntro { camera }));
         }
     }
@@ -517,5 +522,5 @@ fn run_app(
     {
         anyhow::bail!("viewer autotest failed; see {}", test.report().display());
     }
-    Ok((app.exit, app.model.narration, app.model.layout))
+    Ok((app.exit, app.model.narration(), app.model.layout()))
 }

@@ -381,7 +381,7 @@ impl Animations {
                     left_free,
                 } => {
                     // A camera the user moved since the last step (or the request) is let go; only its own count.
-                    if app.model.state.camera != *left_main {
+                    if app.model().shot().camera != *left_main {
                         *main = None;
                     }
                     if app.free_camera_placed() != *left_free {
@@ -401,7 +401,7 @@ impl Animations {
                     if let Some((from, to)) = main {
                         app.place_camera(
                             Source::Animation(animation.id),
-                            from.toward(to, eased).onto_main(app.model.state.camera),
+                            from.toward(to, eased).onto_main(app.model().shot().camera),
                         );
                     }
                     if let Some((from, to)) = free {
@@ -411,7 +411,7 @@ impl Animations {
                             from.toward(to, eased).onto_free(shown),
                         );
                     }
-                    *left_main = app.model.state.camera;
+                    *left_main = app.model().shot().camera;
                     *left_free = app.free_camera_placed();
                 }
             }

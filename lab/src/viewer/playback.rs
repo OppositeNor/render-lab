@@ -15,7 +15,7 @@ impl App {
     /// The playing timeline's frame at `now`, from the wall clock since its anchor.
     pub fn anchored_frame(&self, now: Instant) -> u64 {
         let fps = self.timeline.as_ref().map_or(30.0, |t| t.fps as f64);
-        model::anchored_frame(self.timeline_anchor, fps, self.model.speed, now)
+        model::anchored_frame(self.timeline_anchor, fps, self.model.speed(), now)
     }
 
     /// The instant the playing timeline's clock counts from.

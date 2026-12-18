@@ -9,6 +9,8 @@ use crate::ui::windows::Preset;
 use crate::view::ViewId;
 use crate::volume::Volume;
 
+#[cfg(test)]
+mod tests;
 mod update;
 pub(crate) use update::{UpdateCtx, anchored_frame, update};
 
@@ -42,47 +44,47 @@ pub(crate) struct Opening {
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Model {
-    pub(crate) state: ShotState,
+    state: ShotState,
     /// The demonstration instance on screen: an animation started on another (or before the same demonstration was
     /// opened again) ends when the viewer changes.
-    pub(crate) demo_instance: u64,
+    demo_instance: u64,
     /// The free camera as the user set it (toggled, or moved while on), over
     /// whatever the state or a playing timeline says, until Reset or a
     /// change of mode.
-    pub(crate) free_view: Option<FreeCamera>,
+    free_view: Option<FreeCamera>,
     /// How many times timeline mode was entered or left (`ViewerAction::ToggleTimeline`, which gives the free
     /// camera back to the shot): a camera animation tells that reset from the user's move by it.
-    pub(crate) timeline_toggles: u64,
-    pub(crate) demo_time: f32,
+    timeline_toggles: u64,
+    demo_time: f32,
     /// Demo time at which the camera sway of the playing animation started.
-    pub(crate) drift_from: f32,
-    pub(crate) playing: bool,
+    drift_from: f32,
+    playing: bool,
     /// The loaded timeline's clock, if there is one.
-    pub(crate) timeline: Option<TimelineFacts>,
-    pub(crate) timeline_frame: u64,
-    pub(crate) timeline_mode: bool,
+    timeline: Option<TimelineFacts>,
+    timeline_frame: u64,
+    timeline_mode: bool,
     /// The narration's volume; the viewer hands it back when it closes.
-    pub(crate) narration: Volume,
+    narration: Volume,
     /// The timeline's speed, the narration's too (`ui::SPEEDS`; 1 by default).
-    pub(crate) speed: f32,
+    speed: f32,
     /// Paused on a diagram beat: a first view of it (a snapshot's: src/diagram.rs
     /// `Paused`), its zoom and centre, which the UI's view (zoom, pan, boxes moved) starts from.
-    pub(crate) diagram_preset: Option<(f32, [f32; 2])>,
+    diagram_preset: Option<(f32, [f32; 2])>,
     /// The entity selected in the Scene window (src/entity.rs `Entity::id`), and what its gizmo does.
-    pub(crate) selected: Option<String>,
-    pub(crate) gizmo_mode: crate::gizmo::Mode,
+    selected: Option<String>,
+    gizmo_mode: crate::gizmo::Mode,
     /// An action waiting for the user's answer: it would discard what a feature holds unsaved.
-    pub(crate) confirm: Option<crate::ui::Confirm>,
+    confirm: Option<crate::ui::Confirm>,
     /// The help card is open.
-    pub(crate) help: bool,
+    help: bool,
     /// The task layout shown (src/ui/windows.rs `Preset`), and the user's own layout it stands in for.
-    pub(crate) preset: Option<Preset>,
-    pub(crate) custom: Option<ViewerLayout>,
-    pub(crate) tab: DockTab,
+    preset: Option<Preset>,
+    custom: Option<ViewerLayout>,
+    tab: DockTab,
     /// The view the dock and the keyboard act on (src/view.rs): a click on a view focuses it.
-    pub(crate) focus: ViewId,
+    focus: ViewId,
     /// The layout's dragged sizes; the viewer hands them back when it closes.
-    pub(crate) layout: ViewerLayout,
+    layout: ViewerLayout,
 }
 
 impl Model {
@@ -111,6 +113,90 @@ impl Model {
             focus: ViewId::MAIN,
             layout: opening.layout,
         }
+    }
+
+    /// The interactive state (a paused timeline's shot, or the demonstration's).
+    pub fn shot(&self) -> &ShotState {
+        &self.state
+    }
+
+    /// The live state, for `feature::Host::state_mut` alone: the features still write the shot directly until
+    /// they have models of their own (#62); nothing else may call it.
+    pub(in crate::viewer) fn shot_mut_for_features(&mut self) -> &mut ShotState {
+        &mut self.state
+    }
+
+    pub fn demo_instance(&self) -> u64 {
+        self.demo_instance
+    }
+
+    /// The free camera the user (or an agent) placed, if any.
+    pub fn free_view(&self) -> Option<FreeCamera> {
+        self.free_view
+    }
+
+    pub fn timeline_toggles(&self) -> u64 {
+        self.timeline_toggles
+    }
+
+    pub fn demo_time(&self) -> f32 {
+        self.demo_time
+    }
+
+    pub fn playing(&self) -> bool {
+        self.playing
+    }
+
+    pub fn timeline_frame(&self) -> u64 {
+        self.timeline_frame
+    }
+
+    pub fn timeline_mode(&self) -> bool {
+        self.timeline_mode
+    }
+
+    pub fn narration(&self) -> Volume {
+        self.narration
+    }
+
+    pub fn speed(&self) -> f32 {
+        self.speed
+    }
+
+    pub fn diagram_preset(&self) -> Option<(f32, [f32; 2])> {
+        self.diagram_preset
+    }
+
+    pub fn selected(&self) -> Option<&String> {
+        self.selected.as_ref()
+    }
+
+    pub fn gizmo_mode(&self) -> crate::gizmo::Mode {
+        self.gizmo_mode
+    }
+
+    pub fn confirm(&self) -> Option<&crate::ui::Confirm> {
+        self.confirm.as_ref()
+    }
+
+    pub fn help(&self) -> bool {
+        self.help
+    }
+
+    pub fn preset(&self) -> Option<Preset> {
+        self.preset
+    }
+
+    pub fn tab(&self) -> DockTab {
+        self.tab
+    }
+
+    pub fn focus(&self) -> ViewId {
+        self.focus
+    }
+
+    pub fn layout(&self) -> ViewerLayout {
+        self.layout
     }
 
     /// Whether the timeline is playing (and owns the shot).

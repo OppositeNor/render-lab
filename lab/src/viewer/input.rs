@@ -7,20 +7,20 @@ impl App {
     pub fn key(&mut self, code: KeyCode, event_loop: Option<&ActiveEventLoop>) {
         use crate::bindings as b;
         // The help card open, Esc closes it, and F1 toggles it whatever covers the viewer.
-        if code == b::HELP || (code == b::BACK && self.model.help) {
+        if code == b::HELP || (code == b::BACK && self.model.help()) {
             self.apply(ViewerAction::ToggleHelp);
             return;
         }
         // What a feature shows full screen (the DAG, the knowledge graph) takes the keys; Esc closes it.
-        if self.features.covered(&self.model.state) {
+        if self.features.covered(self.model.shot()) {
             if code == b::BACK {
-                self.features.uncover(&self.model.state);
+                self.features.uncover(self.model.shot());
             }
             return;
         }
         // The keys choose among the shown scene's demonstrations.
         let investigation = investigation::current();
-        let demos = investigation.scene_demos(investigation.demo_scene(self.model.state.demo));
+        let demos = investigation.scene_demos(investigation.demo_scene(self.model.shot().demo));
         if let Some(d) = b::DEMOS
             .iter()
             .position(|k| *k == code)
@@ -35,8 +35,8 @@ impl App {
         }
         match code {
             b::PLAY => self.apply(ViewerAction::TogglePlay),
-            b::SKIP_BACK if self.model.timeline_mode => self.skip(-SKIP_SECONDS),
-            b::SKIP_ON if self.model.timeline_mode => self.skip(SKIP_SECONDS),
+            b::SKIP_BACK if self.model.timeline_mode() => self.skip(-SKIP_SECONDS),
+            b::SKIP_ON if self.model.timeline_mode() => self.skip(SKIP_SECONDS),
             // Shift+Right is left to the features (it nudges the experiment's wipe).
             b::STEP if self.modifiers.shift => {}
             b::STEP | b::STEP_ALSO => self.apply(ViewerAction::Step),
@@ -146,7 +146,7 @@ impl App {
         let uv =
             ((point - picture.min) / picture.size()).clamp(egui::Vec2::ZERO, egui::vec2(1.0, 1.0));
         // The handler runs on a copy of the state, which then replaces it if it changed.
-        let mut state = self.model.state.clone();
+        let mut state = self.model.shot().clone();
         let mut frame = crate::actions::ClickFrame {
             shown: &shown,
             state: &mut state,
@@ -165,7 +165,7 @@ impl App {
 
     /// The state a click handler left (on a copy): it becomes the live one if it changed.
     fn clicked(&mut self, state: ShotState) {
-        if state != self.model.state {
+        if state != *self.model.shot() {
             let _ = self.send(Msg::user(Change::SetClickedShot(Box::new(state))));
         }
     }
@@ -239,14 +239,14 @@ impl App {
     fn camera_of(&self, view: Option<ViewId>) -> (CameraTarget, crate::camera::OrbitCamera) {
         match view.and_then(|v| self.over_camera(v)) {
             Some((name, camera)) => (CameraTarget::Over(name), camera),
-            None => (CameraTarget::Main, self.model.state.camera),
+            None => (CameraTarget::Main, self.model.shot().camera),
         }
     }
 
     /// The free camera the user moves: theirs, else the shown one.
     fn free_camera_moved(&self) -> crate::camera::FreeCamera {
         self.model
-            .free_view
+            .free_view()
             .unwrap_or_else(|| self.render_state().free_camera)
     }
 
@@ -255,13 +255,13 @@ impl App {
         let Some(renderer) = self.renderer.as_ref() else {
             return;
         };
-        let Some(entity) = crate::entity::list(&self.model.state, &renderer.statics)
+        let Some(entity) = crate::entity::list(self.model.shot(), &renderer.statics)
             .into_iter()
-            .find(|e| Some(&e.id) == self.model.selected.as_ref())
+            .find(|e| Some(&e.id) == self.model.selected())
         else {
             return;
         };
-        let mut camera = self.model.state.camera;
+        let mut camera = self.model.shot().camera;
         camera.target = entity.at.to_array();
         self.apply(ViewerAction::SetCamera(camera));
     }
@@ -291,14 +291,14 @@ impl App {
         if self.view_at(at)?.0 != shown || renderer.frame_views().len() > 2 {
             return None;
         }
-        let entity = crate::entity::list(&self.model.state, &renderer.statics)
+        let entity = crate::entity::list(self.model.shot(), &renderer.statics)
             .into_iter()
-            .find(|e| Some(&e.id) == self.model.selected.as_ref() && e.movable() && e.visible)?;
+            .find(|e| Some(&e.id) == self.model.selected() && e.movable() && e.visible)?;
         let layout = renderer.frame_layout();
         let pixel = layout.target_to_viewport_pixel(at);
         let projector = Projector::new(&content.uniforms.camera);
         let mode = if entity.yaw.is_some() {
-            self.model.gizmo_mode
+            self.model.gizmo_mode()
         } else {
             crate::gizmo::Mode::Move
         };
@@ -355,7 +355,7 @@ impl App {
                 .map_or(value, |(lo, hi)| value.clamp(lo, hi));
             if self
                 .model
-                .state
+                .shot()
                 .try_get(key)
                 .is_none_or(|v| v.f32() != value)
             {
@@ -534,7 +534,7 @@ impl App {
             return;
         }
         // The scripts' `scene` click handler, else the investigation's code's, on a copy of the state.
-        let mut state = self.model.state.clone();
+        let mut state = self.model.shot().clone();
         let mut frame = crate::actions::ClickFrame {
             shown: &shown,
             state: &mut state,

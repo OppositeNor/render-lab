@@ -151,11 +151,11 @@ impl App {
 
 impl crate::feature::Host for App {
     fn state(&self) -> &ShotState {
-        &self.model.state
+        self.model.shot()
     }
 
     fn state_mut(&mut self) -> &mut ShotState {
-        &mut self.model.state
+        self.model.shot_mut_for_features()
     }
 
     fn interactive(&self) -> bool {
@@ -163,7 +163,7 @@ impl crate::feature::Host for App {
     }
 
     fn ready(&self) -> bool {
-        self.renderer.is_some() && !self.model.timeline_mode
+        self.renderer.is_some() && !self.model.timeline_mode()
     }
 
     fn default_state(&mut self, demo: DemoId) -> ShotState {
@@ -208,14 +208,14 @@ impl crate::feature::Host for App {
     }
 
     fn tab(&self) -> DockTab {
-        self.model.tab
+        self.model.tab()
     }
 
     fn timeline_chapter(&self) -> Option<u32> {
         self.timeline
             .as_ref()
-            .filter(|_| self.model.timeline_mode)
-            .map(|t| t.chapter_at(self.model.timeline_frame).number)
+            .filter(|_| self.model.timeline_mode())
+            .map(|t| t.chapter_at(self.model.timeline_frame()).number)
     }
 
     /// Paused: the caption at or last before the frame, and the one before that.
@@ -223,15 +223,15 @@ impl crate::feature::Host for App {
         let Some(t) = self
             .timeline
             .as_ref()
-            .filter(|_| self.model.timeline_mode && !self.model.playing)
+            .filter(|_| self.model.timeline_mode() && !self.model.playing())
         else {
             return (None, None);
         };
-        let (_, beat) = t.beat_at(self.model.timeline_frame);
+        let (_, beat) = t.beat_at(self.model.timeline_frame());
         let at = beat
             .captions
             .iter()
-            .rposition(|c| c.start <= self.model.timeline_frame);
+            .rposition(|c| c.start <= self.model.timeline_frame());
         (
             at.and_then(|i| i.checked_sub(1))
                 .map(|i| beat.captions[i].text.clone()),

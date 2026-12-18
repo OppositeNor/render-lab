@@ -20,7 +20,7 @@ pub fn run_headless(
         audio: None,
         ..options
     })?;
-    let scene = investigation::current().demo_scene(app.model.state.demo);
+    let scene = investigation::current().demo_scene(app.model.shot().demo);
     let mut loading = Loading::start(investigation::current(), gpu.clone(), scene, size);
     // The agents' calls run while the scene loads; an `open` of another investigation leaves before it is ready.
     let mut renderer = loop {
@@ -29,7 +29,7 @@ pub fn run_headless(
         }
         app.poll_loading();
         if app.leaving {
-            return Ok((app.exit, app.model.narration, app.model.layout));
+            return Ok((app.exit, app.model.narration(), app.model.layout()));
         }
         std::thread::sleep(FRAME);
     };
@@ -38,7 +38,7 @@ pub fn run_headless(
     // The scene is loaded: the clocks start now, as the windowed viewer's do.
     let now = Instant::now();
     app.last_tick = now;
-    app.timeline_anchor = (now, app.model.timeline_frame);
+    app.timeline_anchor = (now, app.model.timeline_frame());
     if let Some((_, started)) = app.intro.as_mut() {
         *started = now;
     }
@@ -48,5 +48,5 @@ pub fn run_headless(
         std::thread::sleep(FRAME.saturating_sub(started.elapsed()));
     }
     app.stop_audio();
-    Ok((app.exit, app.model.narration, app.model.layout))
+    Ok((app.exit, app.model.narration(), app.model.layout()))
 }

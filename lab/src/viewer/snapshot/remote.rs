@@ -199,7 +199,7 @@ pub fn snapshot_remote(options: ViewerOptions, png: &std::path::Path) -> Result<
         },
         None,
     )?;
-    let defaults = app.default_state(app.model.state.demo);
+    let defaults = app.default_state(app.model.shot().demo);
     let _ = app.send(Msg::new(
         Source::Script,
         Change::ReplaceShot(Box::new(defaults)),

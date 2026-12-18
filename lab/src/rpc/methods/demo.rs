@@ -128,7 +128,7 @@ pub(super) fn values_animate_handler(
         .into_iter()
         .map(|(key, to)| {
             let from = crate::values::Reflect::get(&shown_free, &key)
-                .or_else(|| app.model.state.try_get_scoped(&key))
+                .or_else(|| app.model().shot().try_get_scoped(&key))
                 .and_then(|value| value.components().first().copied())
                 .unwrap_or(to);
             // A view's own value (`view.<name>.<key>`) moves as its key does.
@@ -191,12 +191,12 @@ pub(super) fn camera_animate_handler(
     let track = Track::Camera {
         main: main.map(|_| {
             (
-                Pose::of_main(&app.model.state.camera),
+                Pose::of_main(&app.model().shot().camera),
                 Pose::of_main(&to_main),
             )
         }),
         free: free.map(|_| (Pose::of_free(&shown_free), Pose::of_free(&to_free))),
-        left_main: app.model.state.camera,
+        left_main: app.model().shot().camera,
         left_free: app.free_camera_placed(),
     };
     cx.lab.animations.toggles_at_start(toggles);

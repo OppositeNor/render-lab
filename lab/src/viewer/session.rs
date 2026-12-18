@@ -505,9 +505,9 @@ impl Session {
         // renderer, and a still frame shows a text or script edit too, settling exactly as `open` does.
         let saved = self.app.as_ref().map(|app| {
             (
-                app.model.state.values.clone(),
-                app.model.state.camera,
-                app.model.state.free_camera,
+                app.model.shot().values.clone(),
+                app.model.shot().camera,
+                app.model.shot().free_camera,
             )
         });
         // A panic while reopening (a text key the new content lacks) is a failed reload, rolled back like an error.
@@ -886,7 +886,7 @@ pub(crate) fn apply_values(
     for key in map.keys() {
         let value = app
             .model
-            .state
+            .shot()
             .try_get_scoped(key)
             .map(|value| value.to_json())
             .unwrap_or(serde_json::Value::Null);
