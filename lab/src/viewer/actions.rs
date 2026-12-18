@@ -7,6 +7,66 @@ impl App {
     /// Send `msg` through `update`, then run what it left for the features (with the viewer as their host), in
     /// order; the outcome lists the follow-ups, already run. A refusal leaves the model as it was.
     pub(crate) fn send(&mut self, msg: Msg) -> Result<msg::Outcome, Refusal> {
+        follow_ups::send(self, msg)
+    }
+
+    /// Do `action`, as the user asked it; one that would discard what a feature holds unsaved (leaving, the values
+    /// reset) waits for the user's answer instead (`ViewerAction::Confirm`). What it refuses is dropped.
+    pub fn apply(&mut self, action: ViewerAction) {
+        let _ = self.send(Msg::user(Change::Action(action)));
+    }
+
+    /// Do `action` as a script's (a `ViewerTest`'s, a snapshot page's): what it refuses is dropped.
+    pub fn apply_scripted(&mut self, action: ViewerAction) {
+        let _ = self.send(Msg::new(Source::Script, Change::Action(action)));
+    }
+
+    /// Tell the feature of `tab` (src/feature/) it was selected.
+    pub(super) fn select_feature(&mut self, tab: DockTab) {
+        follow_ups::select_feature(self, tab);
+    }
+
+    /// Update every feature: what its UI asked, done with the viewer.
+    pub(super) fn update_features(&mut self) {
+        self.with_features(|features, host| {
+            features.states_mut().for_each(|state| state.update(host))
+        });
+    }
+
+    /// Run `f` on the features with the viewer as their host, then apply what they asked of it.
+    pub(super) fn with_features(
+        &mut self,
+        f: impl FnOnce(&mut crate::feature::Features, &mut dyn crate::feature::Host),
+    ) {
+        follow_ups::with_features(self, f);
+    }
+
+    /// Set a value by key, as the dock's slider for it does: the same code path, so the RPC session's
+    /// `values.set` and the dock cannot set a value differently.
+    pub(crate) fn set_value(&mut self, source: Source, name: &str, value: f32) {
+        let key = name.to_string();
+        let _ = self.send(Msg::new(source, Change::SetLiveValue { key, value }));
+    }
+
+    /// The cameras the frame shows: the main one and the free one.
+    pub fn cameras(&self) -> (crate::camera::OrbitCamera, crate::camera::FreeCamera) {
+        let state = self.render_state();
+        (state.camera, state.free_camera)
+    }
+
+    /// Places the main camera as the dock's camera sliders do: the intro and any play stop.
+    pub(crate) fn place_camera(&mut self, source: Source, camera: crate::camera::OrbitCamera) {
+        let _ = self.send(Msg::new(source, Change::PlaceMainCamera(camera)));
+    }
+
+    /// Places the free camera, its `on` showing the scene from it (or hiding it again).
+    pub(crate) fn place_free_camera(&mut self, source: Source, free: crate::camera::FreeCamera) {
+        let _ = self.send(Msg::new(source, Change::PlaceFreeCamera(free)));
+    }
+}
+
+impl follow_ups::Viewer for App {
+    fn update_model(&mut self, msg: Msg) -> Result<msg::Outcome, Refusal> {
         let App {
             model,
             timeline,
@@ -39,113 +99,19 @@ impl App {
             gizmo_hover,
             features,
         };
-        let source = msg.source.clone();
-        let gesture = msg.gesture;
-        let outcome = model::update(model, &mut cx, msg)?;
-        for after in outcome.after.clone() {
-            self.run_after(after, &source, gesture);
-        }
-        Ok(outcome)
+        model::update(model, &mut cx, msg)
     }
 
-    /// One follow-up of a change `source` sent: a feature's hook with the viewer as its host, or an action asked
-    /// while a follow-up waited.
-    fn run_after(&mut self, after: After, source: &Source, gesture: Option<msg::GestureId>) {
-        let again = |change| Msg {
-            source: source.clone(),
-            gesture,
-            change,
-        };
-        match after {
-            After::SelectFeature => self.select_feature(self.model.tab()),
-            After::FeatureValue { view, key, value } => self.with_features(|features, _| {
-                for state in features.states_mut() {
-                    if state.set_value(view, key, value) {
-                        break;
-                    }
-                }
-            }),
-            After::DemoSelected {
-                old,
-                old_defaults,
-                defaults,
-            } => {
-                let change = crate::feature::DemoChange {
-                    opened: self.options.tab,
-                    old: &old,
-                    old_defaults: &old_defaults,
-                    defaults: &defaults,
-                };
-                // Every feature sees the change (the experiment may carry the changed values over).
-                self.with_features(|features, host| {
-                    for state in features.states_mut() {
-                        state.demo_selected(&change, host);
-                    }
-                });
-                let _ = self.send(again(Change::SettleDemo));
-            }
-            After::Action(action) => {
-                let _ = self.send(again(Change::Action(action)));
-            }
-        }
+    fn features_mut(&mut self) -> &mut crate::feature::Features {
+        &mut self.features
     }
 
-    /// Do `action`, as the user asked it; one that would discard what a feature holds unsaved (leaving, the values
-    /// reset) waits for the user's answer instead (`ViewerAction::Confirm`). What it refuses is dropped.
-    pub fn apply(&mut self, action: ViewerAction) {
-        let _ = self.send(Msg::user(Change::Action(action)));
+    fn take_feature_actions(&mut self) -> Vec<ViewerAction> {
+        std::mem::take(&mut self.feature_actions)
     }
 
-    /// Tell the feature of `tab` (src/feature/) it was selected.
-    pub(super) fn select_feature(&mut self, tab: DockTab) {
-        self.with_features(|features, host| {
-            if let Some(state) = features.state_mut(tab.0) {
-                state.selected(host);
-            }
-        });
-    }
-
-    /// Update every feature: what its UI asked, done with the viewer.
-    pub(super) fn update_features(&mut self) {
-        self.with_features(|features, host| {
-            features.states_mut().for_each(|state| state.update(host))
-        });
-    }
-
-    /// Run `f` on the features with the viewer as their host, then apply what they asked of it.
-    pub(super) fn with_features(
-        &mut self,
-        f: impl FnOnce(&mut crate::feature::Features, &mut dyn crate::feature::Host),
-    ) {
-        let mut features = std::mem::take(&mut self.features);
-        f(&mut features, self);
-        self.features = features;
-        for action in std::mem::take(&mut self.feature_actions) {
-            self.apply(action);
-        }
-    }
-
-    /// Set a value by key, as the dock's slider for it does: the same code path, so the RPC session's
-    /// `values.set` and the dock cannot set a value differently.
-    pub(crate) fn set_value(&mut self, source: Source, name: &str, value: f32) {
-        let key = name.to_string();
-        let _ = self.send(Msg::new(source, Change::SetLiveValue { key, value }));
-    }
-
-    /// The cameras the frame shows: the main one and the free one.
-    pub fn cameras(&self) -> (crate::camera::OrbitCamera, crate::camera::FreeCamera) {
-        let state = self.render_state();
-        (state.camera, state.free_camera)
-    }
-
-    /// Places the main camera as the dock's camera sliders do: the intro and any play stop.
-    pub(crate) fn place_camera(&mut self, source: Source, camera: crate::camera::OrbitCamera) {
-        let _ = self.send(Msg::new(source, Change::PlaceMainCamera(camera)));
-    }
-
-    /// Places the free camera, its `on` showing the scene from it (or hiding it again).
-    pub(crate) fn place_free_camera(&mut self, source: Source, free: crate::camera::FreeCamera) {
-        let _ = self.send(Msg::new(source, Change::PlaceFreeCamera(free)));
+    fn opened(&self) -> Option<DockTab> {
+        self.options.tab
     }
 }
 

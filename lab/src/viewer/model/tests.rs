@@ -1,4 +1,5 @@
-//! `update`'s rules without a GPU: the test investigation current, no renderer, no audio, no loaded timeline.
+//! `update`'s rules without a GPU: the test investigation current, no renderer, no audio, no loaded timeline unless a
+//! test loads one.
 
 use super::*;
 use crate::camera::OrbitCamera;
@@ -7,8 +8,12 @@ use crate::viewer::msg::{Change, Msg, Refusal, Source};
 use crate::viewer::{ViewerExit, ViewerOptions};
 use std::time::Instant;
 
+mod follow_ups;
+
 /// The parts of the viewer `update` reaches besides the model, owned by the test.
 struct Parts {
+    /// The loaded timeline, if any (its clock in the model's `TimelineFacts`).
+    timeline: Option<crate::shot::Timeline>,
     anchor: (Instant, u64),
     skip: Option<(i64, Instant)>,
     intro: Option<(crate::animation::IntroMove, Instant)>,
@@ -23,6 +28,7 @@ struct Parts {
 impl Parts {
     fn new() -> Parts {
         Parts {
+            timeline: None,
             anchor: (Instant::now(), 0),
             skip: None,
             intro: None,
@@ -54,7 +60,7 @@ impl Parts {
 
     fn cx(&mut self) -> UpdateCtx<'_> {
         UpdateCtx {
-            timeline: None,
+            timeline: self.timeline.as_ref(),
             renderer: None,
             inspecting: None,
             audio: None,

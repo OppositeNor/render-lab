@@ -43,7 +43,7 @@ pub(crate) struct Opening {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Model {
+pub struct Model {
     state: ShotState,
     /// The demonstration instance on screen: an animation started on another (or before the same demonstration was
     /// opened again) ends when the viewer changes.
@@ -88,7 +88,7 @@ pub(crate) struct Model {
 }
 
 impl Model {
-    pub fn new(opening: Opening, demo_instance: u64) -> Model {
+    pub(crate) fn new(opening: Opening, demo_instance: u64) -> Model {
         Model {
             state: opening.shot,
             demo_instance,

@@ -58,6 +58,7 @@ use winit::window::{Window, WindowId};
 
 mod actions;
 mod events;
+mod follow_ups;
 mod frame;
 mod headless;
 mod input;
@@ -70,8 +71,7 @@ pub mod session;
 mod snapshot;
 use frame::*;
 pub use headless::run_headless;
-pub(crate) use model::Model;
-use msg::After;
+pub use model::Model;
 pub(crate) use msg::{CameraTarget, Change, Msg, Refusal, Source};
 pub use snapshot::*;
 
@@ -400,8 +400,8 @@ impl App {
         audio
     }
 
-    /// What the user and agents change: read it here; change it with `send`.
-    pub(crate) fn model(&self) -> &Model {
+    /// What the user and agents change: read it here; change it with `send` (a `ViewerTest`: `apply_scripted`).
+    pub fn model(&self) -> &Model {
         &self.model
     }
 

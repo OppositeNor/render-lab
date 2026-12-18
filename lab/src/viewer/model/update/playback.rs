@@ -64,7 +64,12 @@ impl Updater<'_, '_> {
             });
         }
         for action in actions {
+            // Each action applies at once, before what follows `show_tab`, the follow-ups waiting set aside; the
+            // ones it leaves join them in order.
+            let waiting = std::mem::take(&mut self.after);
             self.apply(action);
+            let left = std::mem::replace(&mut self.after, waiting);
+            self.after.extend(left);
         }
     }
 
