@@ -230,3 +230,31 @@ fn check_refuses_what_update_refuses() {
         }
     });
 }
+
+#[test]
+fn a_playing_timeline_refuses_the_pointers_main_camera_not_the_free_one() {
+    with_test(|| {
+        let mut parts = Parts::new();
+        let mut m = playing();
+        let before = m.clone();
+        let camera = a_camera();
+        let main = Change::MoveCamera {
+            target: crate::viewer::CameraTarget::Main,
+            camera,
+        };
+        assert_eq!(
+            parts.send(&mut m, main),
+            Err(Refusal::Playing {
+                what: "the main camera"
+            })
+        );
+        assert_eq!(m, before);
+        let free = Change::MoveCamera {
+            target: crate::viewer::CameraTarget::Free,
+            camera,
+        };
+        parts.send(&mut m, free).expect("the free camera moves");
+        assert_eq!(m.free_view().map(|f| f.orbit().yaw), Some(33.0));
+        assert_eq!(m.shot().camera, before.shot().camera);
+    });
+}

@@ -70,13 +70,17 @@ pub(super) fn check(model: &Model, cx: &UpdateCtx<'_>, change: &Change) -> Resul
         Change::SetParam(..) | Change::ResetParameters => "the values",
         Change::SetHighlight(_) => "the highlight",
         Change::SetPanel(_) => "the panel and the inspector",
-        // A playing timeline holds the main camera, not the free one's view or a view's own camera.
+        // The dock's camera sliders: a playing timeline holds the main camera, not the free one's view or a
+        // view's own camera (`apply_edit`'s guards).
         Change::SetCamera(_)
             if !(model.focus == ViewId::FREE && free_camera_on(model, cx))
                 && over_camera(cx, model.focus).is_none() =>
         {
             "the main camera"
         }
+        // The pointer's moves (a drag, the wheel, the fly keys): a playing timeline holds every camera but the
+        // free one, a view's own too (`SetCamera` lets a view's own move).
+        Change::MoveCamera { target, .. } if *target != CameraTarget::Free => "the main camera",
         _ => return Ok(()),
     };
     if playing {

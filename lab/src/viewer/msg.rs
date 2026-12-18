@@ -115,7 +115,7 @@ pub enum Change {
     /// Pause the timeline where it is (nothing when it is paused already).
     PauseTimeline,
     /// The camera of a view moved by the pointer (a drag, the wheel, the fly keys), to `camera`. A playing
-    /// timeline's guard is the input's.
+    /// timeline refuses it but for the free camera.
     MoveCamera {
         target: CameraTarget,
         camera: crate::camera::OrbitCamera,

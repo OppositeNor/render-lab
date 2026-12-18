@@ -294,11 +294,11 @@ impl InputController {
         drag.moved += delta.length();
         drag.last = at;
         let drag = drag.clone();
-        // A playing timeline holds its camera; the free camera stays the viewer's to move.
-        if v.model.timeline_playing() && drag.view != ViewId::FREE {
-            return InputOut::default();
-        }
         if let Some((handler, picture)) = drag.inset {
+            // A picture picked keeps picking, but not over a playing timeline's views (the free camera's aside).
+            if v.model.timeline_playing() && drag.view != ViewId::FREE {
+                return InputOut::default();
+            }
             let point = v.to_egui(at);
             return InputOut::intent(Intent::RunClick {
                 handler,
@@ -400,7 +400,7 @@ impl InputController {
         let under = v.view_at(self.cursor).map(|(view, _)| view);
         if under == Some(ViewId::FREE) && !v.ui_has_pointer {
             move_camera(v, ViewId::FREE, |camera| camera.zoom(steps))
-        } else if !v.model.timeline_playing() && !v.ui_has_pointer {
+        } else if !v.ui_has_pointer {
             // Over a view with a camera of its own, the wheel zooms that camera; elsewhere the main one.
             let (target, mut camera) = v.camera_of(under);
             camera.zoom(steps);
