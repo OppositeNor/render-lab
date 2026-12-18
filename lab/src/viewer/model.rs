@@ -52,7 +52,7 @@ pub struct Model {
     /// whatever the state or a playing timeline says, until Reset or a
     /// change of mode.
     free_view: Option<FreeCamera>,
-    /// How many times timeline mode was entered or left (`ViewerAction::ToggleTimeline`, which gives the free
+    /// How many times timeline mode was entered or left (`Change::ToggleTimeline`, which gives the free
     /// camera back to the shot): a camera animation tells that reset from the user's move by it.
     timeline_toggles: u64,
     demo_time: f32,

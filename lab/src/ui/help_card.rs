@@ -2,11 +2,12 @@
 //! (src/bindings.rs): the viewport always, then a timeline, flying, a selected entity, the graph views, an
 //! experiment's wipe, as they are shown, and the windows.
 
-use super::{UiInput, ViewerAction, ViewerChrome};
+use super::{UiInput, ViewerChrome};
 use crate::bindings::{BINDINGS, Context, input_text};
 use crate::i18n::tr;
 use crate::palette;
 use crate::shot::PanelMode;
+use crate::viewer::Change;
 use egui::{RichText, vec2};
 
 /// The card's width in points.
@@ -95,7 +96,7 @@ pub(super) fn draw_help_card(ctx: &egui::Context, input: &UiInput, viewer: &mut 
                 });
         });
     if close {
-        viewer.actions.push(ViewerAction::ToggleHelp);
+        viewer.actions.push(Change::ToggleHelp);
     }
 }
 

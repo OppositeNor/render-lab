@@ -5,8 +5,8 @@ use super::{Experiments, Pending};
 use crate::experiment::Compare;
 use crate::feature::{Host, Snapshot};
 use crate::investigation;
-use crate::ui::ViewerAction;
 use crate::values::{self, Entry, Reflect};
+use crate::viewer::Change;
 use anyhow::Result;
 
 impl Experiments {
@@ -129,7 +129,7 @@ impl Experiments {
                     demo.key(),
                     other.key()
                 ));
-                host.act(ViewerAction::SelectDemo(other));
+                host.act(Change::SelectDemo(other));
                 Snapshot::Settle
             }
             2 => {
@@ -180,7 +180,7 @@ impl Experiments {
                 self.report_page = first;
             }
             2 => {
-                host.act(ViewerAction::Home);
+                host.act(Change::Home);
                 self.report.push(format!(
                     "Home: {}",
                     if self.unsaved {

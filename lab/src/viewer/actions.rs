@@ -11,14 +11,14 @@ impl App {
     }
 
     /// Do `action`, as the user asked it; one that would discard what a feature holds unsaved (leaving, the values
-    /// reset) waits for the user's answer instead (`ViewerAction::Confirm`). What it refuses is dropped.
-    pub fn apply(&mut self, action: ViewerAction) {
-        let _ = self.send(Msg::user(Change::Action(action)));
+    /// reset) waits for the user's answer instead (`Change::Confirm`). What it refuses is dropped.
+    pub fn apply(&mut self, action: Change) {
+        let _ = self.send(Msg::user(action));
     }
 
     /// Do `action` as a script's (a `ViewerTest`'s, a snapshot page's): what it refuses is dropped.
-    pub fn apply_scripted(&mut self, action: ViewerAction) {
-        let _ = self.send(Msg::new(Source::Script, Change::Action(action)));
+    pub fn apply_scripted(&mut self, action: Change) {
+        let _ = self.send(Msg::new(Source::Script, action));
     }
 
     /// Tell the feature of `tab` (src/feature/) it was selected.
@@ -106,7 +106,7 @@ impl follow_ups::Viewer for App {
         &mut self.features
     }
 
-    fn take_feature_actions(&mut self) -> Vec<ViewerAction> {
+    fn take_feature_actions(&mut self) -> Vec<Change> {
         std::mem::take(&mut self.feature_actions)
     }
 
@@ -162,7 +162,7 @@ impl crate::feature::Host for App {
         self.renderer.as_mut()
     }
 
-    fn act(&mut self, action: ViewerAction) {
+    fn act(&mut self, action: Change) {
         self.feature_actions.push(action);
     }
 

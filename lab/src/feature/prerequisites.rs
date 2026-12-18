@@ -8,7 +8,8 @@ use crate::i18n::{args, tr, tr_with};
 use crate::investigation::Investigation;
 use crate::palette;
 use crate::shot::{PanelMode, ShotState};
-use crate::ui::{KnowledgeContext, ViewerAction};
+use crate::ui::KnowledgeContext;
+use crate::viewer::Change;
 use anyhow::Result;
 use egui::{Color32, RichText, Ui};
 
@@ -312,7 +313,7 @@ fn topic_row(
     if r.clicked() {
         crate::ui::focus_topic(ui.ctx(), i);
         if d.state.panel != PanelMode::Knowledge {
-            d.actions.push(ViewerAction::SetPanel(PanelMode::Knowledge));
+            d.actions.push(Change::SetPanel(PanelMode::Knowledge));
         }
     }
     ui.add(

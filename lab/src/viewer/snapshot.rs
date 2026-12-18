@@ -176,7 +176,7 @@ pub fn snapshot_free(
         Source::Script,
         Change::ReplaceShot(Box::new(defaults)),
     ));
-    app.script(ViewerAction::ToggleFreeCamera);
+    app.script(Change::ToggleFreeCamera);
     let buffer = readback_buffer(&gpu.device, size[0], size[1]);
     settle(&mut app, &buffer, 8)?;
     write_png(
@@ -310,7 +310,7 @@ fn layout_presets(
     let dragged = app.model.layout();
     let mut report = Vec::new();
     for preset in crate::ui::windows::Preset::ALL {
-        app.script(ViewerAction::LayoutPreset(Some(preset)));
+        app.script(Change::LayoutPreset(Some(preset)));
         settle(app, buffer, 4)?;
         let path = png.with_file_name(format!(
             "{}-{}.png",
@@ -333,7 +333,7 @@ fn layout_presets(
         ));
     }
     let kept = std::fs::read_to_string(settings).unwrap_or_default() == written;
-    app.script(ViewerAction::LayoutPreset(None));
+    app.script(Change::LayoutPreset(None));
     let back = app.model.layout() == dragged;
     report.push(format!(
         "settings file {}; Custom {}",
@@ -536,8 +536,8 @@ pub fn snapshot_scene(
     settle(&mut app, &buffer, 2)?;
     let entities = crate::entity::list(app.model.shot(), &app.renderer().statics);
     let chosen = pick_entity(&entities, entity)?;
-    app.script(ViewerAction::Select(Some(chosen.id.clone())));
-    app.script(ViewerAction::SetGizmo(mode));
+    app.script(Change::Select(Some(chosen.id.clone())));
+    app.script(Change::SetGizmo(mode));
     settle(&mut app, &buffer, 2)?;
     // The handle's place on screen, in window pixels.
     let vp = app.renderer().frame_layout().viewport_px();
@@ -693,8 +693,8 @@ pub fn snapshot_page(
 
 impl App {
     /// Do `action` as a snapshot page's script; what it refuses is dropped, as the dock drops it.
-    fn script(&mut self, action: ViewerAction) {
-        let _ = self.send(Msg::new(Source::Script, Change::Action(action)));
+    fn script(&mut self, action: Change) {
+        let _ = self.send(Msg::new(Source::Script, action));
     }
 
     /// A snapshot's timeline set playing where it is, its clock untouched.
@@ -872,12 +872,12 @@ pub fn snapshot_help(
         "entity" => {
             let entities = crate::entity::list(app.model.shot(), &app.renderer().statics);
             let chosen = pick_entity(&entities, None)?;
-            app.script(ViewerAction::Select(Some(chosen.id.clone())));
+            app.script(Change::Select(Some(chosen.id.clone())));
         }
-        "graph" => app.script(ViewerAction::SetPanel(crate::shot::PanelMode::Dag)),
+        "graph" => app.script(Change::SetPanel(crate::shot::PanelMode::Dag)),
         other => anyhow::bail!("viewer-help:{other}: the contexts are viewport, entity, graph"),
     }
-    app.script(ViewerAction::ToggleHelp);
+    app.script(Change::ToggleHelp);
     settle(&mut app, &buffer, 4)?;
     write_png(
         png,

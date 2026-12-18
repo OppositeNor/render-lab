@@ -39,7 +39,7 @@ use crate::loading::{self, Loading};
 use crate::record::beat_fade;
 use crate::renderer::{FrameRequest, Renderer};
 use crate::shot::{DemoId, SceneType, ShotState, Timeline};
-use crate::ui::{Chrome, DockTab, ViewerAction, ViewerChrome};
+use crate::ui::{Chrome, DockTab, ViewerChrome};
 use crate::view::ViewId;
 use crate::volume::Volume;
 use anyhow::Result;
@@ -72,7 +72,8 @@ mod snapshot;
 use frame::*;
 pub use headless::run_headless;
 pub use model::Model;
-pub(crate) use msg::{CameraTarget, Change, Msg, Refusal, Source};
+pub use msg::{CameraTarget, Change};
+pub(crate) use msg::{Msg, Refusal, Source};
 pub use snapshot::*;
 
 /// How long FFplay takes from starting to sounding (measured on this lab's
@@ -252,7 +253,7 @@ pub struct App {
     /// The viewer's features (src/feature/): each one's state.
     pub features: crate::feature::Features,
     /// What the features asked of the viewer (`Host::act`), applied once they are updated.
-    feature_actions: Vec<ViewerAction>,
+    feature_actions: Vec<Change>,
     /// Opened on a tab (`ViewerOptions::tab`): its feature is told so once the scene can set up a view.
     tab_opening: bool,
     /// Recent frame times in milliseconds (the Experiments tab's readout).

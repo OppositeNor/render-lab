@@ -3,6 +3,7 @@
 //! an edge, and resize it. Every window has this one frame, whatever its content.
 
 use super::*;
+use crate::viewer::Change;
 use windows::{Dock, WindowFrame, WindowId};
 
 /// The size of a floating window's resize corner, and the width of a docked window's resize edge.
@@ -111,11 +112,10 @@ pub(super) fn draw_window_titles(
                     tr("window-collapse")
                 };
                 if response.on_hover_text(hint).clicked() {
-                    viewer.actions.push(ViewerAction::Window(
-                        w.id,
-                        WindowChange::Collapse(!w.collapsed),
-                    ));
-                    viewer.actions.push(ViewerAction::SaveLayout);
+                    viewer
+                        .actions
+                        .push(Change::Window(w.id, WindowChange::Collapse(!w.collapsed)));
+                    viewer.actions.push(Change::SaveLayout);
                 }
             });
         if !w.collapsed {
@@ -148,8 +148,8 @@ fn title_drag(
             if response.double_clicked() {
                 viewer
                     .actions
-                    .push(ViewerAction::Window(w.id, WindowChange::Default));
-                viewer.actions.push(ViewerAction::SaveLayout);
+                    .push(Change::Window(w.id, WindowChange::Default));
+                viewer.actions.push(Change::SaveLayout);
                 return;
             }
             // On the frame it is let go, the pointer is no longer the drag's: where it was last seen.
@@ -162,7 +162,7 @@ fn title_drag(
                 if delta != Vec2::ZERO {
                     viewer
                         .actions
-                        .push(ViewerAction::Window(w.id, WindowChange::Move(delta)));
+                        .push(Change::Window(w.id, WindowChange::Move([delta.x, delta.y])));
                 }
                 // Where it would dock, lit while the drop would dock it there.
                 if let Some(dock) = dock {
@@ -181,11 +181,11 @@ fn title_drag(
                 }
             }
             if response.drag_stopped() {
-                viewer.actions.push(ViewerAction::Window(
+                viewer.actions.push(Change::Window(
                     w.id,
                     WindowChange::Drop(dock.unwrap_or(Dock::Float)),
                 ));
-                viewer.actions.push(ViewerAction::SaveLayout);
+                viewer.actions.push(Change::SaveLayout);
             }
         });
 }
@@ -268,10 +268,10 @@ fn resize_grip(ctx: &egui::Context, ink: &Ink, w: WindowFrame, viewer: &mut View
             {
                 viewer
                     .actions
-                    .push(ViewerAction::Window(w.id, WindowChange::Resize(p)));
+                    .push(Change::Window(w.id, WindowChange::Resize([p.x, p.y])));
             }
             if response.drag_stopped() {
-                viewer.actions.push(ViewerAction::SaveLayout);
+                viewer.actions.push(Change::SaveLayout);
             }
         });
 }

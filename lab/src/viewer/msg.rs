@@ -1,7 +1,6 @@
 //! What changes the viewer's model (model.rs): a message, from a source, through `update` (model/update.rs), the
 //! one place the model is written.
 
-use crate::ui::ViewerAction;
 use crate::view::ViewId;
 
 /// A change of the model, and who asked for it.
@@ -52,23 +51,69 @@ pub(crate) struct GestureId(pub u64);
 
 /// What a message changes. Each variant does exactly what the code it replaces did.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) enum Change {
-    /// A viewer action: the dock's, the panels', the keys', the pointer's.
-    Action(ViewerAction),
-    /// The second half of `ViewerAction::SelectDemo`, once the features have seen the change of demonstration
+pub enum Change {
+    SelectDemo(crate::shot::DemoId),
+    /// Play or pause; in a demonstration, play or stop its animation.
+    TogglePlay,
+    Step,
+    /// Everything back to the demonstration's start, camera included.
+    Reset,
+    ToggleTimeline,
+    SetParam(&'static str, f32),
+    SetCamera(crate::camera::OrbitCamera),
+    SetHighlight(Vec<String>),
+    SetPanel(crate::shot::PanelMode),
+    /// The dock's values back to the demonstration's defaults.
+    ResetParameters,
+    SelectTab(crate::ui::DockTab),
+    /// Move the timeline to this share of its length.
+    Seek(f32),
+    /// Close the viewer and return to the homepage.
+    Home,
+    /// The narration's volume; `true` when the change is finished (src/volume.rs).
+    SetNarration(crate::volume::Volume, bool),
+    /// The timeline's and the narration's speed (one of `SPEEDS`).
+    SetSpeed(f32),
+    /// A window moved, docked, resized, collapsed, opened or closed (src/ui/windows.rs).
+    Window(crate::ui::windows::WindowId, crate::ui::WindowChange),
+    /// A window's drag ended: the layout is written to the settings.
+    SaveLayout,
+    /// The whole layout back to its defaults (and written).
+    ResetLayout,
+    /// Look through the free camera, or the main camera again (src/camera.rs `FreeCamera`).
+    ToggleFreeCamera,
+    /// Select an entity in the Scene window (src/entity.rs `Entity::id`), or nothing.
+    Select(Option<String>),
+    /// What the selected entity's gizmo does (src/gizmo.rs).
+    SetGizmo(crate::gizmo::Mode),
+    /// The question the viewer asked before an action that discards what a feature holds unsaved (`Confirm`)
+    /// answered: true does the action, false drops it.
+    Confirm(bool),
+    /// Open or close the help card: what the viewer's context accepts (src/bindings.rs).
+    ToggleHelp,
+    /// A task's layout (src/ui/windows.rs `Preset`), or the user's own again (none).
+    LayoutPreset(Option<crate::ui::windows::Preset>),
+    /// The second half of `Change::SelectDemo`, once the features have seen the change of demonstration
     /// (`After::DemoSelected`): the clock back to the start, paused, out of the timeline, the tab's panel shown.
     SettleDemo,
     /// Skip a timeline this many seconds back or forward (Left and Right); presses in a row add up in the notice.
     Skip(i64),
     /// The clock moved on: a playing timeline to frame `to` (its end pauses it), or a playing demonstration's
     /// time by `dt` seconds.
-    Advance { to: u64, dt: f32 },
+    Advance {
+        to: u64,
+        dt: f32,
+    },
     /// The intro cut where it is, its camera kept (`camera`: where it had got to).
-    EndIntro { camera: crate::camera::OrbitCamera },
+    EndIntro {
+        camera: crate::camera::OrbitCamera,
+    },
     /// The view the dock and the keyboard act on.
     SetFocus(ViewId),
     /// Play the timeline (into timeline mode first), from `from` seconds if given.
-    PlayTimeline { from: Option<f32> },
+    PlayTimeline {
+        from: Option<f32>,
+    },
     /// Pause the timeline where it is (nothing when it is paused already).
     PauseTimeline,
     /// The camera of a view moved by the pointer (a drag, the wheel, the fly keys), to `camera`. A playing
@@ -95,7 +140,10 @@ pub(crate) enum Change {
     Inspect(Option<String>),
     /// Set a value of the live state as its dock slider does, whatever view is focused: an animation that drives
     /// it stops; the values linked to it, and the free camera the user placed, follow.
-    SetLiveValue { key: String, value: f32 },
+    SetLiveValue {
+        key: String,
+        value: f32,
+    },
     /// Place the main camera as the dock's camera sliders do: the main view focused, then `SetCamera` (which a
     /// playing timeline ignores; the focus moves anyway).
     PlaceMainCamera(crate::camera::OrbitCamera),
@@ -117,7 +165,7 @@ pub(crate) enum Change {
 
 /// Whose camera the pointer moves.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum CameraTarget {
+pub enum CameraTarget {
     /// The free camera, on its view (the user's from then on).
     Free,
     /// The own camera of the view stacked over the main one by this name (src/view.rs).
@@ -162,6 +210,6 @@ pub(crate) enum After {
         old_defaults: Box<crate::shot::ShotState>,
         defaults: Box<crate::shot::ShotState>,
     },
-    /// An action asked while a follow-up was waiting: it runs after it, in the order it was asked.
-    Action(ViewerAction),
+    /// A change asked while a follow-up was waiting: it runs after it, in the order it was asked.
+    Then(Change),
 }

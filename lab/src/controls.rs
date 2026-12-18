@@ -1,7 +1,7 @@
 //! The interactive viewer's dock, the Controls window (src/ui/windows.rs): the tabs (the viewer's
 //! features', src/feature/), the "Reset parameters" and "Free camera" buttons, and the shown tab's
 //! groups: the sliders for what the current demonstration shows, its pseudo-code, its engine source.
-//! Every control sends a `ViewerAction`; the viewer applies it to its
+//! Every control sends a `Change`; the viewer applies it to its
 //! `ShotState`, so the sliders always show the state that is rendered. The recorder never draws the dock.
 //!
 //! `Dock` is the kit an investigation builds its Sliders tab from
@@ -13,8 +13,9 @@ use crate::i18n::{args, tr, tr_with};
 use crate::investigation;
 use crate::palette;
 use crate::shot::ShotState;
-use crate::ui::{self, DockTab, Ink, UiInput, ViewerAction, ViewerChrome};
+use crate::ui::{self, DockTab, Ink, UiInput, ViewerChrome};
 use crate::values::{self, Entry, Reflect, Type, Value};
+use crate::viewer::Change;
 use egui::{Color32, FontId, Rect, RichText, Stroke, Ui, pos2, vec2};
 use std::ops::RangeInclusive;
 
@@ -34,7 +35,7 @@ pub struct Dock<'a> {
     playing: bool,
     /// Parameters the demonstration's animation drives.
     animated: Vec<String>,
-    pub actions: Vec<ViewerAction>,
+    pub actions: Vec<Change>,
     /// Named widget rectangles, for the autotests.
     pub widgets: Vec<(String, Rect)>,
     /// The demonstration's defaults, when a tab's rows mark each changed value
@@ -176,7 +177,7 @@ impl<'a> Dock<'a> {
             confirm: viewer
                 .confirm
                 .clone()
-                .filter(|c| c.action == ViewerAction::ResetParameters),
+                .filter(|c| c.action == Change::ResetParameters),
         }
     }
 }
@@ -189,7 +190,7 @@ impl Dock<'_> {
                 .selectable_label(tab == value, RichText::new(label).strong())
                 .clicked()
             {
-                self.actions.push(ViewerAction::SelectTab(value));
+                self.actions.push(Change::SelectTab(value));
             }
         }
     }
@@ -203,7 +204,7 @@ impl Dock<'_> {
             .on_hover_text(tr("controls-free_camera_hint"))
             .clicked()
         {
-            self.actions.push(ViewerAction::ToggleFreeCamera);
+            self.actions.push(Change::ToggleFreeCamera);
         }
         // Resetting would discard unsaved work: the question stands where the button was.
         if let Some(confirm) = &self.confirm {
@@ -215,7 +216,7 @@ impl Dock<'_> {
             .on_hover_text(tr("controls-reset_parameters_hint"))
             .clicked()
         {
-            self.actions.push(ViewerAction::ResetParameters);
+            self.actions.push(Change::ResetParameters);
         }
     }
 
@@ -312,8 +313,7 @@ impl Dock<'_> {
             }
         }
         if let Some(i) = picked {
-            self.actions
-                .push(ViewerAction::SetParam(entry.key, i as f32));
+            self.actions.push(Change::SetParam(entry.key, i as f32));
         }
     }
 
@@ -365,7 +365,7 @@ impl Dock<'_> {
                 self.describe(label, entry);
                 let mut on = current > 0.5;
                 if ui.checkbox(&mut on, "").changed() {
-                    self.actions.push(ViewerAction::SetParam(
+                    self.actions.push(Change::SetParam(
                         channel,
                         if on {
                             1.0
@@ -409,9 +409,9 @@ impl Dock<'_> {
                 if camera {
                     let mut c = self.state.camera;
                     c.set(channel, Value::F32(v));
-                    self.actions.push(ViewerAction::SetCamera(c));
+                    self.actions.push(Change::SetCamera(c));
                 } else {
-                    self.actions.push(ViewerAction::SetParam(channel, v));
+                    self.actions.push(Change::SetParam(channel, v));
                 }
             }
         }
@@ -453,7 +453,7 @@ impl Dock<'_> {
             .inner;
         self.widgets.push((param.to_string(), r.rect));
         if r.changed() {
-            self.actions.push(ViewerAction::SetParam(
+            self.actions.push(Change::SetParam(
                 param,
                 if on {
                     1.0
@@ -560,7 +560,7 @@ impl Dock<'_> {
     /// A grid row with a slider for the parameter `param`.
     pub fn slider(&mut self, ui: &mut Ui, param: &'static str, row: SliderRow) {
         if let Some(v) = self.number(ui, param, row, self.state.p(param)) {
-            self.actions.push(ViewerAction::SetParam(param, v));
+            self.actions.push(Change::SetParam(param, v));
         }
     }
 }
@@ -629,9 +629,9 @@ impl Dock<'_> {
         {
             let mut camera = self.state.camera;
             camera.set(key, value);
-            ViewerAction::SetCamera(camera)
+            Change::SetCamera(camera)
         } else {
-            ViewerAction::SetParam(key, value.f32())
+            Change::SetParam(key, value.f32())
         };
         self.actions.push(action);
     }

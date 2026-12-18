@@ -6,6 +6,7 @@
 use super::*;
 use crate::entity::{self, Entity, EntityKind};
 use crate::gizmo::{self, Handle, Mode};
+use crate::viewer::Change;
 use egui::RichText;
 use windows::WindowId;
 
@@ -162,7 +163,7 @@ fn gizmo_modes(
     ui: &mut egui::Ui,
     selected: Option<&entity::Entity>,
     mode: Mode,
-    actions: &mut Vec<ViewerAction>,
+    actions: &mut Vec<Change>,
 ) {
     let can = |m: Mode| m == Mode::Move || selected.is_some_and(|e| e.yaw.is_some());
     for (m, label) in [
@@ -177,7 +178,7 @@ fn gizmo_modes(
         };
         let r = ui.add_enabled(can(m), egui::Button::selectable(shown == m, label));
         if r.on_hover_text(tr("outliner-gizmo_hint")).clicked() {
-            actions.push(ViewerAction::SetGizmo(m));
+            actions.push(Change::SetGizmo(m));
         }
     }
 }
@@ -189,7 +190,7 @@ fn entity_list(
     (entities, selected): (&[entity::Entity], Option<&entity::Entity>),
     list_height: f32,
     widgets: &mut Vec<(String, Rect)>,
-    actions: &mut Vec<ViewerAction>,
+    actions: &mut Vec<Change>,
 ) {
     egui::ScrollArea::vertical()
         .id_salt("viewer-scene-list")
@@ -223,7 +224,7 @@ fn entity_list(
                     );
                     widgets.push((format!("entity:{}", e.id), row.rect));
                     if row.clicked() {
-                        actions.push(ViewerAction::Select((!on).then(|| e.id.clone())));
+                        actions.push(Change::Select((!on).then(|| e.id.clone())));
                     }
                 }
             });
@@ -236,7 +237,7 @@ fn entity_header(
     ui: &mut egui::Ui,
     e: &entity::Entity,
     camera: crate::camera::OrbitCamera,
-    actions: &mut Vec<ViewerAction>,
+    actions: &mut Vec<Change>,
 ) {
     ui.horizontal(|ui| {
         ui.label(
@@ -256,7 +257,7 @@ fn entity_header(
                         en.default
                             .map(|d| d.components()[crate::values::component(en, key)])
                     }) {
-                        actions.push(ViewerAction::SetParam(key, default));
+                        actions.push(Change::SetParam(key, default));
                     }
                 }
             }
@@ -267,7 +268,7 @@ fn entity_header(
             {
                 let mut camera = camera;
                 camera.target = e.at.to_array();
-                actions.push(ViewerAction::SetCamera(camera));
+                actions.push(Change::SetCamera(camera));
             }
         });
     });

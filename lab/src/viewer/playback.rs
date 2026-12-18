@@ -6,10 +6,7 @@ use super::*;
 impl App {
     /// Open `demo` at its defaults, paused, as its key does (`source` asking).
     pub(crate) fn select_demo(&mut self, source: Source, demo: impl Into<DemoId>) {
-        let _ = self.send(Msg::new(
-            source,
-            Change::Action(ViewerAction::SelectDemo(demo.into())),
-        ));
+        let _ = self.send(Msg::new(source, Change::SelectDemo(demo.into())));
     }
 
     /// The playing timeline's frame at `now`, from the wall clock since its anchor.

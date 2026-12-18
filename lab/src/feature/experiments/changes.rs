@@ -5,8 +5,8 @@ use crate::controls::{Dock, readout};
 use crate::i18n::{args, tr, tr_with};
 use crate::palette;
 use crate::shot::ShotState;
-use crate::ui::ViewerAction;
 use crate::values::{self, Entry};
+use crate::viewer::Change;
 use egui::{RichText, Ui};
 
 /// A value A and B set differently: its entry and channel (a vector's component), A's and B's.
@@ -109,7 +109,7 @@ pub(super) fn changed_group(d: &mut Dock, ui: &mut Ui, changed: &[(&'static Entr
         )
         .clicked()
     {
-        d.actions.push(ViewerAction::ResetParameters);
+        d.actions.push(Change::ResetParameters);
     }
 }
 

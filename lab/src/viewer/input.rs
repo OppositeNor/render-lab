@@ -8,7 +8,7 @@ impl App {
         use crate::bindings as b;
         // The help card open, Esc closes it, and F1 toggles it whatever covers the viewer.
         if code == b::HELP || (code == b::BACK && self.model.help()) {
-            self.apply(ViewerAction::ToggleHelp);
+            self.apply(Change::ToggleHelp);
             return;
         }
         // What a feature shows full screen (the DAG, the knowledge graph) takes the keys; Esc closes it.
@@ -26,7 +26,7 @@ impl App {
             .position(|k| *k == code)
             .and_then(|i| demos.get(i))
         {
-            self.apply(ViewerAction::SelectDemo(*d));
+            self.apply(Change::SelectDemo(*d));
             return;
         }
         // Flying (the right button held), the movement keys are the camera's.
@@ -34,15 +34,15 @@ impl App {
             return;
         }
         match code {
-            b::PLAY => self.apply(ViewerAction::TogglePlay),
+            b::PLAY => self.apply(Change::TogglePlay),
             b::SKIP_BACK if self.model.timeline_mode() => self.skip(-SKIP_SECONDS),
             b::SKIP_ON if self.model.timeline_mode() => self.skip(SKIP_SECONDS),
             // Shift+Right is left to the features (it nudges the experiment's wipe).
             b::STEP if self.modifiers.shift => {}
-            b::STEP | b::STEP_ALSO => self.apply(ViewerAction::Step),
-            b::RESET => self.apply(ViewerAction::Reset),
-            b::TIMELINE => self.apply(ViewerAction::ToggleTimeline),
-            b::FREE_CAMERA => self.apply(ViewerAction::ToggleFreeCamera),
+            b::STEP | b::STEP_ALSO => self.apply(Change::Step),
+            b::RESET => self.apply(Change::Reset),
+            b::TIMELINE => self.apply(Change::ToggleTimeline),
+            b::FREE_CAMERA => self.apply(Change::ToggleFreeCamera),
             b::FOCUS => self.focus_selected(),
             b::BACK => {
                 if let Some(el) = event_loop {
@@ -263,7 +263,7 @@ impl App {
         };
         let mut camera = self.model.shot().camera;
         camera.target = entity.at.to_array();
-        self.apply(ViewerAction::SetCamera(camera));
+        self.apply(Change::SetCamera(camera));
     }
 
     /// How near a gizmo's handle the pointer takes it, in viewport pixels.
