@@ -32,8 +32,7 @@ impl Msg {
 pub(crate) enum Source {
     /// The user, through the window.
     User,
-    /// An agent over remote control: its `hello` name; none for an unnamed stdio client, or where the caller is
-    /// not at hand.
+    /// An agent over remote control: its `hello` name; none for an unnamed stdio client.
     Agent(Option<String>),
     /// The viewer's clock (a playing timeline or demonstration moving on).
     Clock,

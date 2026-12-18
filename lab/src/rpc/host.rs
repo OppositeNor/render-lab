@@ -39,6 +39,8 @@ pub struct OpenRequest {
     pub width: u32,
     pub height: u32,
     pub ui_scale: f32,
+    /// Who asks: the changes it makes in a viewer already open come from it (`Source::Agent`).
+    pub(crate) source: crate::viewer::Source,
 }
 
 /// What `read` reads.

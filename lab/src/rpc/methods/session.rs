@@ -29,12 +29,14 @@ pub(super) fn open_handler(cx: &mut Ctx, params: Option<&Value>) -> Result<Reply
     let width = bounded_u32(map, "width", 64, 8192)?.unwrap_or(1600);
     let height = bounded_u32(map, "height", 64, 8192)?.unwrap_or(900);
     let ui_scale = bounded_f32(map, "uiScale", 0.4, 1.5)?.unwrap_or(crate::text::DEFAULT_UI_SCALE);
+    let source = super::demo::agent_source(cx);
     cx.host.open(OpenRequest {
         investigation,
         demo,
         width,
         height,
         ui_scale,
+        source,
     })
 }
 
