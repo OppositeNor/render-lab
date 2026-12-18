@@ -8,6 +8,7 @@ of a snapshot page spec. The Windows-only tests are skipped elsewhere, where tho
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 import tempfile
@@ -26,6 +27,59 @@ class SnapshotNames(unittest.TestCase):
         self.assertNotIn("?", stem)
         self.assertNotIn("=", stem)
         self.assertNotIn(" ", stem)
+
+
+class Discovery(unittest.TestCase):
+    def test_the_runtime_folder_follows_the_lab(self) -> None:
+        home = "/home/a"
+        self.assertEqual(
+            rpc_check.runtime_dir({"XDG_RUNTIME_DIR": "/run/user/1000", "HOME": home}, "linux", 1000),
+            Path("/run/user/1000/render-lab"),
+        )
+        self.assertEqual(
+            rpc_check.runtime_dir({"HOME": home}, "linux", 1000), Path(home) / ".cache" / "render-lab" / "run"
+        )
+        self.assertEqual(
+            rpc_check.runtime_dir({"XDG_CACHE_HOME": "/c", "HOME": home}, "linux", 1000),
+            Path("/c/render-lab/run"),
+        )
+        self.assertEqual(
+            rpc_check.runtime_dir({"TMPDIR": "/var/folders/x/T", "HOME": home}, "darwin", 501),
+            Path("/var/folders/x/T/render-lab-501"),
+        )
+        # A relative folder is not used.
+        self.assertEqual(rpc_check.runtime_dir({"XDG_RUNTIME_DIR": "run", "HOME": home}, "linux", 1), Path(home) / ".cache" / "render-lab" / "run")
+        self.assertIsNone(rpc_check.runtime_dir({}, "linux", 1))
+        self.assertEqual(
+            rpc_check.runtime_dir({"LOCALAPPDATA": r"C:\Users\a\AppData\Local"}, "win32", None),
+            Path(r"C:\Users\a\AppData\Local") / "render-lab" / "run",
+        )
+        # Without `LOCALAPPDATA`: the profile's local folder, never a temporary one.
+        self.assertEqual(
+            rpc_check.runtime_dir({"USERPROFILE": r"C:\Users\a", "TEMP": r"C:\T"}, "win32", None),
+            Path(r"C:\Users\a") / "AppData" / "Local" / "render-lab" / "run",
+        )
+        self.assertIsNone(rpc_check.runtime_dir({"TEMP": r"C:\T"}, "win32", None))
+        self.assertIsNone(rpc_check.runtime_dir({}, "win32", None))
+
+    def test_a_discovery_file_names_its_process_and_endpoint(self) -> None:
+        entry = {
+            "pid": 42,
+            "endpoint": r"\\.\pipe\render-lab-S-1-5-21-1-42",
+            "host": "headless",
+            "version": "0.1.0",
+            "protocol": "jsonrpc-2.0",
+            "root": "/lab",
+            "started": 1,
+        }
+        text = json.dumps(entry)
+        self.assertEqual(rpc_check.parse_discovery(text, 42), entry)
+        with self.assertRaises(ValueError):
+            rpc_check.parse_discovery(text, 43)
+        with self.assertRaises(ValueError):
+            rpc_check.parse_discovery(json.dumps({k: v for k, v in entry.items() if k != "endpoint"}), 42)
+        with self.assertRaises(ValueError):
+            rpc_check.parse_discovery(json.dumps(dict(entry, protocol="other")), 42)
 
 
 @unittest.skipUnless(sys.platform == "win32", "the locale-encoding bug only occurs on Windows")

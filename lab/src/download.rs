@@ -143,12 +143,8 @@ impl Download {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::piped());
-        #[cfg(windows)]
-        {
-            // No console window for curl beside the lab's (CREATE_NO_WINDOW).
-            use std::os::windows::process::CommandExt;
-            command.creation_flags(0x0800_0000);
-        }
+        // No console window for curl beside the lab's.
+        crate::platform::process::no_console(&mut command);
         match command.spawn() {
             Ok(child) => {
                 self.child = Some(child);

@@ -126,8 +126,13 @@ impl App {
                     .configure(&pending.gpu.device, &pending.config);
             }
             WindowEvent::RedrawRequested => {
+                self.poll_loading();
                 if let Err(e) = self.loading_frame() {
                     self.error = Some(e);
+                    event_loop.exit();
+                }
+                // An agent opened another investigation before this one's scene was ready.
+                if self.leaving {
                     event_loop.exit();
                 }
             }
@@ -232,7 +237,7 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::RedrawRequested => {
-                if let Err(e) = self.redraw() {
+                if let Err(e) = self.redraw_served() {
                     self.error = Some(e);
                     event_loop.exit();
                     return;

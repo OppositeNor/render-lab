@@ -142,22 +142,33 @@ jobs:
           mkdir -p out
           $lab home --snapshot out/home.png
           $lab home --snapshot out/viewer.png --page viewer
+          $lab home --snapshot out/remote.png --page viewer-remote
           $lab --package o3de_lighting selftest --report out/o3de.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: renders-windows
           path: out/
-      - name: Unit tests
-        run: cargo test --release --locked --workspace
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      # The named-pipe client and transport end to end, as the Ubuntu job's RPC step runs them. Direct3D 12 on
+      # WARP like the renders above: not yet proven, so it reports without blocking. Before `cargo test`, which
+      # can replace the lab dylib the binary links.
+      # The RPC checks' Python dependencies, which the tests below need whether the optional check runs or not.
+      - name: Python packages
+        run: pip install numpy pillow
+      - name: RPC listen check (Direct3D 12, WARP)
+        continue-on-error: true
+        timeout-minutes: 30
+        env:
+          WGPU_BACKEND: dx12
+        run: python tools/rpc_check.py --package godot_ssr --phase session --transport listen
+      - name: Unit tests
+        run: cargo test --release --locked --workspace
       # The RPC checks' tests without a GPU, here for the ones only Windows runs (its UTF-8 stream and file names).
       - name: RPC check tests
-        run: |
-          pip install numpy pillow
-          python -m unittest tools/test_rpc_check.py tools/test_rpc_properties.py
+        run: python -m unittest tools/test_rpc_check.py tools/test_rpc_properties.py
 
   render:
     name: Offscreen renders (software Vulkan)
@@ -179,6 +190,7 @@ jobs:
           $lab home --snapshot out/home.png
           $lab home --snapshot out/viewer.png --page viewer
           $lab home --autotest out/home.json
+          $lab home --snapshot out/remote.png --page viewer-remote
           $lab --package o3de_lighting selftest --report out/o3de.json
           $lab --package godot_sdfgi selftest --report out/sdfgi.json
       - uses: actions/setup-python@v5
@@ -191,13 +203,37 @@ jobs:
         timeout-minutes: 60
         run: |
           pip install numpy pillow
-          python3 tools/rpc_check.py --package godot_ssr --phase session --phase values --phase inspect --phase reload --allow-dirty
+          python3 tools/rpc_check.py --package godot_ssr --phase session --phase values --phase inspect --phase reload --phase demo --allow-dirty
+          python3 tools/rpc_check.py --package godot_ssr --phase session --transport listen
           python3 tools/rpc_properties.py --all --package godot_ssr
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: renders
           path: out/
+
+  # Remote control on the desktop lab, headless (`home --window headless`: no window, no display), driven on its
+  # endpoint (`tools/rpc_check.py --attach --headless`). Not yet proven on lavapipe: it reports, but does not block.
+  live:
+    name: Remote control of the desktop lab (headless, software Vulkan)
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install software Vulkan
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1
+      - name: Build
+        run: cargo build --release --locked
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Attach
+        timeout-minutes: 30
+        run: |
+          pip install numpy pillow
+          python3 tools/rpc_check.py --attach --headless --package godot_ssr
 
   # The frame identity check (tools/frame_identity.py, AGENTS.md): the change's base, built beside it, and the change
   # draw the same stills on lavapipe (the homepage's and the viewer's pages, every public demonstration), compared by

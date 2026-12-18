@@ -3,6 +3,9 @@
 
 use super::*;
 
+mod remote;
+pub use remote::snapshot_remote;
+
 /// The viewer offscreen, as a PNG (`home --snapshot --page viewer`): the
 /// current investigation's first demonstration with its dock, or, with
 /// `options.timeline`, the timeline playing at `options.start_frame` with its

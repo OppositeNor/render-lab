@@ -60,7 +60,12 @@ enum Command {
     /// Speak JSON-RPC 2.0 to one offscreen session over stdin/stdout: open a demonstration, set its values and
     /// camera, step frames, read images and inspected resources, query the frame graph and GPU times, reload
     /// edited content, and run experiments and self-tests as jobs (`describe` lists the methods).
-    Rpc,
+    Rpc {
+        /// Also listen on the remote endpoint, so agents of this user can connect (a discovery file says where);
+        /// they share the session with stdin, whose end still ends it.
+        #[arg(long)]
+        listen: bool,
+    },
     /// Open the homepage (the default): choose an engine and a feature.
     Home {
         #[arg(long, default_value_t = 1600)]
@@ -84,6 +89,7 @@ enum Command {
         /// viewer-layout (the viewer's windows moved, docked, and resized; the layout written beside the PNG as .toml), or
         /// viewer-scene[:<entity>][@move|rotate|scale] (the Scene window open, an entity selected, its gizmo dragged), or
         /// viewer-camera (the camera's modes driven through the input handlers and checked: orbit, pan, fly), or
+        /// viewer-remote (the viewer served to a client on the remote endpoint as a window is, its answers checked), or
         /// viewer-free[:<demo>] (the free camera on: the main camera and its view cone seen from beside it), or
         /// viewer-help[:viewport|entity|graph] (the help card open: what that context accepts), or
         /// select-knowledge (the selection page with the chosen feature's knowledge graph full screen),
@@ -93,6 +99,17 @@ enum Command {
         /// Check the homepage's controls offscreen and write a JSON report.
         #[arg(long)]
         autotest: Option<PathBuf>,
+        /// Remote control this run, whatever the settings say: on or off. With it on, agents of this user may
+        /// drive the window through its endpoint (src/remote/; `rpc_check.py --attach`). Snapshots and
+        /// autotests never listen, except the `viewer-remote` snapshot, which listens for its own check and
+        /// ignores this flag.
+        #[arg(long, value_parser = parse_on_off)]
+        remote: Option<bool>,
+        /// Where the lab draws: in a window, or headless (offscreen on a GPU of its own, no window or display
+        /// needed; nothing is shown, and agents drive it through remote control, `rpc_check.py --attach
+        /// --headless`). Snapshots and autotests draw offscreen whatever this says.
+        #[arg(long, value_enum, default_value_t = crate::window::WindowMode::Windowed)]
+        window: crate::window::WindowMode,
     },
     /// The investigation's scripted test of the viewer's controls, in a window. Only an investigation
     /// that offers one (`Investigation::viewer_test`) has it; for any other it fails before a window opens.
@@ -507,6 +524,14 @@ fn script(
 
 /// `--resolution`: a 16:9 preset by its height, or WIDTHxHEIGHT (even, for
 /// FFmpeg's yuv420p).
+fn parse_on_off(value: &str) -> Result<bool, String> {
+    match value {
+        "on" => Ok(true),
+        "off" => Ok(false),
+        _ => Err(format!("`{value}`: on or off")),
+    }
+}
+
 fn parse_listing_style(value: &str) -> Result<crate::pseudocode::Style, String> {
     crate::pseudocode::Style::from_key(value).ok_or_else(|| format!("`{value}`: text or blocks"))
 }
@@ -608,6 +633,8 @@ pub fn main(app: App) -> Result<()> {
         snapshot: None,
         page: "title".into(),
         autotest: None,
+        remote: None,
+        window: crate::window::WindowMode::Windowed,
     });
     // Lamlet runs before an investigation is chosen, unless one is given for its natives to check against.
     let command = match command {
@@ -619,9 +646,10 @@ pub fn main(app: App) -> Result<()> {
             return Ok(());
         }
         // The session chooses its investigation at `open`; nothing is selected before the client asks.
-        Command::Rpc => {
+        Command::Rpc { listen } => {
             return crate::rpc::run(crate::rpc::Options {
                 default_package: cli.package,
+                listen,
             });
         }
         // The package reports and the cook need no investigation: they list what waits or is refused when none can run.
@@ -639,7 +667,7 @@ impl Command {
     fn draws(&self) -> bool {
         matches!(
             self,
-            Command::Rpc
+            Command::Rpc { .. }
                 | Command::Home { .. }
                 | Command::ViewerAutotest { .. }
                 | Command::Render { .. }

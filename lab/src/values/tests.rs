@@ -108,7 +108,12 @@ fn camel_case_and_defaults() {
 
 /// An investigation whose demonstrations declare `Probe`'s values and one
 /// plain parameter (`exposure`); the shot tests run with it current.
-struct Test;
+pub(crate) struct Test;
+
+/// The test investigation, for other modules' tests: no packages are loaded in the library's unit tests.
+pub(crate) fn test_investigation() -> &'static dyn crate::investigation::Investigation {
+    &Test
+}
 
 /// A choice, as an investigation declares one.
 #[derive(Clone, Copy, Debug, PartialEq, lab::Choice, serde::Serialize, serde::Deserialize)]

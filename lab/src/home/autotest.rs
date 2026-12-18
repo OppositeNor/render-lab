@@ -147,6 +147,22 @@ impl Autotest<'_> {
             self.has("return") && !self.has("save") && !self.has("restore:language"),
             String::new(),
         );
+        self.click("category:agents");
+        self.click("option:remote");
+        self.check(
+            "unticking Remote Control marks it with its Restore, without changing the lab yet",
+            !self.home.settings.pending.remote
+                && self.home.applied.remote
+                && self.has("restore:remote"),
+            format!("pending {:?}", self.home.settings.pending),
+        );
+        self.click("restore:remote");
+        self.check(
+            "its Restore puts the default (on) back",
+            self.home.settings.pending.remote && self.has("return") && !self.has("save"),
+            format!("pending {:?}", self.home.settings.pending),
+        );
+        self.click("category:interface");
         self.click("category:render");
         self.check(
             "the Render tab shows Full Screen",

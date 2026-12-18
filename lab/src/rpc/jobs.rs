@@ -3,7 +3,9 @@
 //! process. Each child's lines become `job.progress` notifications; its exit and the files it wrote become the
 //! job's result.
 
+use super::hub::ConnId;
 use super::protocol;
+use crate::platform::process::{Tree, exited};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -52,6 +54,8 @@ pub struct Status {
     pub error: Option<String>,
     pub out: PathBuf,
     pub report: Option<PathBuf>,
+    /// The connection that started it, which its notifications go to.
+    pub owner: Option<ConnId>,
 }
 
 impl Status {
@@ -95,57 +99,7 @@ impl Status {
             error: self.error.clone(),
             out: self.out.clone(),
             report: self.report.clone(),
-        }
-    }
-}
-
-/// The child's process tree: its group on Unix; on Windows a job object with kill-on-close, so grandchildren end
-/// with it too. `attach` after spawn can miss a grandchild started in the first instant; the CLI's jobs start
-/// their own work after parsing their arguments.
-struct Tree {
-    #[cfg(windows)]
-    job: Option<windows_sys::Win32::Foundation::HANDLE>,
-}
-
-impl Tree {
-    fn attach(child: &Child) -> Tree {
-        #[cfg(unix)]
-        {
-            let _ = child;
-            Tree {}
-        }
-        #[cfg(windows)]
-        {
-            Tree {
-                job: attach_job(child),
-            }
-        }
-    }
-
-    /// Ends the child and what it started, and reaps it.
-    fn kill(&self, child: &mut Child) {
-        #[cfg(unix)]
-        {
-            let _ = unsafe { libc::killpg(child.id() as i32, libc::SIGKILL) };
-        }
-        #[cfg(windows)]
-        if let Some(job) = self.job {
-            let _ = unsafe { windows_sys::Win32::System::JobObjects::TerminateJobObject(job, 1) };
-        }
-        let _ = child.kill();
-        let _ = child.wait();
-    }
-}
-
-// The job object handle is used from the job's own thread (and only there), like the child it ends.
-#[cfg(windows)]
-unsafe impl Send for Tree {}
-
-#[cfg(windows)]
-impl Drop for Tree {
-    fn drop(&mut self) {
-        if let Some(job) = self.job.take() {
-            let _ = unsafe { windows_sys::Win32::Foundation::CloseHandle(job) };
+            owner: self.owner,
         }
     }
 }
@@ -174,40 +128,10 @@ impl Drop for Running {
     }
 }
 
-#[cfg(windows)]
-fn attach_job(child: &Child) -> Option<windows_sys::Win32::Foundation::HANDLE> {
-    use std::os::windows::io::AsRawHandle;
-    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
-    use windows_sys::Win32::System::JobObjects::{
-        AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
-        SetInformationJobObject,
-    };
-    // SAFETY: an unnamed job, and the structures below are fully initialized for the class asked for.
-    unsafe {
-        let job: HANDLE = CreateJobObjectW(std::ptr::null(), std::ptr::null());
-        if job.is_null() {
-            return None;
-        }
-        let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
-        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-        let set = SetInformationJobObject(
-            job,
-            JobObjectExtendedLimitInformation,
-            std::ptr::addr_of!(limits).cast(),
-            std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
-        );
-        if set == 0 || AssignProcessToJobObject(job, child.as_raw_handle() as HANDLE) == 0 {
-            let _ = CloseHandle(job);
-            return None;
-        }
-        Some(job)
-    }
-}
-
 /// Everything a job's thread and the command loop share.
 type Shared = Arc<Mutex<Status>>;
-type Notes = Arc<Mutex<Vec<String>>>;
+/// Notification lines, each with the connection it goes to (`None`: every connection).
+type Notes = Arc<Mutex<Vec<(Option<ConnId>, String)>>>;
 
 /// The running and finished jobs.
 #[derive(Default)]
@@ -231,18 +155,19 @@ impl Jobs {
     }
 
     /// The notification lines the jobs produced since the last call.
-    pub fn drain_notifications(&mut self) -> Vec<String> {
+    pub fn drain_notifications(&mut self) -> Vec<(Option<ConnId>, String)> {
         std::mem::take(&mut *self.notes.lock().unwrap_or_else(|e| e.into_inner()))
     }
 
-    /// Starts `kind` as a child process with `args`, writing into `out` and (a self-test) `report`; returns its
-    /// id.
+    /// Starts `kind` as a child process with `args`, writing into `out` and (a self-test) `report`, for the
+    /// connection `owner`; returns its id.
     pub fn start(
         &mut self,
         kind: &'static str,
         args: Vec<String>,
         out: PathBuf,
         report: Option<PathBuf>,
+        owner: Option<ConnId>,
     ) -> Result<u64, String> {
         self.prune();
         self.next += 1;
@@ -270,22 +195,9 @@ impl Jobs {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        // Its own process group (Unix), or windowless (Windows, through a job object below), so cancelling stops
-        // what it starts too.
-        #[cfg(unix)]
-        {
-            use std::os::unix::process::CommandExt;
-            command.process_group(0);
-        }
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            command.creation_flags(0x0800_0000);
-        }
-        let mut child = command
-            .spawn()
-            .map_err(|e| format!("start {}: {e}", program.display()))?;
-        let tree = Tree::attach(&child);
+        // A tree of its own (`platform::process`), so cancelling stops what it starts too.
+        let (mut child, tree) =
+            Tree::spawn(&mut command).map_err(|e| format!("start {}: {e}", program.display()))?;
         let stdout = child.stdout.take().expect("a piped stdout");
         let stderr = child.stderr.take().expect("a piped stderr");
         let mut running = Running {
@@ -307,6 +219,7 @@ impl Jobs {
             error: None,
             out,
             report,
+            owner,
         }));
         let job = status.clone();
         let notes = self.notes.clone();
@@ -358,14 +271,22 @@ impl Jobs {
         }
     }
 
-    /// One job's status.
-    pub fn status(&self, id: u64) -> Option<Status> {
-        self.jobs.get(&id).map(|job| lock(job).copy())
+    /// The job `id`, if `conn` started it: another connection's jobs are not its own to see or stop (with
+    /// `rpc --listen`, stdin's and each endpoint client's are apart).
+    fn owned(&self, id: u64, conn: ConnId) -> Option<&Shared> {
+        self.jobs
+            .get(&id)
+            .filter(|job| lock(job).owner.is_none_or(|owner| owner == conn))
     }
 
-    /// Asks a running job to stop; `true` if it was running.
-    pub fn cancel(&self, id: u64) -> bool {
-        let Some(job) = self.jobs.get(&id) else {
+    /// One job's status, to the connection that started it.
+    pub fn status(&self, id: u64, conn: ConnId) -> Option<Status> {
+        self.owned(id, conn).map(|job| lock(job).copy())
+    }
+
+    /// Asks a running job `conn` started to stop; `true` if it was running.
+    pub fn cancel(&self, id: u64, conn: ConnId) -> bool {
+        let Some(job) = self.owned(id, conn) else {
             return false;
         };
         let mut status = lock(job);
@@ -376,6 +297,17 @@ impl Jobs {
         }
         status.cancelling = true;
         true
+    }
+
+    /// `conn` left: the jobs it started and that still run are asked to stop, as no one else may follow or stop
+    /// them. It does not wait for them.
+    pub fn connection_left(&self, conn: ConnId) {
+        for job in self.jobs.values() {
+            let mut status = lock(job);
+            if status.owner == Some(conn) && status.state == State::Running && !status.exited {
+                status.cancelling = true;
+            }
+        }
     }
 
     /// Stops every job and waits for its thread (the client closed stdin).
@@ -423,13 +355,15 @@ fn read_lines(
                         status.lines.pop_front();
                     }
                     status.lines.push_back(line.clone());
+                    let owner = status.owner;
                     drop(status);
-                    notes.lock().unwrap_or_else(|e| e.into_inner()).push(
+                    notes.lock().unwrap_or_else(|e| e.into_inner()).push((
+                        owner,
                         protocol::notification_line(
                             "job.progress",
                             &json!({"job": id, "kind": kind, "stream": stream, "line": line}),
                         ),
-                    );
+                    ));
                 }
             }
         }
@@ -468,27 +402,6 @@ fn wait(running: &mut Running, job: &Shared) {
         }
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
-}
-
-/// Whether the child has exited, leaving it unreaped (Unix), so its pid, and so its process group's id, stays its
-/// own until `Running::end` has killed the group.
-#[cfg(unix)]
-fn exited(child: &mut Child) -> std::io::Result<bool> {
-    // SAFETY: a zeroed siginfo_t is valid; waitid fills it, and leaves si_pid 0 while the child still runs.
-    unsafe {
-        let mut info: libc::siginfo_t = std::mem::zeroed();
-        let flags = libc::WEXITED | libc::WNOHANG | libc::WNOWAIT;
-        if libc::waitid(libc::P_PID, child.id() as libc::id_t, &mut info, flags) != 0 {
-            return Err(std::io::Error::last_os_error());
-        }
-        Ok(info.si_pid() != 0)
-    }
-}
-
-/// Whether the child has exited (Windows: the job object, not a pid, names its tree).
-#[cfg(windows)]
-fn exited(child: &mut Child) -> std::io::Result<bool> {
-    child.try_wait().map(|status| status.is_some())
 }
 
 /// The child's last words: its state, and the files it wrote (the self-test's report, the experiment's results).
@@ -532,8 +445,12 @@ fn finish(job: &Shared, kind: &str, notes: &Notes) {
             "durationMs": status.duration_ms(),
         }),
     );
+    let owner = status.owner;
     drop(status);
-    notes.lock().unwrap_or_else(|e| e.into_inner()).push(note);
+    notes
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .push((owner, note));
 }
 
 /// An experiment's results, as `job.status` reports them: its manifest and summary, when the run wrote them.
@@ -548,4 +465,46 @@ fn load_experiment(out: &Path) -> Value {
 /// A JSON file the job wrote, if it did (`start` removed any earlier one).
 fn read_json(path: &Path) -> Option<Value> {
     serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A running job of `owner`'s, without a child.
+    fn running(id: u64, owner: ConnId) -> Shared {
+        Arc::new(Mutex::new(Status {
+            id,
+            kind: "selftest",
+            state: State::Running,
+            started: Instant::now(),
+            finished: None,
+            cancelling: false,
+            exited: false,
+            exit: None,
+            lines: VecDeque::new(),
+            result: None,
+            error: None,
+            out: PathBuf::new(),
+            report: None,
+            owner: Some(owner),
+        }))
+    }
+
+    #[test]
+    fn a_job_is_its_connections_and_ends_when_it_leaves() {
+        let (mine, theirs) = (ConnId(1), ConnId(2));
+        let mut jobs = Jobs::new();
+        jobs.jobs.insert(1, running(1, mine));
+        jobs.jobs.insert(2, running(2, theirs));
+        // Another connection neither sees nor stops it.
+        assert!(jobs.status(1, theirs).is_none());
+        assert!(!jobs.cancel(1, theirs));
+        assert!(jobs.status(1, mine).is_some());
+        // Its connection leaving asks it to stop; the other connection's job runs on.
+        jobs.connection_left(mine);
+        assert!(lock(&jobs.jobs[&1]).cancelling);
+        assert!(!lock(&jobs.jobs[&2]).cancelling);
+        assert!(jobs.cancel(2, theirs));
+    }
 }

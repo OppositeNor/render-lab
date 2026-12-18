@@ -74,7 +74,8 @@ impl App {
                     self.stop_audio();
                     self.playing = false;
                     self.timeline_mode = !self.timeline_mode;
-                    self.free_view = None;
+                    self.free_view = Self::PLACED_AFTER_TOGGLE;
+                    self.timeline_toggles += 1;
                     if self.timeline_mode {
                         self.take_timeline_shot();
                     }

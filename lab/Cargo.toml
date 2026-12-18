@@ -61,18 +61,25 @@ fluent-syntax = "=0.12.0"
 lamlet = { git = "https://github.com/lamlet/lamlet", tag = "v0.4.0" }
 lamlet-doc = { git = "https://github.com/lamlet/lamlet", tag = "v0.4.0" }
 lamlet-present = { git = "https://github.com/lamlet/lamlet-present", tag = "v0.3.0" }
+# Local sockets and named pipes for the remote endpoint (src/platform/endpoint), its synchronous API only (no
+# tokio). 0BSD or Apache-2.0, taken as 0BSD (THIRD_PARTY.md). Vendored.
+interprocess = { version = "2.4", default-features = false }
 
 [target.'cfg(unix)'.dependencies]
-# The local time, for screenshots' names (src/readback.rs). Already vendored.
+# The platform layer on Unix (src/platform/): the local time, the file lock, process groups. Already vendored.
 libc = "0.2"
 
 # The GPU APIs besides Vulkan that wgpu may choose on each platform (src/gpu.rs): Direct3D 12 on Windows, Metal on
 # macOS. Cargo adds these features to the wgpu above.
 [target.'cfg(windows)'.dependencies]
 wgpu = { version = "=30.0.1", default-features = false, features = ["dx12"] }
-# The audio player's process tree (src/audio/process.rs): a job object with kill-on-close, and the windowless
-# suspended CreateProcessW that puts a wrapper's own child in it. Already vendored.
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }
+# The platform layer on Windows (src/platform/): process trees in kill-on-close job objects (the child joins while
+# suspended, resumed through a thread snapshot), the file lock, and the remote endpoint's pipe: its user's SID, the
+# peer's token, cancelling and disconnecting it. Already vendored.
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_ToolHelp", "Win32_System_IO", "Win32_System_JobObjects", "Win32_System_Pipes", "Win32_System_Threading"] }
+# The pipe's security descriptor as a wide string (src/platform/endpoint/windows.rs); interprocess's own
+# dependency on Windows. Vendored.
+widestring = "1"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 wgpu = { version = "=30.0.1", default-features = false, features = ["metal"] }

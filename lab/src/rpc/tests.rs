@@ -1,10 +1,18 @@
 //! The protocol, the method table, and the transport, without a GPU.
 
+use super::host::{Host, HostKind, OpenRequest, ReadRequest};
+use super::hub::{ConnId, Dispatch, Hub, Pending, Reply, STDIO};
 use super::methods;
 use super::protocol::{self, RpcError, code};
-use super::server::{Backend, serve};
+use super::server::serve;
+use crate::viewer::App;
+use crate::viewer::session::SessionError;
 use serde_json::{Value, json};
-use std::io::Cursor;
+use std::collections::BTreeSet;
+use std::io::{Cursor, Read, Write};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 #[test]
 fn parses_a_request_and_keeps_its_id() {
@@ -64,7 +72,7 @@ fn a_method_with_no_parameters_takes_an_empty_object() {
 
 #[test]
 fn describe_lists_every_method_with_a_schema() {
-    let describe = methods::describe_value();
+    let describe = methods::describe_value(&FakeHost::default());
     let listed = describe["methods"].as_array().expect("methods");
     assert_eq!(listed.len(), methods::METHODS.len());
     let mut names = Vec::new();
@@ -95,24 +103,95 @@ fn describe_lists_every_method_with_a_schema() {
 
 #[test]
 fn describe_has_the_codes_and_the_protocol() {
-    let describe = methods::describe_value();
+    let describe = methods::describe_value(&FakeHost::default());
     assert_eq!(describe["protocol"], "jsonrpc-2.0");
     let errors = describe["errors"].as_array().expect("errors");
     assert!(errors.iter().any(|e| e["code"] == code::APP_UNKNOWN_VALUE));
     assert!(errors.iter().any(|e| e["code"] == code::PARSE));
 }
 
-/// A backend that answers a few synthetic methods, queues one notification, and panics on demand.
+/// A host with no viewer: it counts frames, and finishes the work it was given a token for when told to.
 #[derive(Default)]
-struct Mock {
-    notes: Vec<String>,
-    shut_down: bool,
+struct FakeHost {
+    frames: u64,
+    ready: BTreeSet<u64>,
+    forgotten: Vec<u64>,
+    shut_down: Arc<AtomicBool>,
 }
 
-impl Backend for Mock {
-    fn call(&mut self, method: &str, params: Option<&Value>) -> Result<Value, RpcError> {
+impl Host for FakeHost {
+    fn kind(&self) -> HostKind {
+        HostKind::Headless
+    }
+    fn unavailable(&self, method: &str) -> Option<&'static str> {
+        (method == "selftest").then_some("is not offered by this fake")
+    }
+    fn investigation(&self) -> Option<&'static dyn crate::investigation::Investigation> {
+        None
+    }
+    fn package(&self) -> Option<&'static str> {
+        None
+    }
+    fn frame_count(&self) -> u64 {
+        self.frames
+    }
+    fn app(&mut self) -> Result<&mut App, SessionError> {
+        Err(SessionError::NotOpen)
+    }
+    fn open(&mut self, _: OpenRequest) -> Result<Reply, RpcError> {
+        Err(RpcError::internal("no"))
+    }
+    fn step(&mut self, frames: u32) -> Result<Reply, RpcError> {
+        Ok(Reply::Later(Pending::Frames {
+            until: self.frames + u64::from(frames),
+            result: json!({"rendered": frames}),
+        }))
+    }
+    fn wait_frames(&mut self, frames: u32, result: Value) -> Result<Reply, RpcError> {
+        Ok(Reply::Later(Pending::Frames {
+            until: self.frames + u64::from(frames),
+            result,
+        }))
+    }
+    fn read(&mut self, _: ReadRequest) -> Result<Reply, RpcError> {
+        Err(RpcError::internal("no"))
+    }
+    fn reload(&mut self) -> Result<Reply, RpcError> {
+        Err(RpcError::internal("no"))
+    }
+    fn complete(&mut self, token: u64) -> Option<Result<Value, RpcError>> {
+        self.ready
+            .remove(&token)
+            .then(|| Ok(json!({"token": token})))
+    }
+    fn forget(&mut self, token: u64) {
+        self.forgotten.push(token);
+    }
+    fn shutdown(&mut self) {
+        self.shut_down.store(true, Ordering::SeqCst);
+    }
+}
+
+/// A dispatcher of a few synthetic methods: it echoes, fails, panics, queues notifications (to the caller, or to
+/// everyone), waits for the host, and spends time.
+#[derive(Default)]
+struct Mock {
+    notes: Vec<(Option<ConnId>, String)>,
+    shut_down: Arc<AtomicBool>,
+    refused: Vec<ConnId>,
+}
+
+impl Dispatch for Mock {
+    fn call(
+        &mut self,
+        host: &mut dyn Host,
+        conn: ConnId,
+        method: &str,
+        params: Option<&Value>,
+    ) -> Result<Reply, RpcError> {
+        let note = |text: &str| protocol::notification_line("job.progress", &json!({"line": text}));
         match method {
-            "echo" => Ok(params.cloned().unwrap_or(Value::Null)),
+            "echo" => Ok(Reply::Now(params.cloned().unwrap_or(Value::Null))),
             "fail" => Err(RpcError::app(
                 code::APP_UNKNOWN_VALUE,
                 "unknown-value",
@@ -120,24 +199,83 @@ impl Backend for Mock {
                 json!({"key": "x"}),
             )),
             "note" => {
-                self.notes.push(protocol::notification_line(
-                    "job.progress",
-                    &json!({"job": 1, "line": "working"}),
-                ));
-                Ok(Value::Null)
+                self.notes.push((Some(conn), note("working")));
+                Ok(Reply::Now(Value::Null))
+            }
+            "broadcast" => {
+                self.notes.push((None, note("everyone")));
+                Ok(Reply::Now(Value::Null))
+            }
+            "later" => {
+                let token = params.and_then(|p| p["token"].as_u64()).unwrap_or(1);
+                Ok(Reply::Later(Pending::Host { token }))
+            }
+            "step" => host.step(2),
+            "slow" => {
+                std::thread::sleep(Duration::from_millis(30));
+                Ok(Reply::Now(json!("slow")))
             }
             "boom" => panic!("a broken method"),
+            "refuse" => {
+                self.refused.push(conn);
+                Err(RpcError::app(
+                    code::APP_NAME_TAKEN,
+                    "name-taken",
+                    "taken",
+                    json!({}),
+                ))
+            }
             _ => Err(RpcError::method_not_found(method)),
         }
     }
 
-    fn drain_notifications(&mut self) -> Vec<String> {
+    fn drain_notifications(&mut self) -> Vec<(Option<ConnId>, String)> {
         std::mem::take(&mut self.notes)
     }
 
-    fn shutdown(&mut self) {
-        self.shut_down = true;
+    fn drain_closing(&mut self) -> Vec<ConnId> {
+        std::mem::take(&mut self.refused)
     }
+
+    fn shutdown(&mut self) {
+        self.shut_down.store(true, Ordering::SeqCst);
+    }
+}
+
+fn request(id: u64, method: &str) -> String {
+    json!({"jsonrpc": "2.0", "id": id, "method": method}).to_string()
+}
+
+/// A writer the test reads after `serve` returns, since `serve` moves its writer into the stdout thread.
+#[derive(Clone, Default)]
+struct SharedOutput(Arc<Mutex<Vec<u8>>>);
+
+impl Write for SharedOutput {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl SharedOutput {
+    fn text(&self) -> String {
+        String::from_utf8(self.0.lock().unwrap_or_else(|e| e.into_inner()).clone()).expect("UTF-8")
+    }
+}
+
+/// The hub's lines, parsed, by connection.
+fn lines_by_conn(hub: &mut Hub) -> Vec<(ConnId, Value)> {
+    hub.take_out()
+        .into_iter()
+        .map(|(conn, line)| (conn, serde_json::from_str(&line).unwrap()))
+        .collect()
 }
 
 #[test]
@@ -157,14 +295,16 @@ fn the_loop_answers_requests_and_ignores_notifications() {
         r#"{"jsonrpc":"2.0","id":5,"method":"no.such.method"}"#,
         "\n",
     );
-    let mut output = Vec::new();
+    let output = SharedOutput::default();
     serve(
         Cursor::new(input.as_bytes().to_vec()),
-        &mut output,
+        output.clone(),
         Mock::default(),
+        FakeHost::default(),
+        |_| Ok(None),
     )
     .expect("the loop");
-    let text = String::from_utf8(output).expect("UTF-8");
+    let text = output.text();
     let lines: Vec<Value> = text
         .lines()
         .map(|line| serde_json::from_str(line).unwrap_or_else(|e| panic!("{line}: {e}")))
@@ -213,28 +353,378 @@ fn the_loop_answers_requests_and_ignores_notifications() {
     );
 }
 
-/// A backend whose shutdown set a shared flag.
-struct ShutdownMock(std::sync::Arc<std::sync::atomic::AtomicBool>);
+#[test]
+fn shutdown_runs_when_the_client_leaves() {
+    let output = SharedOutput::default();
+    let (dispatch, host) = (Mock::default(), FakeHost::default());
+    let (dispatch_down, host_down) = (dispatch.shut_down.clone(), host.shut_down.clone());
+    serve(
+        Cursor::new(Vec::<u8>::new()),
+        output.clone(),
+        dispatch,
+        host,
+        |_| Ok(None),
+    )
+    .expect("the loop");
+    assert!(output.text().is_empty());
+    assert!(dispatch_down.load(Ordering::SeqCst) && host_down.load(Ordering::SeqCst));
+}
 
-impl Backend for ShutdownMock {
-    fn call(&mut self, method: &str, _: Option<&Value>) -> Result<Value, RpcError> {
-        Err(RpcError::method_not_found(method))
+#[test]
+fn two_connections_each_get_only_their_own_answers() {
+    let (mut hub, mut mock, mut host) = (Hub::new(), Mock::default(), FakeHost::default());
+    let (a, b) = (ConnId(1), ConnId(2));
+    hub.open(a);
+    hub.open(b);
+    hub.push_line(a, &request(1, "echo"));
+    hub.push_line(b, &request(1, "fail"));
+    hub.push_line(a, &request(2, "echo"));
+    hub.poll(&mut mock, &mut host, None);
+    let lines = lines_by_conn(&mut hub);
+    let to = |conn: ConnId| -> Vec<&Value> {
+        lines
+            .iter()
+            .filter(|(c, _)| *c == conn)
+            .map(|(_, v)| v)
+            .collect()
+    };
+    assert_eq!(to(a).len(), 2);
+    assert!(to(a).iter().all(|line| line.get("result").is_some()));
+    assert_eq!(to(a)[0]["id"], 1);
+    assert_eq!(to(a)[1]["id"], 2);
+    assert_eq!(to(b).len(), 1);
+    assert_eq!(to(b)[0]["error"]["code"], code::APP_UNKNOWN_VALUE);
+}
+
+#[test]
+fn a_waiting_answer_comes_on_a_later_poll() {
+    let (mut hub, mut mock, mut host) = (Hub::new(), Mock::default(), FakeHost::default());
+    hub.open(STDIO);
+    hub.push_line(
+        STDIO,
+        &json!({"jsonrpc": "2.0", "id": 7, "method": "later", "params": {"token": 9}}).to_string(),
+    );
+    hub.push_line(STDIO, &request(8, "step"));
+    hub.poll(&mut mock, &mut host, None);
+    assert!(hub.take_out().is_empty(), "nothing is ready yet");
+    assert!(hub.busy());
+    host.ready.insert(9);
+    host.frames = 2;
+    hub.poll(&mut mock, &mut host, None);
+    let lines = lines_by_conn(&mut hub);
+    assert_eq!(lines.len(), 2);
+    let by_id = |id: u64| &lines.iter().find(|(_, v)| v["id"] == id).unwrap().1;
+    assert_eq!(by_id(7)["result"], json!({"token": 9}));
+    assert_eq!(by_id(8)["result"], json!({"rendered": 2, "frame": 2}));
+    assert!(!hub.busy());
+}
+
+#[test]
+fn a_closed_connections_waiting_answer_is_dropped() {
+    let (mut hub, mut mock, mut host) = (Hub::new(), Mock::default(), FakeHost::default());
+    let a = ConnId(3);
+    hub.open(a);
+    hub.push_line(
+        a,
+        &json!({"jsonrpc": "2.0", "id": 1, "method": "later", "params": {"token": 5}}).to_string(),
+    );
+    hub.poll(&mut mock, &mut host, None);
+    hub.close(a, &mut mock, &mut host);
+    assert_eq!(host.forgotten, vec![5]);
+    host.ready.insert(5);
+    hub.poll(&mut mock, &mut host, None);
+    assert!(hub.take_out().is_empty());
+    assert_eq!(hub.connections(), 0);
+}
+
+#[test]
+fn a_poll_stops_at_its_budget() {
+    let (mut hub, mut mock, mut host) = (Hub::new(), Mock::default(), FakeHost::default());
+    hub.open(STDIO);
+    for id in 1..=5 {
+        hub.push_line(STDIO, &request(id, "slow"));
     }
-    fn shutdown(&mut self) {
-        self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+    hub.poll(&mut mock, &mut host, Some(Duration::from_millis(1)));
+    assert_eq!(hub.take_out().len(), 1, "one call spent the budget");
+    assert!(hub.busy());
+    hub.poll(&mut mock, &mut host, None);
+    assert_eq!(hub.take_out().len(), 4);
+}
+
+#[test]
+fn a_jobs_notifications_go_to_the_connection_that_started_it() {
+    let (mut hub, mut mock, mut host) = (Hub::new(), Mock::default(), FakeHost::default());
+    let (a, b) = (ConnId(1), ConnId(2));
+    hub.open(a);
+    hub.open(b);
+    hub.push_line(a, &request(1, "note"));
+    hub.poll(&mut mock, &mut host, None);
+    let lines = lines_by_conn(&mut hub);
+    let notes: Vec<ConnId> = lines
+        .iter()
+        .filter(|(_, v)| v["method"] == "job.progress")
+        .map(|(c, _)| *c)
+        .collect();
+    assert_eq!(notes, vec![a]);
+    hub.push_line(b, &request(2, "broadcast"));
+    hub.poll(&mut mock, &mut host, None);
+    let notes: BTreeSet<ConnId> = lines_by_conn(&mut hub)
+        .into_iter()
+        .filter(|(_, v)| v["method"] == "job.progress")
+        .map(|(c, _)| c)
+        .collect();
+    assert_eq!(notes, BTreeSet::from([a, b]));
+}
+
+#[test]
+fn a_malformed_line_is_answered_on_its_connection_only() {
+    let mut hub = Hub::new();
+    let (a, b) = (ConnId(1), ConnId(2));
+    hub.open(a);
+    hub.open(b);
+    hub.push_line(b, "not json");
+    let lines = lines_by_conn(&mut hub);
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0].0, b);
+    assert_eq!(lines[0].1["error"]["code"], code::PARSE);
+}
+
+#[test]
+fn a_buffered_line_does_not_reopen_a_closed_connection() {
+    let (mut hub, mut mock, mut host) = (Hub::new(), Mock::default(), FakeHost::default());
+    let a = ConnId(1);
+    hub.open(a);
+    hub.close(a, &mut mock, &mut host);
+    hub.push_line(a, &request(1, "echo"));
+    hub.poll(&mut mock, &mut host, None);
+    assert!(hub.take_out().is_empty());
+    assert_eq!(hub.connections(), 0);
+}
+
+#[test]
+fn a_buffered_open_does_not_reopen_a_connection_disconnected_first() {
+    let (mut hub, mut mock, mut host) = (Hub::new(), Mock::default(), FakeHost::default());
+    let a = ConnId(1);
+    hub.close(a, &mut mock, &mut host);
+    hub.open(a);
+    hub.push_line(a, &request(1, "echo"));
+    hub.poll(&mut mock, &mut host, None);
+    assert!(hub.take_out().is_empty());
+    assert_eq!(hub.connections(), 0);
+}
+
+/// A stdout no one reads: every write waits until the test lets it fail.
+struct Unread(std::sync::mpsc::Receiver<()>);
+
+impl Write for Unread {
+    fn write(&mut self, _buf: &[u8]) -> std::io::Result<usize> {
+        let _ = self.0.recv();
+        Err(std::io::Error::from(std::io::ErrorKind::BrokenPipe))
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
     }
 }
 
 #[test]
-fn shutdown_runs_when_the_client_leaves() {
-    let flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let mut output = Vec::new();
+fn a_parent_that_closes_stdin_and_never_reads_stdout_does_not_keep_the_session_alive() {
+    let (release, unread) = std::sync::mpsc::channel();
+    let started = std::time::Instant::now();
     serve(
-        Cursor::new(Vec::<u8>::new()),
-        &mut output,
-        ShutdownMock(flag.clone()),
+        Cursor::new(format!("{}\n", request(1, "echo")).into_bytes()),
+        Unread(unread),
+        Mock::default(),
+        FakeHost::default(),
+        |_| Ok(None),
     )
     .expect("the loop");
-    assert!(output.is_empty());
-    assert!(flag.load(std::sync::atomic::Ordering::SeqCst));
+    // The writer made no progress: `serve` gave up on it after `WRITER_WAIT` instead of waiting forever.
+    assert!(started.elapsed() < std::time::Duration::from_secs(10));
+    drop(release);
+}
+
+#[test]
+fn a_disconnect_all_closes_every_connection_below_its_cutoff_and_ignores_their_buffered_events() {
+    let (mut hub, mut mock, mut host) = (Hub::new(), Mock::default(), FakeHost::default());
+    let (open, buffered, later) = (ConnId(1), ConnId(2), ConnId(3));
+    hub.open(STDIO);
+    hub.open(open);
+    // `open`'s reader left before its `Closed` was drained; `buffered`'s `Opened` was still queued.
+    hub.close_before(later, &mut mock, &mut host);
+    hub.open(buffered);
+    hub.push_line(open, &request(1, "echo"));
+    hub.push_line(buffered, &request(2, "echo"));
+    hub.open(later);
+    hub.push_line(later, &request(3, "echo"));
+    hub.push_line(STDIO, &request(4, "echo"));
+    hub.poll(&mut mock, &mut host, None);
+    let answered: Vec<ConnId> = hub.take_out().into_iter().map(|(conn, _)| conn).collect();
+    assert_eq!(answered, vec![later, STDIO]);
+    assert_eq!(hub.ids(), vec![STDIO, later]);
+}
+
+#[test]
+fn a_connection_is_forgotten_once_its_last_event_or_a_disconnect_all_covers_it() {
+    let (mut hub, mut mock, mut host) = (Hub::new(), Mock::default(), FakeHost::default());
+    let (tagged, ended, below) = (ConnId(1), ConnId(2), ConnId(3));
+    for conn in [tagged, ended, below] {
+        hub.open(conn);
+    }
+    // The tag disconnects one, then its reader's `Closed` comes; another's reader just ends.
+    hub.close(tagged, &mut mock, &mut host);
+    hub.ended(tagged, &mut mock, &mut host);
+    hub.ended(ended, &mut mock, &mut host);
+    assert_eq!(hub.remembered(), 0);
+    // One closed before a disconnect-all is covered by its cutoff, and its own entry goes.
+    hub.close(below, &mut mock, &mut host);
+    hub.close_before(ConnId(4), &mut mock, &mut host);
+    assert_eq!(hub.remembered(), 0);
+    hub.open(below);
+    assert!(hub.ids().is_empty());
+}
+
+#[test]
+fn a_method_the_host_does_not_offer_is_unavailable() {
+    let mut lab = super::backend::Lab::new(&super::Options {
+        default_package: None,
+        listen: false,
+    });
+    let mut host = FakeHost::default();
+    let error = lab
+        .call(&mut host, STDIO, "selftest", None)
+        .err()
+        .expect("refused");
+    assert_eq!(error.code, code::APP_UNAVAILABLE);
+    let describe = methods::describe_value(&host);
+    assert_eq!(describe["host"], "headless");
+    let selftest = describe["methods"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["name"] == "selftest")
+        .unwrap();
+    assert_eq!(selftest["available"], false);
+    assert!(selftest["unavailable"].is_string());
+}
+
+#[test]
+fn read_targets_parse_by_their_prefix() {
+    use super::host::Target;
+    assert_eq!(Target::parse("frame"), Some(Target::Frame));
+    assert_eq!(
+        Target::parse("resource:hdr"),
+        Some(Target::Resource("hdr".into()))
+    );
+    assert_eq!(
+        Target::parse("image:render_lab.icon/globe"),
+        Some(Target::Image("render_lab.icon/globe".into()))
+    );
+    assert_eq!(
+        Target::parse("view:main"),
+        Some(Target::View("main".into()))
+    );
+    assert_eq!(
+        Target::parse("lighting.hdr"),
+        Some(Target::Inspect {
+            node: "lighting".into(),
+            resource: "hdr".into()
+        })
+    );
+    assert_eq!(Target::parse("nothing"), None);
+}
+
+#[test]
+fn a_connection_refused_a_name_runs_nothing_after_the_refusal() {
+    let (refused, other) = (ConnId(7), ConnId(8));
+    let (mut hub, mut mock, mut host) = (Hub::new(), Mock::default(), FakeHost::default());
+    hub.open(refused);
+    hub.open(other);
+    hub.push_line(refused, &request(1, "refuse"));
+    hub.push_line(refused, &request(2, "echo"));
+    hub.push_line(other, &request(3, "echo"));
+    hub.poll(&mut mock, &mut host, None);
+    hub.push_line(refused, &request(4, "echo"));
+    hub.poll(&mut mock, &mut host, None);
+    let lines = lines_by_conn(&mut hub);
+    let ids: Vec<(ConnId, Value)> = lines
+        .iter()
+        .map(|(conn, line)| (*conn, line["id"].clone()))
+        .collect();
+    assert_eq!(ids, vec![(refused, json!(1)), (other, json!(3))]);
+    assert_eq!(lines[0].1["error"]["data"]["kind"], "name-taken");
+    assert_eq!(hub.take_closing(), vec![refused]);
+}
+
+/// Stdin that sends one request, then stays open until the test drops its sender.
+struct OpenStdin {
+    first: Option<Vec<u8>>,
+    open: std::sync::mpsc::Receiver<()>,
+}
+
+impl Read for OpenStdin {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if let Some(first) = self.first.take() {
+            buf[..first.len()].copy_from_slice(&first);
+            return Ok(first.len());
+        }
+        let _ = self.open.recv();
+        Ok(0)
+    }
+}
+
+/// Stdout whose reader closed: every write fails.
+struct Closed;
+
+impl Write for Closed {
+    fn write(&mut self, _buf: &[u8]) -> std::io::Result<usize> {
+        Err(std::io::Error::from(std::io::ErrorKind::BrokenPipe))
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn a_parent_that_closes_stdout_but_keeps_stdin_open_ends_the_session() {
+    let (keep_open, open) = std::sync::mpsc::channel();
+    let shut_down = Arc::new(AtomicBool::new(false));
+    let mock = Mock {
+        shut_down: shut_down.clone(),
+        ..Mock::default()
+    };
+    let started = std::time::Instant::now();
+    let stdin = OpenStdin {
+        first: Some(format!("{}\n", request(1, "echo")).into_bytes()),
+        open,
+    };
+    serve(stdin, Closed, mock, FakeHost::default(), |_| Ok(None)).expect("the loop");
+    assert!(started.elapsed() < Duration::from_secs(5));
+    assert!(shut_down.load(Ordering::SeqCst));
+    drop(keep_open);
+}
+
+#[test]
+fn a_listening_session_holds_consecutive_stdin_lines_once_in_all() {
+    use super::server::{STDIN_HOLD, wait_for_room};
+    let waiting = std::sync::atomic::AtomicUsize::new(STDIN_HOLD + 1);
+    let gone = AtomicBool::new(false);
+    let mut held = None;
+    let started = std::time::Instant::now();
+    assert!(wait_for_room(&waiting, &gone, true, &mut held));
+    let first = started.elapsed();
+    // Stdout is still full: the next lines pass at once, on the same deadline.
+    for _ in 0..5 {
+        assert!(wait_for_room(&waiting, &gone, true, &mut held));
+    }
+    assert!(started.elapsed() - first < Duration::from_millis(500));
+    // Once stdout has room the hold ends, and the next one starts afresh.
+    waiting.store(0, Ordering::SeqCst);
+    assert!(wait_for_room(&waiting, &gone, true, &mut held));
+    assert!(held.is_none());
+    // A gone writer ends the wait.
+    waiting.store(STDIN_HOLD + 1, Ordering::SeqCst);
+    gone.store(true, Ordering::SeqCst);
+    assert!(!wait_for_room(&waiting, &gone, false, &mut held));
 }

@@ -423,6 +423,9 @@ pub(super) fn draw_viewer_chrome(
     if let Some((text, failed)) = &viewer.shader_reload {
         draw_reload_notice(ink, l, text, *failed);
     }
+    if let Some(line) = crate::remote::caption::shown() {
+        draw_agent_caption(ink, l, &line);
+    }
     if viewer.timeline_mode {
         draw_timeline_bar(ctx, ink, l, viewer);
     } else {
@@ -447,5 +450,6 @@ pub(super) fn draw_viewer_chrome(
     viewer.ui_has_pointer |= overlay.pointer;
     help_card::draw_help_card(ctx, input, viewer);
     viewer.popups.draw(ctx, l.canvas);
+    crate::remote::tag::draw(ctx, l.canvas);
     viewer.ui_has_pointer |= ctx.egui_wants_pointer_input();
 }

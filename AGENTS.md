@@ -44,6 +44,10 @@ present, read every `AGENTS.md` inside them before working on anything else.** I
   must produce no warnings, and so must each local package's own workspace, built after it
   (`cargo build --release --locked --offline --manifest-path packages/<name>/Cargo.toml`); the public part alone (the
   files `git` would publish, plus `vendor/`) must also build without warnings.
+- **Platform-specific code lives in `lab/src/platform/`** (the settings folder, the local clock, file locks, process
+  trees, the remote endpoint and its peer check). The rest of the lab uses its portable API and has no `cfg(unix)`,
+  `cfg(windows)` or `cfg(target_os)` of its own; the exceptions are wgpu's backend features in `Cargo.toml` and tests
+  of platform behaviour.
 - Make the smallest change that solves the problem; do not refactor unrelated code. Do not modify `vendor/`.
 - Shaders are WGSL; do not introduce Slang or SPIR-V passthrough.
 - Content is in packages: each source package a directory of `packages/` with a `manifest.toml` (name, author, license, `[import]`
@@ -59,7 +63,7 @@ present, read every `AGENTS.md` inside them before working on anything else.** I
   (`packages/render_lab/scenes/`), demonstrations (a package's `params.toml` and `demos/`, lab/src/demo.rs), and
   narrated timelines (a narration package's demos, `packages/<name>_narration/`) are such content: an edit shows on the next launch, without a rebuild. Nothing
   a scene needs is read before it plays (lab/src/loading.rs).
-- On-screen text is a key (`group-name`: Fluent ids have no dots) in the package's `text/en.ftl` and `text/zh-CN.ftl` (Project Fluent, loaded at run time), read with `tr("key")` (or `tr_with("key", args!(name = value))` for a message with variables, `{ $name }` in both languages). Formulas and code names in text are Fluent function calls, `{ FORMULA("LaTeX") }` and `{ CODE("Name") }` (lab/src/rich_text.rs). The package's build.rs (the lab's, for render_lab) fails on a key missing from a language, variables that differ between languages, an unknown key, or an unused one.
+- On-screen text is a key (`group-name`: Fluent ids have no dots) in the package's `text/en.ftl` and `text/zh-CN.ftl` (Project Fluent, loaded at run time), read with `tr("key")` (or `tr_with("key", args!(name = value))` for a message with variables, `{ $name }` in both languages). Formulas and code names in text are Fluent function calls, `{ FORMULA("LaTeX") }` and `{ CODE("Name") }` (lab/src/rich_text.rs). The package's build.rs (the lab's, for render_lab) fails on a key missing from a language, variables that differ between languages, an unknown key, or an unused one. The one exception is what an agent sends: its caption (`caption.show`, src/remote/caption.rs) and its name (`hello`, src/rpc/agents.rs), runtime input shown as given in a keyed message.
 - Python: type-annotate parameters and returns, `X | None` unions, concrete generics. Rust: follow the surrounding code,
   formatted by rustfmt (`cargo fmt --all`, `rustfmt.toml`); no Rust lint or formatter of our own.
 - **Comments in function bodies.** Where a chunk of Rust or Python is hard to follow (a branch, a loop, a step of a
@@ -124,8 +128,11 @@ cargo test --release --locked --offline --workspace         # the unit tests (th
 cargo clippy --release --locked --offline --workspace --all-targets   # clippy, functions of at most 100 lines among its lints; a local package: --manifest-path packages/<name>/Cargo.toml
 python3 tools/check_sizes.py                                # files of at most 1400 lines, Python functions of at most 100
 python3 tools/rpc_check.py --all                            # the RPC session's checks (GPU): open/step/read, values, graph/perf, reload, jobs
+python3 tools/rpc_check.py --all --transport listen         # the same, spoken on the remote endpoint `rpc --listen` names in its discovery file
+python3 tools/rpc_check.py --attach                         # the desktop lab in a window (`home --remote on`; needs a display) driven on its endpoint
+python3 tools/rpc_check.py --attach --headless              # the same lab headless (`home --window headless`: offscreen, no display; what the CI runs)
 python3 -m unittest tools/test_rpc_check.py                 # the RPC check's file names and UTF-8 text, without a GPU (its Windows tests skipped elsewhere)
-python3 tools/rpc_properties.py --all                       # what any RPC session holds (GPU): every value's errors and range ends, reopening and switching, every inspector read, each method's schema
+python3 tools/rpc_properties.py --all                       # what any RPC session holds (GPU): every value's errors and range ends, reopening and switching, every inspector read, each method's schema (`--transport listen`: on the endpoint)
 python3 -m unittest tools/test_rpc_properties.py            # its values and parameter sets, without a GPU
 python3 tools/frame_identity.py --base <baseline>/target/release/render-lab --head target/release/render-lab --out /path/to/dir   # the frame identity check (below)
 cargo run --release -- home --autotest /path/to/home.json   # the homepage's controls, offscreen (its own settings file)
@@ -176,6 +183,7 @@ cargo run --release -- home --snapshot /path/to/res.png --page "viewer-resources
 cargo run --release -- home --snapshot /path/to/src.png --page viewer-source:<node>   # the full-screen DAG, that pass selected, the WGSL it is compiled from beside it
 cargo run --release -- home --snapshot /path/to/layout.png --page viewer-layout   # the viewer's windows moved, docked, and resized by the pointer; the layout written to layout.toml beside it
 cargo run --release -- home --snapshot /path/to/camera.png --page viewer-camera   # the camera's modes driven through the viewer's input and checked: drag orbits, Shift-drag pans, right-held flies (WASD, Q/E on world Y, wheel speed)
+cargo run --release -- home --snapshot /path/to/remote.png --page viewer-remote   # remote control's live host offscreen: a client on the endpoint opens, steps, reads the frame, is refused an unknown view and an experiment
 cargo run --release -- home --snapshot /path/to/scene.png --page "viewer-scene[:<entity>][@move|rotate|scale]"   # the Scene window open, an entity selected (object.teapot, value.lightX), its gizmo dragged
 cargo run --release -- home --snapshot /path/to/anim.png --page "viewer-animation[:<demo>][@<clip>=<seconds>]"   # the Animation tab: the demonstration's clips as a dopesheet, a clip scrubbed to a time
 cargo run --release -- home --snapshot /path/to/exp.png --page viewer-experiments   # the Experiment button's viewer: the Experiments tab (viewer-compare: a reference, a wipe, a measurement)
@@ -230,6 +238,7 @@ Code. All are published. Load the skill that owns the task; load another only wh
 | Topics, chapter requirements, an investigation's audience, the Prerequisites tab | `knowledge-graph` | | `new-story` (costing a story's level) |
 | Comparing settings, sweeps, ablations, quality or cost measurement; making an engine setting tunable | `experiments` | | `render-graph` |
 | A manifest, collection, resource, key, override, demo entry, a package's library and negotiation, local packages, packing, loader errors | `packages` | | |
+| Driving the lab over RPC (a session, the desktop lab's endpoint, demonstrating in the user's window), an RPC client, or a change to the RPC interface | `render-lab-rpc` | | `experiments` (jobs), `render-graph` (inspector targets) |
 
 Validate the skills themselves after editing them: `python3 tools/check_skills.py` (front matter, names, links, the
 paths they cite, and the `.claude/skills` links).

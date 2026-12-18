@@ -1,43 +1,65 @@
-//! The `Lab` behind the transport: it looks a method up in the static table and runs it. The session it drives
-//! (`crate::viewer::session`) is created lazily by the first method that draws.
+//! The `Lab` behind the hub: it looks a method up in the static table and runs it on the host the call came to.
+//! It holds what outlives a host's session: the default package and the jobs.
 
 use super::Options;
+use super::agents::Agents;
+use super::animate::Animations;
+use super::host::Host;
+use super::hub::{ConnId, Dispatch, Reply};
 use super::jobs::Jobs;
-use super::methods;
+use super::methods::{self, Ctx};
 use super::protocol::{RpcError, code};
-use super::server::Backend;
 use crate::investigation::Investigation;
-use crate::viewer::session::{Session, SessionError};
+use crate::viewer::session::SessionError;
 use serde_json::{Value, json};
 
 pub struct Lab {
     /// `--package`: the package methods that let one be left out use when no investigation is open.
     pub default_package: Option<String>,
-    /// The offscreen viewer, made on the first `open` and kept between calls.
-    pub session: Session,
     /// The experiment and self-test jobs, one GPU job at a time.
     pub jobs: Jobs,
+    /// The values and cameras an agent animates.
+    pub animations: Animations,
+    /// The agents connected on the endpoint, by name.
+    pub agents: Agents,
 }
 
 impl Lab {
-    pub fn new(options: Options) -> Lab {
+    pub fn new(options: &Options) -> Lab {
         Lab {
-            default_package: options.default_package,
-            session: Session::new(),
+            default_package: options.default_package.clone(),
             jobs: Jobs::new(),
+            animations: Animations::default(),
+            agents: Agents::default(),
         }
     }
 
-    /// Runs `method` with `params`; an unknown method is a `method-not-found` error.
-    pub fn call(&mut self, method: &str, params: Option<&Value>) -> Result<Value, RpcError> {
+    /// Runs `method` with `params` on `host` for `conn`; an unknown method is a `method-not-found` error, and one
+    /// the host cannot run is `unavailable`.
+    pub fn call(
+        &mut self,
+        host: &mut dyn Host,
+        conn: ConnId,
+        method: &str,
+        params: Option<&Value>,
+    ) -> Result<Reply, RpcError> {
         let Some(entry) = methods::find(method) else {
             return Err(RpcError::method_not_found(method));
         };
+        self.agents.check(conn, method)?;
+        if let Some(why) = host.unavailable(method) {
+            return Err(RpcError::app(
+                code::APP_UNAVAILABLE,
+                "unavailable",
+                format!("`{method}` is not available here: it {why}"),
+                json!({"method": method, "host": host.kind().name(), "reason": why}),
+            ));
+        }
         if entry.draws {
             // A method that draws or loads waits for a running job: one GPU job at a time.
             self.ensure_not_busy()?;
         }
-        if entry.needs_session && self.session.investigation().is_none() {
+        if entry.needs_session && host.investigation().is_none() {
             return Err(RpcError::app(
                 code::APP_NOT_OPEN,
                 "not-open",
@@ -45,7 +67,17 @@ impl Lab {
                 Value::Null,
             ));
         }
-        (entry.handler)(self, params)
+        let rest = if methods::takes_instance(entry) {
+            methods::shown_instance(host, params)?
+        } else {
+            None
+        };
+        let mut cx = Ctx {
+            lab: self,
+            host,
+            conn,
+        };
+        (entry.handler)(&mut cx, rest.as_ref().or(params))
     }
 
     /// Refuses a method that draws while a job holds the GPU.
@@ -85,33 +117,76 @@ impl Lab {
         })
     }
 
-    /// The `--package` value a job uses: its parameter, or the open investigation's (`<package>:<path>` when the
-    /// package holds several), or `--package`.
-    pub fn package_arg(&self, given: Option<&str>) -> Option<String> {
+    /// The `--package` value a job uses: its parameter, or the host's open investigation's (`<package>:<path>`
+    /// when the package holds several), or `--package`.
+    pub fn package_arg(&self, host: &dyn Host, given: Option<&str>) -> Option<String> {
         if let Some(given) = given {
             return Some(given.to_string());
         }
-        if let (Some(package), Some(investigation)) =
-            (self.session.package(), self.session.investigation())
-        {
+        if let (Some(package), Some(investigation)) = (host.package(), host.investigation()) {
             return Some(format!("{package}:{}", investigation.path()));
         }
         self.default_package.clone()
     }
 }
 
-impl Backend for Lab {
-    fn call(&mut self, method: &str, params: Option<&Value>) -> Result<Value, RpcError> {
-        Lab::call(self, method, params)
+impl Dispatch for Lab {
+    fn call(
+        &mut self,
+        host: &mut dyn Host,
+        conn: ConnId,
+        method: &str,
+        params: Option<&Value>,
+    ) -> Result<Reply, RpcError> {
+        Lab::call(self, host, conn, method, params)
     }
 
-    fn drain_notifications(&mut self) -> Vec<String> {
+    fn drain_notifications(&mut self) -> Vec<(Option<ConnId>, String)> {
         self.jobs.drain_notifications()
+    }
+
+    fn drain_closing(&mut self) -> Vec<ConnId> {
+        self.agents.take_refused()
+    }
+
+    fn closed(&mut self, conn: ConnId) {
+        self.agents.forget(conn);
+        // Its jobs' notifications would reach no one, and no other connection may stop them.
+        self.jobs.connection_left(conn);
+    }
+
+    fn complete(&mut self, token: u64) -> Option<Result<Value, RpcError>> {
+        let how = self.animations.outcome(token)?;
+        Some(Ok(json!({"id": token, "ended": how})))
+    }
+
+    fn forget(&mut self, token: u64) {
+        self.animations.forget(token);
+    }
+
+    fn tick(&mut self, host: &mut dyn Host) {
+        if self.animations.is_empty() {
+            return;
+        }
+        // An animation moves only the viewer of the investigation it was started on.
+        let Some(investigation) = host.investigation() else {
+            self.animations.clear();
+            return;
+        };
+        let id = format!(
+            "{}/{}",
+            crate::investigations::package_of(investigation),
+            investigation.path()
+        );
+        if let Ok(app) = host.app() {
+            let instance = app.demo_instance();
+            self.animations
+                .tick(app, &id, instance, std::time::Instant::now());
+        }
     }
 
     fn shutdown(&mut self) {
         self.jobs.shutdown();
-        self.session.shutdown();
     }
 }
 
@@ -155,6 +230,12 @@ pub fn session_error(error: SessionError) -> RpcError {
             message,
             json!({"view": view, "known": known}),
         ),
+        SessionError::UnknownImage { image, known } => RpcError::app(
+            code::INVALID_PARAMS,
+            "unknown-image",
+            message,
+            json!({"image": image, "known": known}),
+        ),
         SessionError::UnknownValue { key } => RpcError::app(
             code::APP_UNKNOWN_VALUE,
             "unknown-value",
@@ -174,6 +255,9 @@ pub fn session_error(error: SessionError) -> RpcError {
             json!({"key": key, "why": why}),
         ),
         SessionError::Io(_) => RpcError::app(code::APP_IO, "io", message, Value::Null),
+        SessionError::Playing { .. } => {
+            RpcError::app(code::APP_PLAYING, "playing", message, Value::Null)
+        }
         SessionError::Reload(_) => RpcError::app(
             code::APP_RELOAD_FAILED,
             "reload-failed",

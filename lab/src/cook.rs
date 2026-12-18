@@ -110,29 +110,13 @@ fn previous(dir: &Path) -> BTreeMap<String, (String, String)> {
 }
 
 /// Holds the build's lock while it lives, so two launches do not build at once.
-struct Lock(#[allow(dead_code)] fs::File);
+struct Lock(#[allow(dead_code)] crate::platform::lock::FileLock);
 
 fn lock(dir: &Path) -> Result<Lock, String> {
     fs::create_dir_all(dir).map_err(|e| format!("packages: create {}: {e}", dir.display()))?;
-    let file = fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(dir.join(".build.lock"))
-        .map_err(|e| format!("packages: lock {}: {e}", dir.display()))?;
-    #[cfg(unix)]
-    {
-        use std::os::fd::AsRawFd;
-        // SAFETY: a valid descriptor; the lock is released when the file closes.
-        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } != 0 {
-            return Err(format!(
-                "packages: lock {}: {}",
-                dir.display(),
-                std::io::Error::last_os_error()
-            ));
-        }
-    }
-    Ok(Lock(file))
+    crate::platform::lock::FileLock::exclusive(&dir.join(".build.lock"))
+        .map(Lock)
+        .map_err(|e| format!("packages: lock {}: {e}", dir.display()))
 }
 
 /// Whether `a` and `b` are the same file, or files of the same size and time.
@@ -140,12 +124,8 @@ pub fn same_file(a: &Path, b: &Path) -> bool {
     let (Ok(a), Ok(b)) = (fs::metadata(a), fs::metadata(b)) else {
         return false;
     };
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        if a.dev() == b.dev() && a.ino() == b.ino() {
-            return true;
-        }
+    if crate::platform::fs::same_file(&a, &b) {
+        return true;
     }
     a.len() == b.len() && a.modified().ok() == b.modified().ok()
 }

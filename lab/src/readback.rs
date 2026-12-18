@@ -197,36 +197,20 @@ pub fn screenshot(
 /// not today, `2026-10-28 02:10`); in UTC, marked `Z`, where the local time
 /// zone is unknown.
 pub fn local_clock_after(seconds: u64) -> String {
-    #[cfg(unix)]
-    {
-        // SAFETY: `time` with a null pointer only returns the time, and
-        // `localtime_r` writes only to the `tm` it is given.
-        let now = unsafe { libc::time(std::ptr::null_mut()) };
-        let then = now + seconds as libc::time_t;
-        let (mut a, mut b): (libc::tm, libc::tm) =
-            unsafe { (std::mem::zeroed(), std::mem::zeroed()) };
-        if !unsafe { libc::localtime_r(&now, &mut a) }.is_null()
-            && !unsafe { libc::localtime_r(&then, &mut b) }.is_null()
-        {
-            return if (a.tm_year, a.tm_yday) == (b.tm_year, b.tm_yday) {
-                format!("{:02}:{:02}", b.tm_hour, b.tm_min)
-            } else {
-                format!(
-                    "{:04}-{:02}-{:02} {:02}:{:02}",
-                    b.tm_year + 1900,
-                    b.tm_mon + 1,
-                    b.tm_mday,
-                    b.tm_hour,
-                    b.tm_min
-                )
-            };
-        }
+    use crate::platform::time;
+    let now = time::unix_now();
+    let then = now + seconds as i64;
+    if let (Some(a), Some(b)) = (time::local(now), time::local(then)) {
+        return if (a.year, a.year_day) == (b.year, b.year_day) {
+            format!("{:02}:{:02}", b.hour, b.minute)
+        } else {
+            format!(
+                "{:04}-{:02}-{:02} {:02}:{:02}",
+                b.year, b.month, b.day, b.hour, b.minute
+            )
+        };
     }
-    let then = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs()
-        + seconds;
+    let then = then as u64;
     format!("{:02}:{:02}Z", then % 86_400 / 3600, then % 3600 / 60)
 }
 
@@ -238,23 +222,12 @@ pub fn local_year() -> i32 {
 /// The local date and time, `2026-10-27_22-15-43`; in UTC, marked `Z`, where
 /// the local time zone is unknown.
 fn local_stamp() -> String {
-    #[cfg(unix)]
-    {
-        // SAFETY: `time` with a null pointer only returns the time, and
-        // `localtime_r` writes only to the `tm` it is given.
-        let now = unsafe { libc::time(std::ptr::null_mut()) };
-        let mut tm: libc::tm = unsafe { std::mem::zeroed() };
-        if !unsafe { libc::localtime_r(&now, &mut tm) }.is_null() {
-            return format!(
-                "{:04}-{:02}-{:02}_{:02}-{:02}-{:02}",
-                tm.tm_year + 1900,
-                tm.tm_mon + 1,
-                tm.tm_mday,
-                tm.tm_hour,
-                tm.tm_min,
-                tm.tm_sec
-            );
-        }
+    use crate::platform::time;
+    if let Some(t) = time::local(time::unix_now()) {
+        return format!(
+            "{:04}-{:02}-{:02}_{:02}-{:02}-{:02}",
+            t.year, t.month, t.day, t.hour, t.minute, t.second
+        );
     }
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

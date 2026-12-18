@@ -6,6 +6,7 @@ use super::*;
 impl App {
     pub fn select_demo(&mut self, demo: impl Into<DemoId>) {
         let demo = demo.into();
+        self.demo_instance = NEXT_DEMO_INSTANCE.fetch_add(1, Ordering::Relaxed);
         self.intro = None;
         self.stop_audio();
         let old = self.state.clone();

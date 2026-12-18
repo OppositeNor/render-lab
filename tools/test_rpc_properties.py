@@ -68,6 +68,7 @@ class BadParams(unittest.TestCase):
         self.assertEqual(bad["width above its maximum"], {"package": "good", "width": 8193})
         self.assertEqual(bad["width a string"], {"package": "good", "width": "not a number"})
         self.assertEqual(bad["package of another type"], {"package": 1})
+        self.assertEqual(bad["width null"], {"package": "good", "width": None})
 
     def test_a_schema_without_parameters_refuses_only_unknown_ones(self) -> None:
         schema = {"additionalProperties": False, "properties": {}, "type": "object"}

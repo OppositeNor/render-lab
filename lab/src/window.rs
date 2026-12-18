@@ -9,6 +9,15 @@ use winit::event::{MouseButton, MouseScrollDelta};
 use winit::event_loop::ActiveEventLoop;
 use winit::window::{Window, WindowAttributes};
 
+/// Where the desktop lab draws (`home --window`): in a window of the desktop's, or headless, offscreen on a GPU
+/// device of its own with no window and no display, where only remote control's agents drive it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, clap::ValueEnum)]
+pub enum WindowMode {
+    #[default]
+    Windowed,
+    Headless,
+}
+
 /// Borderless fullscreen on the window's current monitor, or windowed.
 pub fn fullscreen_mode(on: bool) -> Option<winit::window::Fullscreen> {
     on.then_some(winit::window::Fullscreen::Borderless(None))

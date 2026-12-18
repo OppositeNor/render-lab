@@ -40,6 +40,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from rpc_check import (  # noqa: E402
     DEFAULT_BINARY,
     ROOT,
+    TRANSPORTS,
     CheckError,
     Client,
     Json,
@@ -259,7 +260,10 @@ def check_camera_values(client: Client, values: list[Json]) -> None:
 
 
 def differing(a: np.ndarray, b: np.ndarray) -> int:
-    """How many of the frame's pixels differ between `a` and `b`."""
+    """How many of the frame's pixels differ between `a` and `b`; all of the larger one's when their sizes differ (a
+    value that resizes the scene area)."""
+    if a.shape != b.shape:
+        return max(a.shape[0] * a.shape[1], b.shape[0] * b.shape[1])
     return int(np.count_nonzero(np.any(a != b, axis=2)))
 
 
@@ -460,10 +464,8 @@ def check_malformed_lines(client: Client) -> None:
 
 def check_notifications(client: Client) -> None:
     """A notification, good or bad, is never answered: the next answer is the next request's."""
-    assert client.process.stdin is not None
     for line in ('{"jsonrpc": "2.0", "method": "describe"}', '{"jsonrpc": "2.0", "method": "no.such.method"}'):
-        client.process.stdin.write(line + "\n")
-    client.process.stdin.flush()
+        client.send(line)
     answer = client.raw('{"jsonrpc": "2.0", "id": "after", "method": "describe"}')
     if answer.get("id") != "after":
         fail(f"a notification was answered: {json.dumps(answer)[:200]}")
@@ -472,8 +474,8 @@ def check_notifications(client: Client) -> None:
 
 def bad_params(schema: Json, good: Json) -> list[tuple[str, Json]]:
     """Parameters a method's schema refuses: an unknown one, each required one left out, each typed one of
-    another type, and each bounded number past its bounds; the required ones are otherwise `good`'s, so each
-    set has one fault."""
+    another type or `null` (no schema's type includes it), and each bounded number past its bounds; the required
+    ones are otherwise `good`'s, so each set has one fault."""
     properties: Json = schema.get("properties", {})
     required: list[str] = schema.get("required", [])
     filled = {name: good.get(name, "x") for name in required}
@@ -482,8 +484,13 @@ def bad_params(schema: Json, good: Json) -> list[tuple[str, Json]]:
         bad.append(("an unknown parameter", {**filled, "noSuchParameter": 1}))
     for name in required:
         bad.append((f"no {name}", {k: v for k, v in filled.items() if k != name}))
+    # A schema that needs one (`oneOf`) or some (`anyOf`) of its alternatives refuses none of them.
+    if schema.get("oneOf") or schema.get("anyOf"):
+        bad.append(("none of its alternatives", filled))
     for name, spec in properties.items():
         kind = spec.get("type")
+        if kind is not None:
+            bad.append((f"{name} null", {**filled, name: None}))
         if kind in ("integer", "number"):
             bad.append((f"{name} a string", {**filled, name: "not a number"}))
             if "minimum" in spec:
@@ -533,6 +540,12 @@ def main() -> int:
     parser.add_argument("--package", action="append", default=[], help="an investigation's package (repeatable)")
     parser.add_argument("--phase", action="append", default=[], choices=PHASES)
     parser.add_argument("--all", action="store_true", help="run every phase in order")
+    parser.add_argument(
+        "--transport",
+        choices=TRANSPORTS,
+        default="stdio",
+        help="speak on stdin/stdout, or start `rpc --listen` and speak on the endpoint its discovery file names",
+    )
     options = parser.parse_args()
     if not options.binary.is_file():
         print(f"no {options.binary}; build it with `cargo build --release --locked --offline`", file=sys.stderr)
@@ -540,9 +553,10 @@ def main() -> int:
     phases = options.phase or (PHASES if options.all else ["protocol"])
     for phase in phases:
         # Each phase has a session of its own, so one phase's state cannot change the next one's checks.
-        client = Client(options.binary, ROOT)
+        client = Client(options.binary, ROOT, transport=options.transport)
         try:
             CHECKS[phase](client, options.package)
+            client.check_errors_described()
         except CheckError as error:
             print(f"FAIL {phase}: {error}", file=sys.stderr)
             print(f"stderr: {client.tail()}", file=sys.stderr)

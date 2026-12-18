@@ -484,11 +484,17 @@ impl App {
         }
     }
 
-    pub(super) fn redraw(&mut self) -> Result<()> {
-        self.render(None)?;
+    /// Renders the frame (into `readback` too, if given) and presents it; headless (no window), the rendered
+    /// frame is the one shown.
+    pub(super) fn redraw(&mut self, readback: Option<&wgpu::Buffer>) -> Result<()> {
+        self.render(readback)?;
+        let Some(surface) = self.surface.as_ref() else {
+            self.frames += 1;
+            self.presented += 1;
+            return Ok(());
+        };
         // Present: blit the RGBA frame to the swapchain.
         let renderer = self.renderer.as_ref().unwrap();
-        let surface = self.surface.as_ref().unwrap();
         let frame = match surface.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(t)
             | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
@@ -539,6 +545,7 @@ impl App {
         surface.window.pre_present_notify();
         renderer.gpu.queue.present(frame);
         self.frames += 1;
+        self.presented += 1;
         Ok(())
     }
 }

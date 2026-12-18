@@ -188,13 +188,7 @@ pub fn perform(action: Action) {
     match action {
         Action::Close => {}
         Action::OpenFolder(dir) => {
-            let opener = if cfg!(target_os = "windows") {
-                "explorer"
-            } else if cfg!(target_os = "macos") {
-                "open"
-            } else {
-                "xdg-open"
-            };
+            let opener = crate::platform::process::folder_opener();
             if let Err(e) = std::process::Command::new(opener).arg(&dir).spawn() {
                 eprintln!("could not open {}: {e}", dir.display());
             }

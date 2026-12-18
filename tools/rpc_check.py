@@ -28,6 +28,7 @@ import json
 import os
 import queue
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -35,7 +36,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, NoReturn
 
 import numpy as np
@@ -62,26 +63,150 @@ def note(message: str) -> None:
     print(f"ok  {message}")
 
 
+TRANSPORTS = ["stdio", "listen"]
+
+
+def runtime_dir(env: dict[str, str], platform: str, uid: int | None) -> Path | None:
+    """The folder of running labs' discovery files, as the lab finds it (`platform::dirs::runtime_dir`)."""
+
+    # Absolute as the platform named reads paths, whichever system runs the check.
+    pure = PureWindowsPath if platform == "win32" else PurePosixPath
+
+    def absolute(name: str) -> Path | None:
+        value = env.get(name)
+        if value and pure(value).is_absolute():
+            return Path(value)
+        return None
+
+    if platform == "win32":
+        # `LOCALAPPDATA`, else the profile's `AppData\Local`.
+        profile = absolute("USERPROFILE")
+        local = absolute("LOCALAPPDATA") or (profile / "AppData" / "Local" if profile else None)
+        return local / "render-lab" / "run" if local else None
+    runtime = absolute("XDG_RUNTIME_DIR")
+    if runtime:
+        return runtime / "render-lab"
+    if platform == "darwin":
+        tmp = absolute("TMPDIR")
+        return tmp / f"render-lab-{uid}" if tmp else None
+    cache = absolute("XDG_CACHE_HOME") or (home / ".cache" if (home := absolute("HOME")) else None)
+    return cache / "render-lab" / "run" if cache else None
+
+
+def parse_discovery(text: str, pid: int) -> Json:
+    """A discovery file's entry, checked: it names process `pid` and an endpoint to connect to."""
+    entry = json.loads(text)
+    if not isinstance(entry, dict) or entry.get("pid") != pid:
+        raise ValueError(f"not the discovery file of process {pid}: {text!r}")
+    for key in ("endpoint", "host", "version", "protocol", "root", "started"):
+        if key not in entry:
+            raise ValueError(f"a discovery file without `{key}`: {text!r}")
+    if entry["protocol"] != "jsonrpc-2.0":
+        raise ValueError(f"an unknown protocol {entry['protocol']!r}")
+    return entry
+
+
+# How the check names itself on the endpoint (`hello`).
+AGENT_NAME = "rpc-check"
+
+
+class Endpoint:
+    """A connection to a lab's endpoint: a Unix domain socket, or a named pipe on Windows. A pipe opened by `open`
+    is synchronous: a write waits behind a read in progress, so a pipe's reader reads only the bytes already there
+    (`PeekNamedPipe`), never blocking in a read."""
+
+    def __init__(self, name: str) -> None:
+        self.socket: socket.socket | None = None
+        self.pending = b""
+        if sys.platform == "win32":
+            self.pipe: Any = open(name, "r+b", buffering=0)  # noqa: SIM115 (kept open for the session)
+            self.reader = self.pipe
+        else:
+            self.socket = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            self.socket.connect(name)
+            self.reader = self.socket.makefile("rb")
+            self.pipe = None
+        self.lock = threading.Lock()
+
+    def write(self, line: str) -> None:
+        data = (line + "\n").encode("utf-8")
+        with self.lock:
+            if self.socket is not None:
+                self.socket.sendall(data)
+            else:
+                self.pipe.write(data)
+
+    def readline(self) -> bytes:
+        if self.pipe is None:
+            return self.reader.readline()
+        return self.pipe_readline()
+
+    def pipe_readline(self) -> bytes:
+        import ctypes
+        import msvcrt
+        from ctypes import wintypes
+
+        peek = ctypes.windll.kernel32.PeekNamedPipe  # type: ignore[attr-defined]
+        handle = msvcrt.get_osfhandle(self.pipe.fileno())  # type: ignore[attr-defined]
+        while b"\n" not in self.pending:
+            available = wintypes.DWORD(0)
+            # A closed pipe (the lab left) fails the peek: what is left is the last line.
+            if not peek(handle, None, 0, None, ctypes.byref(available), None):
+                line, self.pending = self.pending, b""
+                return line
+            if available.value == 0:
+                time.sleep(0.005)
+                continue
+            with self.lock:
+                self.pending += os.read(self.pipe.fileno(), available.value)
+        line, _, self.pending = self.pending.partition(b"\n")
+        return line + b"\n"
+
+    def close(self) -> None:
+        with contextlib.suppress(OSError):
+            if self.socket is not None:
+                self.socket.shutdown(socket.SHUT_RDWR)
+                self.socket.close()
+            elif self.pipe is not None:
+                self.pipe.close()
+
+
 @dataclass
 class Client:
-    """One `render-lab rpc` process, spoken to over newline-delimited JSON-RPC."""
+    """One `render-lab rpc` process, spoken to over newline-delimited JSON-RPC: on its stdin/stdout, or (`listen`)
+    on the remote endpoint its discovery file names, stdin kept open as its lifeline."""
 
     binary: Path
     root: Path
     timeout: float = 300.0
+    transport: str = "stdio"
+    headless: bool = False
     config_dir: Path = field(init=False)
     process: subprocess.Popen[str] = field(init=False)
     lines: "queue.Queue[Json | None]" = field(init=False)
     stderr: list[str] = field(init=False, default_factory=list)
     next_id: int = field(init=False, default=1)
     notifications: list[Json] = field(init=False, default_factory=list)
+    endpoint: Endpoint | None = field(init=False, default=None)
+    discovered: Json | None = field(init=False, default=None)
+    # Every error answered in this session, as its code and `data.kind`.
+    errors_seen: set[tuple[int, str]] = field(init=False, default_factory=set)
 
     def __post_init__(self) -> None:
         self.config_dir = Path(tempfile.mkdtemp(prefix="render-lab-rpc-config-"))
         env = dict(os.environ)
         env["XDG_CONFIG_HOME"] = str(self.config_dir)
+        command = [str(self.binary), "--root", str(self.root), "rpc"]
+        if self.transport == "listen":
+            command.append("--listen")
+        elif self.transport == "attach":
+            # The desktop lab in a window (or headless, drawing offscreen), its remote control on whatever the
+            # (fresh) settings say.
+            command[-1:] = ["home", "--remote", "on"]
+            if self.headless:
+                command += ["--window", "headless"]
         self.process = subprocess.Popen(
-            [str(self.binary), "--root", str(self.root), "rpc"],
+            command,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -91,28 +216,92 @@ class Client:
             env=env,
         )
         self.lines = queue.Queue()
-        threading.Thread(target=self._read_stdout, daemon=True).start()
         threading.Thread(target=self._read_stderr, daemon=True).start()
+        if self.transport in ("listen", "attach"):
+            # A lab whose endpoint cannot be reached is ended, and its settings folder removed, before the error.
+            try:
+                self.discovered = self._discover()
+                self.endpoint = Endpoint(self.discovered["endpoint"])
+                threading.Thread(target=self._read_endpoint, daemon=True).start()
+                threading.Thread(target=self._drain_stdout, daemon=True).start()
+                # An agent on the endpoint names itself before anything but `describe`.
+                self.request("hello", {"name": AGENT_NAME})
+            except BaseException:
+                if self.transport == "listen":
+                    self.process.terminate()
+                self.close()
+                raise
+        else:
+            threading.Thread(target=self._read_stdout, daemon=True).start()
+
+    def _discover(self) -> Json:
+        """The process's discovery file, once it has written it."""
+        folder = runtime_dir(dict(os.environ), sys.platform, os.geteuid() if hasattr(os, "geteuid") else None)
+        if folder is None:
+            fail("no runtime folder to find the lab's discovery file in")
+        path = folder / f"{self.process.pid}.json"
+        deadline = time.time() + 60
+        while time.time() < deadline:
+            if self.process.poll() is not None:
+                fail(f"the lab exited ({self.process.returncode}); stderr: {self.tail()}")
+            with contextlib.suppress(OSError, ValueError):
+                return parse_discovery(path.read_text(encoding="utf-8"), self.process.pid)
+            time.sleep(0.05)
+        fail(f"no discovery file {path} within 60 s; stderr: {self.tail()}")
 
     def _read_stdout(self) -> None:
         assert self.process.stdout is not None
         for line in self.process.stdout:
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                self.lines.put(json.loads(line))
-            except json.JSONDecodeError:
-                self.lines.put({"invalid": line})
+            self._put(line)
         self.lines.put(None)
+
+    def _drain_stdout(self) -> None:
+        """Stdout answers stdin only: a listening session's stdout stays silent, so any line there is a fault."""
+        assert self.process.stdout is not None
+        for line in self.process.stdout:
+            if line.strip():
+                self.lines.put({"invalid": f"(on stdout) {line.strip()}"})
+
+    def _read_endpoint(self) -> None:
+        assert self.endpoint is not None
+        while True:
+            try:
+                line = self.endpoint.readline()
+            except OSError:
+                break
+            if not line:
+                break
+            self._put(line.decode("utf-8"))
+        self.lines.put(None)
+
+    def _put(self, line: str) -> None:
+        line = line.strip()
+        if not line:
+            return
+        try:
+            self.lines.put(json.loads(line))
+        except json.JSONDecodeError:
+            self.lines.put({"invalid": line})
 
     def _read_stderr(self) -> None:
         assert self.process.stderr is not None
         for line in self.process.stderr:
             self.stderr.append(line.rstrip())
 
+    def send(self, message: str) -> None:
+        """Writes a raw line and reads nothing (a notification)."""
+        if self.endpoint is not None:
+            self.endpoint.write(message)
+            return
+        assert self.process.stdin is not None
+        self.process.stdin.write(message + "\n")
+        self.process.stdin.flush()
+
     def raw(self, message: str) -> Json:
         """Writes a raw line, then reads the next message (an error or a notification)."""
+        if self.endpoint is not None:
+            self.endpoint.write(message)
+            return self._next()
         assert self.process.stdin is not None
         self.process.stdin.write(message + "\n")
         self.process.stdin.flush()
@@ -127,7 +316,23 @@ class Client:
             fail(f"the RPC closed; stderr: {self.tail()}")
         if "invalid" in message:
             fail(f"stdout is not JSON-RPC: {message['invalid']}")
+        self.record_error(message)
         return message
+
+    def record_error(self, message: Json) -> None:
+        """Notes an error answer's code and kind, from this session or a connection of its own, for
+        `check_errors_described`."""
+        if isinstance(message.get("error"), dict):
+            error = message["error"]
+            self.errors_seen.add((error.get("code"), (error.get("data") or {}).get("kind", "")))
+
+    def check_errors_described(self) -> None:
+        """Every error the session answered is one `describe` lists: its code, and its `data.kind`."""
+        listed = {(entry["code"], entry["kind"]) for entry in self.request("describe")["errors"]}
+        missing = sorted(self.errors_seen - listed)
+        if missing:
+            fail(f"errors that describe does not list (code, kind): {missing}")
+        note(f"error kinds answered: {len(self.errors_seen)}, each in describe's list")
 
     def request(self, method: str, params: Json | None = None) -> Json:
         """Sends one request and returns its result; a JSON-RPC error is raised as a CheckError."""
@@ -161,6 +366,11 @@ class Client:
         return answer
 
     def close(self) -> None:
+        if self.endpoint is not None:
+            self.endpoint.close()
+        # The window has no lifeline: it is asked to end.
+        if self.transport == "attach":
+            self.process.terminate()
         if self.process.stdin is not None:
             self.process.stdin.close()
         try:
@@ -261,7 +471,46 @@ def first_investigation(client: Client, package: str | None) -> Json:
     return available[0]
 
 
+def endpoint_call(client: Client, endpoint: Endpoint, method: str, params: Json) -> Json:
+    """One call on a connection of its own, and its answer; an error answer is recorded with `client`'s."""
+    endpoint.write(json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}))
+    answer: Json = json.loads(endpoint.readline())
+    client.record_error(answer)
+    return answer
+
+
+def check_names(client: Client) -> None:
+    """On the endpoint, an agent names itself first: a call before `hello` is refused, a name in use is refused
+    with the names connected and the connection closed, and a free name is taken."""
+    assert client.discovered is not None
+    other = Endpoint(client.discovered["endpoint"])
+    try:
+        answer = endpoint_call(client, other, "investigations", {})
+        if answer.get("error", {}).get("code") != -32014:
+            fail(f"a call before hello answered {answer}")
+        if "result" not in endpoint_call(client, other, "describe", {}):
+            fail("describe before hello was refused")
+        answer = endpoint_call(client, other, "hello", {"name": AGENT_NAME.upper()})
+        error = answer.get("error", {})
+        if error.get("code") != -32013 or AGENT_NAME not in error.get("data", {}).get("connected", []):
+            fail(f"a name in use answered {answer}")
+        if other.readline() != b"":
+            fail("the connection refused its name stayed open")
+    finally:
+        other.close()
+    second = Endpoint(client.discovered["endpoint"])
+    try:
+        answer = endpoint_call(client, second, "hello", {"name": "rpc-check-second"})
+        if answer.get("result", {}).get("connected") != [AGENT_NAME, "rpc-check-second"]:
+            fail(f"a free name answered {answer}")
+    finally:
+        second.close()
+    note("an agent names itself first: unnamed calls and a name in use are refused, a free name is taken")
+
+
 def check_session(client: Client, out: Path, package: str | None, demos_wanted: list[str]) -> None:
+    if client.transport in ("listen", "attach"):
+        check_names(client)
     describe = client.request("describe")
     names = {method["name"] for method in describe["methods"]}
     for name in ("open", "step", "read"):
@@ -291,6 +540,20 @@ def check_session(client: Client, out: Path, package: str | None, demos_wanted: 
         if stepped["frame"] <= opened["frame"]:
             fail("step did not draw a frame")
         note(f"{demo}: frame and viewport equal the snapshot, step drew a frame")
+        check_instance(client, opened, demo)
+
+
+def check_instance(client: Client, opened: Json, demo: str) -> None:
+    """A call that names the demonstration instance `open` answered runs; one that names another is `moved-on`."""
+    instance = opened.get("instance")
+    if not isinstance(instance, int):
+        fail(f"{demo}: open answered no instance: {opened}")
+    client.request("step", {"frames": 1, "instance": instance})
+    answer = client.call("read", {"target": "frame", "instance": instance + 1})
+    error = answer.get("error") or {}
+    if error.get("code") != -32012 or (error.get("data") or {}).get("kind") != "moved-on":
+        fail(f"{demo}: a read of instance {instance + 1}, {instance} shown, answered {answer}")
+    note(f"{demo}: a call naming its instance runs, one naming another is moved-on")
 
 
 def open_first(client: Client, package: str | None) -> tuple[Json, Json]:
@@ -822,6 +1085,119 @@ def check_errors(client: Client, package: str | None) -> None:
     note("an unknown demo is -32003")
 
 
+def check_images(client: Client, investigation: Json) -> None:
+    """`images.list`, and a read of each kind it lists that is not the frame's."""
+    targets = client.request("images.list")["targets"]
+    kinds = {target["kind"] for target in targets}
+    for kind in ("frame", "view", "resource", "inspect"):
+        if kind not in kinds:
+            fail(f"images.list has no {kind} target: {sorted(kinds)}")
+    resource = next(t["target"] for t in targets if t["kind"] == "resource")
+    image = read_image(client.request("read", {"target": resource}))
+    if image.shape[0] < 1 or image.shape[1] < 1:
+        fail(f"{resource} read nothing")
+    note(f"images.list lists {len(targets)} targets; {resource} reads {image.shape[1]}x{image.shape[0]}")
+    for target in [t["target"] for t in targets if t["kind"] == "image"][:3]:
+        image = read_image(client.request("read", {"target": target}))
+        note(f"{target} reads {image.shape[1]}x{image.shape[0]}")
+    answer = client.call("read", {"target": "image:no-such-image"})
+    if answer.get("error", {}).get("data", {}).get("kind") != "unknown-image":
+        fail(f"an unknown image answered {answer}")
+    note("an unknown image is refused with the known ones")
+
+
+def check_demo(client: Client, out: Path, package: str | None) -> None:
+    """The demonstration methods on the headless session: images, a caption in the frame, animations, waits, the
+    panel opened, and a timeline refused where there is none."""
+    investigation = first_investigation(client, package)
+    client.request("open", {"package": package_arg(investigation), "demo": investigation["demos"][0]})
+    check_images(client, investigation)
+    client.request("step", {"frames": 2})
+    before = read_image(client.request("read", {"target": "frame"}))
+    shown = client.request("caption.show", {"text": "An agent's caption"})
+    client.request("step", {"frames": 1})
+    captioned = read_image(client.request("read", {"target": "frame"}))
+    Image.fromarray(captioned).save(out / "caption.png")
+    # The frame moves on between the two reads; the caption's own change is the bottom quarter's.
+    bottom = before.shape[0] * 3 // 4
+    if not np.any(before[bottom:] != captioned[bottom:]):
+        fail("the caption drew nothing at the bottom of the frame")
+    if not client.request("caption.clear", {"id": shown["id"]})["cleared"]:
+        fail("caption.clear did not clear the caption")
+    note("caption.show draws its line at the bottom of the frame, caption.clear takes it away")
+    camera = client.request("camera.get")["main"]
+    yaw = (camera["yaw"] + 30.0 + 180.0) % 360.0 - 180.0
+    client.request("camera.animate", {"main": {"yaw": yaw}, "seconds": 0.3, "wait": True})
+    client.request("step", {"frames": 1})
+    after = client.request("camera.get")["main"]["yaw"]
+    if abs((after - yaw + 180.0) % 360.0 - 180.0) > 0.01:
+        fail(f"camera.animate ended at yaw {after}, not {yaw}")
+    note("camera.animate with wait answers when the camera is where it asked")
+    animation = client.request("camera.animate", {"main": {"yaw": camera["yaw"]}, "seconds": 60})
+    if not client.request("animate.cancel", {"id": animation["id"]})["cancelled"]:
+        fail("animate.cancel did not find the running animation")
+    note("animate.cancel stops a running animation")
+    waited = client.request("wait", {"seconds": 0.1})
+    if waited.get("waited") != {"seconds": 0.1}:
+        fail(f"wait answered {waited}")
+    # A headless session draws only on `step`: a wait for frames would never end, and is refused.
+    answer = client.call("wait", {"frames": 1})
+    if answer.get("error", {}).get("code") != -32012:
+        fail(f"a headless wait for frames answered {answer}")
+    opened = client.request("ui.open", {"panel": "graph"})
+    if opened["panel"] != "graph":
+        fail(f"ui.open answered {opened}")
+    answer = client.call("ui.open", {"tab": "no-such-tab"})
+    if answer.get("error", {}).get("data", {}).get("kind") != "unknown-tab":
+        fail(f"an unknown tab answered {answer}")
+    answer = client.call("ui.open", {"panel": "no-such-panel"})
+    if answer.get("error", {}).get("data", {}).get("kind") != "unknown-panel":
+        fail(f"an unknown panel answered {answer}")
+    answer = client.call("timeline.play", {})
+    if answer.get("error", {}).get("code") != -32012:
+        fail(f"timeline.play without a timeline answered {answer}")
+    note("wait, ui.open (and its unknown tab and panel), and timeline.play without a timeline answer as they should")
+
+
+def check_attach(client: Client, package: str | None) -> None:
+    """The desktop lab's window, driven through its remote endpoint: the live host opens, waits for frames, reads
+    what the window drew, and refuses what would start a second GPU process."""
+    check_names(client)
+    described = client.request("describe")
+    if described.get("host") != "live":
+        fail(f"describe names the host {described.get('host')}, not live")
+    note("describe names the live host")
+    investigation = first_investigation(client, package)
+    demos = list(investigation["demos"])
+    if not demos:
+        fail(f"{investigation['path']} has no demonstrations")
+    for demo in [demos[-1], demos[0]]:
+        opened = client.request("open", {"package": package_arg(investigation), "demo": demo})
+        if opened["demo"]["key"] != demo or len(opened.get("window", [])) != 2:
+            fail(f"open answered {opened}")
+        width, height = opened["window"]
+        frame = read_image(client.request("read", {"target": "frame"}))
+        if frame.shape[:2] != (height, width):
+            fail(f"{demo}: read a {frame.shape[1]}x{frame.shape[0]} frame of a {width}x{height} window")
+        viewport = client.request("read", {"target": "viewport"})
+        if viewport.get("rect") is None:
+            fail(f"{demo}: read viewport did not say where it was")
+        stepped = client.request("step", {"frames": 3})
+        if stepped["frame"] < opened["frame"] + 3:
+            fail(f"{demo}: step answered at frame {stepped['frame']}, opened at {opened['frame']}")
+        waited = client.request("wait", {"frames": 2})
+        if waited["frame"] < stepped["frame"] + 2 or waited.get("waited") != {"frames": 2}:
+            fail(f"{demo}: wait for 2 frames answered {waited} after frame {stepped['frame']}")
+        note(f"{demo}: opened in the window, its frame and viewport read, step and wait waited for its frames")
+        check_instance(client, opened, demo)
+        client.request("wait", {"frames": 1, "instance": opened["instance"]})
+        note(f"{demo}: a wait for frames takes its instance")
+    answer = client.call("experiment", {"file": "none.toml"})
+    if answer.get("error", {}).get("code") != -32012:
+        fail(f"experiment on the window answered {answer}, not -32012")
+    note("experiment on the window is -32012 (unavailable)")
+
+
 def check_before_open(client: Client) -> None:
     answer = client.call("read", {"target": "frame"})
     error = answer.get("error", {})
@@ -837,9 +1213,25 @@ def main() -> int:
     parser.add_argument("--package", help="the investigation's package (default: the first available)")
     parser.add_argument("--demo", action="append", default=[], help="a demonstration to check (repeatable)")
     parser.add_argument(
-        "--phase", action="append", default=[], choices=["session", "values", "inspect", "reload", "jobs"]
+        "--phase", action="append", default=[], choices=["session", "values", "inspect", "reload", "jobs", "demo"]
     )
     parser.add_argument("--all", action="store_true", help="run every phase in order")
+    parser.add_argument(
+        "--transport",
+        choices=TRANSPORTS,
+        default="stdio",
+        help="speak on stdin/stdout, or start `rpc --listen` and speak on the endpoint its discovery file names",
+    )
+    parser.add_argument(
+        "--attach",
+        action="store_true",
+        help="start the desktop lab (`home --remote on`, a window: needs a display) and check it on its endpoint",
+    )
+    parser.add_argument(
+        "--headless",
+        action="store_true",
+        help="with --attach: the desktop lab without a window (`home --window headless`; no display needed)",
+    )
     parser.add_argument("--keep", action="store_true")
     parser.add_argument(
         "--allow-dirty",
@@ -853,7 +1245,11 @@ def main() -> int:
             file=sys.stderr,
         )
         return 2
-    phases = options.phase or (["session", "values", "inspect", "reload", "jobs"] if options.all else ["session"])
+    phases = options.phase or (
+        ["session", "values", "inspect", "reload", "jobs", "demo"] if options.all else ["session"]
+    )
+    if options.attach:
+        phases, options.transport = ["attach"], "attach"
     if options.out is None:
         # Without `--out`, a fresh folder of this user's own, removed afterwards.
         options.out = Path(tempfile.mkdtemp(prefix="rpc-check-"))
@@ -866,9 +1262,14 @@ def main() -> int:
     try:
         for phase in phases:
             # Each phase has a session of its own, so one phase's open viewer cannot change the next one's checks.
-            client = Client(options.binary, ROOT)
+            try:
+                client = Client(options.binary, ROOT, transport=options.transport, headless=options.headless)
+            except CheckError as error:
+                print(f"FAIL {error}", file=sys.stderr)
+                return 1
             try:
                 run_phase(client, phase, work, options)
+                client.check_errors_described()
             except CheckError as error:
                 print(f"FAIL {error}", file=sys.stderr)
                 print(f"stderr: {client.tail()}", file=sys.stderr)
@@ -897,6 +1298,10 @@ def run_phase(client: Client, phase: str, out: Path, options: argparse.Namespace
         check_reload(client, out, options.package, options.allow_dirty)
     elif phase == "jobs":
         check_jobs(client, out, options.package)
+    elif phase == "demo":
+        check_demo(client, out, options.package)
+    elif phase == "attach":
+        check_attach(client, options.package)
     elif phase == "session":
         check_before_open(client)
         check_session(client, out, options.package, options.demo)

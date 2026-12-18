@@ -15,7 +15,6 @@ use crate::theme;
 use crate::ui::windows::{Dock, WindowId, WindowPlace};
 use crate::volume::Volume;
 use anyhow::{Context, Result};
-use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 /// What the Config page groups the settings by.
@@ -27,16 +26,24 @@ pub enum Category {
     Render,
     /// The volumes.
     Audio,
+    /// Remote control: whether agents may drive the lab.
+    Agents,
 }
 
 impl Category {
-    pub const ALL: [Category; 3] = [Category::Interface, Category::Render, Category::Audio];
+    pub const ALL: [Category; 4] = [
+        Category::Interface,
+        Category::Render,
+        Category::Audio,
+        Category::Agents,
+    ];
 
     pub fn key(self) -> &'static str {
         match self {
             Category::Interface => "interface",
             Category::Render => "render",
             Category::Audio => "audio",
+            Category::Agents => "agents",
         }
     }
 }
@@ -155,6 +162,8 @@ pub struct Config {
     pub theme: String,
     /// Interface: how the code panel draws pseudo-code listings (src/pseudocode.rs).
     pub listing_style: Style,
+    /// Agents: agents on this computer, signed in as this user, may drive the lab (src/remote/).
+    pub remote: bool,
     /// Render: open the homepage and the viewer in borderless fullscreen.
     pub fullscreen: bool,
     /// Audio: the homepage's music.
@@ -171,6 +180,7 @@ impl Default for Config {
             language: Locale::EN,
             theme: theme::DEFAULT.into(),
             listing_style: Style::Blocks,
+            remote: true,
             fullscreen: false,
             music: Volume::new(50),
             narration: Volume::new(100),
@@ -190,6 +200,7 @@ impl Config {
             }
             Category::Render => self.fullscreen != other.fullscreen,
             Category::Audio => self.music != other.music || self.narration != other.narration,
+            Category::Agents => self.remote != other.remote,
         }
     }
 
@@ -204,15 +215,7 @@ impl Config {
     /// `$XDG_CONFIG_HOME/render-lab/config.toml`, else `%APPDATA%\render-lab/config.toml` on Windows, else
     /// `~/.config/render-lab/config.toml`.
     pub fn default_path() -> Option<PathBuf> {
-        #[cfg(windows)]
-        let appdata = std::env::var_os("APPDATA");
-        #[cfg(not(windows))]
-        let appdata: Option<OsString> = None;
-        config_path(
-            std::env::var_os("XDG_CONFIG_HOME"),
-            appdata,
-            std::env::var_os("HOME"),
-        )
+        crate::platform::dirs::config_dir().map(|dir| dir.join("config.toml"))
     }
 
     /// The settings in `path`; the defaults when the file does not exist.
@@ -226,6 +229,11 @@ impl Config {
         let document = toml_edit::Document::parse(text)
             .with_context(|| format!("parse {}", path.display()))?;
         let mut config = Config::default();
+        if let Some(item) = document.get("remote") {
+            config.remote = item
+                .as_bool()
+                .with_context(|| format!("{}: `remote` must be true or false", path.display()))?;
+        }
         if let Some(item) = document.get("fullscreen") {
             config.fullscreen = item.as_bool().with_context(|| {
                 format!("{}: `fullscreen` must be true or false", path.display())
@@ -298,7 +306,7 @@ impl Config {
 
     pub fn to_toml(&self) -> String {
         let mut text = format!(
-            "# Render Lab settings, written by the homepage's Config page.\n\n# Interface: the homepage's language and the narrated edition it offers first ({}).\nlanguage = \"{}\"\n\n# Interface: the theme, a file's stem in a themes/ folder beside the binary or beside this file.\ntheme = \"{}\"\n\n# Interface: how the code panel draws pseudo-code listings: blocks, or text.\nlisting_style = \"{}\"\n\n# Render: open the homepage and the viewer in borderless fullscreen.\nfullscreen = {}\n",
+            "# Render Lab settings, written by the homepage's Config page.\n\n# Interface: the homepage's language and the narrated edition it offers first ({}).\nlanguage = \"{}\"\n\n# Interface: the theme, a file's stem in a themes/ folder beside the binary or beside this file.\ntheme = \"{}\"\n\n# Interface: how the code panel draws pseudo-code listings: blocks, or text.\nlisting_style = \"{}\"\n\n# Agents: let agents on this computer, signed in as you, drive the lab (its remote endpoint).\nremote = {}\n\n# Render: open the homepage and the viewer in borderless fullscreen.\nfullscreen = {}\n",
             Locale::all()
                 .into_iter()
                 .map(Locale::code)
@@ -307,6 +315,7 @@ impl Config {
             self.language.code(),
             self.theme.replace('\\', "\\\\").replace('"', "\\\""),
             self.listing_style.key(),
+            self.remote,
             self.fullscreen
         );
         for (name, what, volume) in [
@@ -349,20 +358,6 @@ impl Config {
     }
 }
 
-/// The settings file in the first absolute folder of `xdg` and `appdata` (Windows's), else in `home/.config`.
-fn config_path(
-    xdg: Option<OsString>,
-    appdata: Option<OsString>,
-    home: Option<OsString>,
-) -> Option<PathBuf> {
-    let base = xdg
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .or_else(|| appdata.map(PathBuf::from).filter(|p| p.is_absolute()))
-        .or_else(|| home.map(|h| PathBuf::from(h).join(".config")))?;
-    Some(base.join("render-lab").join("config.toml"))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -377,6 +372,7 @@ mod tests {
             language: Locale::from_code("zh-CN").unwrap(),
             theme: "tokyo-night".into(),
             listing_style: Style::Text,
+            remote: false,
             music: Volume {
                 percent: 30,
                 muted: true,
@@ -405,6 +401,9 @@ mod tests {
                 ..Config::default()
             }
         );
+        assert!(Config::default().remote);
+        std::fs::write(&path, "remote = 1\n").unwrap();
+        assert!(Config::load(&path).is_err());
         std::fs::write(&path, "music_volume = 101\n").unwrap();
         assert!(Config::load(&path).is_err());
         std::fs::write(&path, "language = \"fr\"\n").unwrap();
@@ -414,61 +413,5 @@ mod tests {
         std::fs::write(&path, "listing_style = \"scratch\"\n").unwrap();
         assert!(Config::load(&path).is_err());
         std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn the_settings_file_follows_the_platform() {
-        let root = std::env::current_dir().unwrap();
-        let xdg = root.join("xdg");
-        let appdata = root.join("appdata");
-        let home = root.join("home");
-        let in_folder = |base: &Path| base.join("render-lab").join("config.toml");
-        let path = |xdg: Option<&Path>, appdata: Option<&Path>, home: Option<&Path>| {
-            config_path(
-                xdg.map(|p| p.as_os_str().to_owned()),
-                appdata.map(|p| p.as_os_str().to_owned()),
-                home.map(|p| p.as_os_str().to_owned()),
-            )
-        };
-        assert_eq!(
-            path(Some(&xdg), Some(&appdata), Some(&home)),
-            Some(in_folder(&xdg))
-        );
-        // A relative folder is not used, so the next one is.
-        assert_eq!(
-            path(Some(Path::new("xdg")), Some(&appdata), Some(&home)),
-            Some(in_folder(&appdata))
-        );
-        assert_eq!(
-            path(None, Some(Path::new("appdata")), Some(&home)),
-            Some(home.join(".config").join("render-lab").join("config.toml"))
-        );
-        assert_eq!(
-            path(None, Some(&appdata), Some(&home)),
-            Some(in_folder(&appdata))
-        );
-        assert_eq!(
-            path(None, None, Some(&home)),
-            Some(home.join(".config").join("render-lab").join("config.toml"))
-        );
-        assert_eq!(path(None, None, None), None);
-    }
-
-    /// The regression this fixes: on Windows the settings go to `%APPDATA%`, not to the `$HOME/.config` the lab
-    /// looked for. Windows does not set `HOME`; a Git Bash shell does, so `APPDATA` must still win there.
-    #[cfg(windows)]
-    #[test]
-    fn the_default_path_uses_appdata_on_windows() {
-        let Some(appdata) = std::env::var_os("APPDATA") else {
-            return; // no roaming folder here: nothing to check
-        };
-        let xdg = std::env::var_os("XDG_CONFIG_HOME");
-        if xdg.as_deref().is_some_and(|p| Path::new(p).is_absolute()) {
-            return; // an absolute XDG folder wins; the helper test covers that case
-        }
-        assert_eq!(
-            Config::default_path(),
-            Some(Path::new(&appdata).join("render-lab").join("config.toml"))
-        );
     }
 }
