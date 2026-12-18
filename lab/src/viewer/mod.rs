@@ -74,6 +74,7 @@ use control::input::InputController;
 use frame::*;
 pub use headless::run_headless;
 pub use model::Model;
+pub(crate) use model::{Edit, refuse_while_playing};
 pub use msg::{CameraTarget, Change, GestureId};
 pub(crate) use msg::{Msg, Refusal, Source};
 pub use snapshot::*;

@@ -61,30 +61,68 @@ pub(super) fn check(model: &Model, cx: &UpdateCtx<'_>, change: &Change) -> Resul
     if matches!(change, Change::Confirm(_)) || holds(cx, change).is_some() {
         return Ok(());
     }
-    let playing = model.timeline_playing();
-    let what = match change {
+    let edit = match change {
         Change::ToggleTimeline if cx.timeline.is_none() => return Err(Refusal::Ignored),
-        Change::PlayTimeline { .. } | Change::PauseTimeline if model.timeline.is_none() => {
-            return Err(Refusal::NoTimeline);
+        Change::PlayTimeline { .. } | Change::PauseTimeline => {
+            return refuse_without_timeline(model);
         }
-        Change::SetParam(..) | Change::ResetParameters => "the values",
-        Change::SetHighlight(_) => "the highlight",
-        Change::SetPanel(_) => "the panel and the inspector",
+        Change::SetParam(..) | Change::ResetParameters => Edit::Values,
+        Change::SetHighlight(_) => Edit::Highlight,
+        Change::SetPanel(_) | Change::Inspect(_) => Edit::PanelOrInspect,
         // The dock's camera sliders: a playing timeline holds the main camera, not the free one's view or a
         // view's own camera (`apply_edit`'s guards).
         Change::SetCamera(_)
             if !(model.focus == ViewId::FREE && free_camera_on(model, cx))
                 && over_camera(cx, model.focus).is_none() =>
         {
-            "the main camera"
+            Edit::MainCamera
         }
         // The pointer's moves (a drag, the wheel, the fly keys): a playing timeline holds every camera but the
         // free one, a view's own too (`SetCamera` lets a view's own move).
-        Change::MoveCamera { target, .. } if *target != CameraTarget::Free => "the main camera",
+        Change::MoveCamera { target, .. } if *target != CameraTarget::Free => Edit::MainCamera,
         _ => return Ok(()),
     };
-    if playing {
-        return Err(Refusal::Playing { what });
+    refuse_while_playing(model, edit)
+}
+
+/// What a playing timeline holds: an edit of its shot that would not show.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Edit {
+    /// The shot's values (the dock's sliders, `values.set`, a reset).
+    Values,
+    /// The main camera (its sliders, a pointer's move, `camera.set`'s `main`).
+    MainCamera,
+    /// The panel's mode and the inspector's key.
+    PanelOrInspect,
+    /// The highlighted fields of the code.
+    Highlight,
+}
+
+impl Edit {
+    /// The edit as a refusal names it.
+    pub(crate) fn what(self) -> &'static str {
+        match self {
+            Edit::Values => "the values",
+            Edit::MainCamera => "the main camera",
+            Edit::PanelOrInspect => "the panel and the inspector",
+            Edit::Highlight => "the highlight",
+        }
+    }
+}
+
+/// The playback rule, written once: a playing timeline draws its own shot, so `edit` of it is refused. `update`
+/// applies it, and the RPC's handlers ask it where their errors' order needs it.
+pub(crate) fn refuse_while_playing(model: &Model, edit: Edit) -> Result<(), Refusal> {
+    if model.timeline_playing() {
+        return Err(Refusal::Playing { what: edit.what() });
+    }
+    Ok(())
+}
+
+/// The timeline rule, written once: playing or pausing needs a loaded timeline.
+fn refuse_without_timeline(model: &Model) -> Result<(), Refusal> {
+    if model.timeline.is_none() {
+        return Err(Refusal::NoTimeline);
     }
     Ok(())
 }
