@@ -80,8 +80,8 @@ impl follow_ups::Viewer for App {
             leaving,
             popups,
             options,
-            gizmo_hover,
             features,
+            input,
             ..
         } = self;
         let mut cx = model::UpdateCtx {
@@ -96,10 +96,15 @@ impl follow_ups::Viewer for App {
             leaving,
             popups,
             options,
-            gizmo_hover,
             features,
         };
-        model::update(model, &mut cx, msg)
+        let selects = matches!(msg.change, Change::Select(_));
+        let outcome = model::update(model, &mut cx, msg)?;
+        if selects {
+            // The hovered handle was on the gizmo of the entity selected before (`gizmo_shape`).
+            input.gizmo_hover = None;
+        }
+        Ok(outcome)
     }
 
     fn features_mut(&mut self) -> &mut crate::feature::Features {

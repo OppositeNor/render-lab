@@ -38,7 +38,7 @@ impl App {
             b::SKIP_BACK if self.model.timeline_mode() => self.skip(-SKIP_SECONDS),
             b::SKIP_ON if self.model.timeline_mode() => self.skip(SKIP_SECONDS),
             // Shift+Right is left to the features (it nudges the experiment's wipe).
-            b::STEP if self.modifiers.shift => {}
+            b::STEP if self.input.modifiers.shift => {}
             b::STEP | b::STEP_ALSO => self.apply(Change::Step),
             b::RESET => self.apply(Change::Reset),
             b::TIMELINE => self.apply(Change::ToggleTimeline),
@@ -97,7 +97,7 @@ impl App {
         if button == MouseButton::Left
             && let Some(drag) = self.gizmo_at(at)
         {
-            self.gizmo_drag = Some(drag);
+            self.input.gizmo_drag = Some(drag);
             return;
         }
         // A left press on a picture with a click handler picks there at once,
@@ -120,7 +120,7 @@ impl App {
         if let Some((handler, picture)) = &inset {
             self.run_inset_click(handler, *picture, point);
         }
-        self.drag = Some(Drag {
+        self.input.drag = Some(Drag {
             button,
             view,
             last: at,
@@ -171,13 +171,13 @@ impl App {
     }
 
     pub fn pointer_move(&mut self, at: Vec2) {
-        self.cursor = at;
-        if let Some((drag, entity)) = self.gizmo_drag.clone() {
+        self.input.cursor = at;
+        if let Some((drag, entity)) = self.input.gizmo_drag.clone() {
             self.drag_gizmo(&drag, &entity, at);
             return;
         }
-        let Some(mut drag) = self.drag.clone() else {
-            self.gizmo_hover = if self.ui_has_pointer {
+        let Some(mut drag) = self.input.drag.clone() else {
+            self.input.gizmo_hover = if self.ui_has_pointer {
                 None
             } else {
                 self.gizmo_shape(at)
@@ -188,7 +188,7 @@ impl App {
         let delta = at - drag.last;
         drag.moved += delta.length();
         drag.last = at;
-        self.drag = Some(drag.clone());
+        self.input.drag = Some(drag.clone());
         // A playing timeline holds its camera; the free camera stays the viewer's to move.
         if self.timeline_playing() && drag.view != ViewId::FREE {
             return;
@@ -204,7 +204,7 @@ impl App {
         }
         let height = self.viewport_height();
         // Left orbits (Shift: pans), middle pans; held right flies: the pointer turns the view about the eye.
-        let shift = self.modifiers.shift;
+        let shift = self.input.modifiers.shift;
         self.move_camera(drag.view, |camera| match drag.button {
             crate::bindings::ORBIT if shift => camera.pan(delta, height),
             crate::bindings::ORBIT => camera.orbit(delta),
@@ -368,7 +368,8 @@ impl App {
     /// The view a held right button flies (src/camera.rs `OrbitCamera::fly`), if any: WASD move along the view,
     /// Q and E down and up the world's Y; Shift faster.
     pub(super) fn flying(&self) -> Option<ViewId> {
-        self.drag
+        self.input
+            .drag
             .as_ref()
             .filter(|d| d.button == crate::bindings::FLY && d.inset.is_none())
             .map(|d| d.view)
@@ -379,7 +380,7 @@ impl App {
     pub(super) fn fly_step(&mut self, dt: f32) {
         let Some(view) = self.flying() else { return };
         use crate::bindings as b;
-        let held = |code: KeyCode| self.held.contains(&code) as i32 as f32;
+        let held = |code: KeyCode| self.input.held.contains(&code) as i32 as f32;
         let axis = glam::Vec3::new(
             held(b::FLY_RIGHT) - held(b::FLY_LEFT),
             held(b::FLY_UP) - held(b::FLY_DOWN),
@@ -388,8 +389,8 @@ impl App {
         if axis == glam::Vec3::ZERO {
             return;
         }
-        let speed = self.fly_speed
-            * if self.modifiers.shift {
+        let speed = self.input.fly_speed
+            * if self.input.modifiers.shift {
                 FLY_SHIFT
             } else {
                 1.0
@@ -399,10 +400,12 @@ impl App {
     }
 
     pub fn pointer_up(&mut self, button: MouseButton, at: Vec2) {
-        if button == MouseButton::Left && self.gizmo_drag.take().is_some() {
+        if button == MouseButton::Left && self.input.gizmo_drag.take().is_some() {
             return;
         }
-        let Some(drag) = self.drag.take() else { return };
+        let Some(drag) = self.input.drag.take() else {
+            return;
+        };
         // A press on a picture already picked, and its drag kept picking.
         if drag.inset.is_some() {
             return;
@@ -425,24 +428,24 @@ impl App {
 
     /// A cursor move in window pixels, for egui and the 3D view.
     pub fn cursor_moved(&mut self, p: Vec2) {
-        self.egui_events
-            .push(egui::Event::PointerMoved(self.to_egui(p)));
+        self.input
+            .push_egui(egui::Event::PointerMoved(self.to_egui(p)));
         self.pointer_move(p);
     }
 
     pub fn mouse_button(&mut self, button: MouseButton, pressed: bool) {
         if let Some(b) = crate::window::pointer_button(button) {
-            self.egui_events.push(egui::Event::PointerButton {
-                pos: self.to_egui(self.cursor),
+            self.input.push_egui(egui::Event::PointerButton {
+                pos: self.to_egui(self.input.cursor),
                 button: b,
                 pressed,
-                modifiers: self.modifiers,
+                modifiers: self.input.modifiers,
             });
         }
         if pressed {
-            self.pointer_down(button, self.cursor);
+            self.pointer_down(button, self.input.cursor);
         } else {
-            self.pointer_up(button, self.cursor);
+            self.pointer_up(button, self.input.cursor);
         }
     }
 
@@ -459,37 +462,37 @@ impl App {
             PhysicalKey::Code(KeyCode::Home) => Some(egui::Key::Home),
             PhysicalKey::Code(KeyCode::End) => Some(egui::Key::End),
             PhysicalKey::Code(KeyCode::Tab) => Some(egui::Key::Tab),
-            PhysicalKey::Code(KeyCode::KeyA) if self.modifiers.command => Some(egui::Key::A),
+            PhysicalKey::Code(KeyCode::KeyA) if self.input.modifiers.command => Some(egui::Key::A),
             _ => None,
         };
         if let Some(key) = key {
-            self.egui_events.push(egui::Event::Key {
+            self.input.push_egui(egui::Event::Key {
                 key,
                 physical_key: None,
                 pressed,
                 repeat: event.repeat,
-                modifiers: self.modifiers,
+                modifiers: self.input.modifiers,
             });
         }
         if let (true, Some(text)) = (pressed, &event.text)
             && !text.chars().any(char::is_control)
         {
-            self.egui_events.push(egui::Event::Text(text.to_string()));
+            self.input.push_egui(egui::Event::Text(text.to_string()));
         }
     }
 
     pub fn wheel(&mut self, steps: f32) {
         // Flying, the wheel sets the fly speed.
         if self.flying().is_some() {
-            self.fly_speed =
-                (self.fly_speed * 1.2f32.powf(steps)).clamp(FLY_SPEED_MIN, FLY_SPEED_MAX);
+            self.input.fly_speed =
+                (self.input.fly_speed * 1.2f32.powf(steps)).clamp(FLY_SPEED_MIN, FLY_SPEED_MAX);
             return;
         }
         // A paused diagram zooms itself (src/diagram.rs).
         if self.paused_diagram() {
             return;
         }
-        let under = self.view_at(self.cursor).map(|(v, _)| v);
+        let under = self.view_at(self.input.cursor).map(|(v, _)| v);
         if under == Some(ViewId::FREE) && !self.ui_has_pointer {
             self.move_camera(ViewId::FREE, |camera| camera.zoom(steps));
         } else if !self.timeline_playing() && !self.ui_has_pointer {

@@ -34,7 +34,6 @@ pub(crate) struct UpdateCtx<'a> {
     pub leaving: &'a mut bool,
     pub popups: &'a mut Popups,
     pub options: &'a ViewerOptions,
-    pub gizmo_hover: &'a mut Option<crate::gizmo::Handle>,
     pub features: &'a crate::feature::Features,
 }
 
@@ -255,10 +254,7 @@ impl Updater<'_, '_> {
             }
             Change::Window(id, change) => self.change_window(id, change),
             Change::ToggleHelp => self.m.help = !self.m.help,
-            Change::Select(id) => {
-                self.m.selected = id;
-                *self.cx.gizmo_hover = None;
-            }
+            Change::Select(id) => self.m.selected = id,
             Change::SetGizmo(mode) => self.m.gizmo_mode = mode,
             Change::SaveLayout | Change::ResetLayout | Change::LayoutPreset(_) => {
                 self.layout_action(action)

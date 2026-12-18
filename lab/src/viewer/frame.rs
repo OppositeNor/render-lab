@@ -163,7 +163,7 @@ impl App {
         }
         let raw_input = egui::RawInput {
             time: Some(self.frames as f64 / 60.0),
-            events: std::mem::take(&mut self.egui_events),
+            events: self.input.take_egui_events(),
             ..Default::default()
         };
         // The focused view's state, when it is not the main view's (src/view.rs): the dock shows and sets it.
@@ -324,8 +324,8 @@ impl App {
             preset: self.model.preset(),
             gizmo: crate::ui::GizmoView {
                 mode: self.model.gizmo_mode(),
-                hover: self.gizmo_hover,
-                active: self.gizmo_drag.as_ref().map(|(d, _)| d.handle),
+                hover: self.input.gizmo_hover(),
+                active: self.input.gizmo_active(),
             },
             focus_rect: self
                 .renderer

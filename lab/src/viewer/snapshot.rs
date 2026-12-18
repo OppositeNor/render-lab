@@ -394,14 +394,14 @@ pub fn snapshot_camera(options: ViewerOptions, png: &std::path::Path) -> Result<
             before.yaw, orbit.yaw
         ),
     )?;
-    app.modifiers.shift = true;
+    app.input.set_modifiers(egui::Modifiers::SHIFT);
     camera_drag(
         &mut app,
         (&buffer, center),
         MouseButton::Left,
         Vec2::new(120.0, 60.0),
     )?;
-    app.modifiers.shift = false;
+    app.input.set_modifiers(egui::Modifiers::NONE);
     let pan = app.model.shot().camera;
     let moved = (glam::Vec3::from(pan.target) - glam::Vec3::from(orbit.target)).length();
     check(
@@ -481,21 +481,21 @@ fn check_flying(
         down.y < -1e-3 && down.x.abs() < 1e-5 && down.z.abs() < 1e-5,
         format!("Q flies down the world's Y: {:.3} m", down.y),
     )?;
-    let speed = app.fly_speed;
+    let speed = app.input.fly_speed();
     app.wheel(3.0);
     check(
         checks,
-        app.fly_speed > speed && app.model.shot().camera.distance == q.distance,
+        app.input.fly_speed() > speed && app.model.shot().camera.distance == q.distance,
         format!(
             "the wheel while flying sets the speed: {speed:.2} → {:.2} m/s, distance kept",
-            app.fly_speed
+            app.input.fly_speed()
         ),
     )?;
     app.mouse_button(MouseButton::Right, false);
     // Released, the keys and the wheel are the viewer's again.
-    app.held.push(KeyCode::KeyW);
+    app.input.key_state(KeyCode::KeyW, true);
     app.render(Some(buffer))?;
-    app.held.clear();
+    app.input.focus_lost();
     check(
         checks,
         app.model.shot().camera.eye().distance(q.eye()) < 1e-4,
@@ -578,7 +578,7 @@ pub fn snapshot_scene(
         let (grab, to) = (origin + grab, origin + to);
         app.cursor_moved(grab);
         app.render(Some(&buffer))?;
-        let hovered = app.gizmo_hover;
+        let hovered = app.input.gizmo_hover();
         app.mouse_button(MouseButton::Left, true);
         for k in 1..=8 {
             app.cursor_moved(grab + (to - grab) * (k as f32 / 8.0));
@@ -751,7 +751,7 @@ pub fn snapshot_played(options: ViewerOptions, frames: u64, png: &std::path::Pat
 
 /// The left button pressed (or let go) at `at`, as egui sees it.
 fn press(app: &mut App, at: egui::Pos2, pressed: bool) {
-    app.egui_events.push(egui::Event::PointerButton {
+    app.input.push_egui(egui::Event::PointerButton {
         pos: at,
         button: egui::PointerButton::Primary,
         pressed,
@@ -761,12 +761,12 @@ fn press(app: &mut App, at: egui::Pos2, pressed: bool) {
 
 /// A drag from `from` to `to` in steps, a frame each (read back into `buffer`), as egui sees a pointer.
 fn drag(app: &mut App, buffer: &wgpu::Buffer, from: egui::Pos2, to: egui::Pos2) -> Result<()> {
-    app.egui_events.push(egui::Event::PointerMoved(from));
+    app.input.push_egui(egui::Event::PointerMoved(from));
     app.render(Some(buffer))?;
     press(app, from, true);
     app.render(Some(buffer))?;
     for k in 1..=6 {
-        app.egui_events.push(egui::Event::PointerMoved(
+        app.input.push_egui(egui::Event::PointerMoved(
             from + (to - from) * (k as f32 / 6.0),
         ));
         app.render(Some(buffer))?;
@@ -832,13 +832,13 @@ fn hold_key(
     buffer: &wgpu::Buffer,
     code: KeyCode,
 ) -> Result<crate::camera::OrbitCamera> {
-    app.held.push(code);
+    app.input.key_state(code, true);
     app.key(code, None);
     for _ in 0..6 {
         std::thread::sleep(std::time::Duration::from_millis(15));
         app.render(Some(buffer))?;
     }
-    app.held.retain(|k| *k != code);
+    app.input.key_state(code, false);
     app.render(Some(buffer))?;
     Ok(app.model.shot().camera)
 }

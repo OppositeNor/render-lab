@@ -57,6 +57,7 @@ use winit::platform::run_on_demand::EventLoopExtRunOnDemand;
 use winit::window::{Window, WindowId};
 
 mod actions;
+mod control;
 mod events;
 mod follow_ups;
 mod frame;
@@ -69,6 +70,7 @@ mod remote;
 /// The offscreen viewer the RPC session drives.
 pub mod session;
 mod snapshot;
+use control::input::{Drag, FLY_SHIFT, FLY_SPEED_MAX, FLY_SPEED_MIN, InputController};
 use frame::*;
 pub use headless::run_headless;
 pub use model::Model;
@@ -87,13 +89,6 @@ const SKIP_NOTICE: std::time::Duration = std::time::Duration::from_millis(900);
 /// The next demonstration instance: one per viewer or demonstration opened, so an animation ends when its own is
 /// replaced or opened again.
 static NEXT_DEMO_INSTANCE: AtomicU64 = AtomicU64::new(1);
-
-/// The fly camera (the right button held; its keys are src/bindings.rs's): its speed in metres a second at
-/// first and its range (the wheel changes it while flying), and how much faster Shift moves it.
-const FLY_SPEED: f32 = 2.5;
-const FLY_SPEED_MIN: f32 = 0.1;
-const FLY_SPEED_MAX: f32 = 50.0;
-const FLY_SHIFT: f32 = 3.0;
 
 pub struct ViewerOptions {
     pub timeline: Option<PathBuf>,
@@ -154,18 +149,6 @@ pub struct Surface {
     blit_group: wgpu::BindGroup,
 }
 
-#[derive(Clone)]
-struct Drag {
-    button: MouseButton,
-    /// The view pressed on (src/view.rs): the drag moves its camera, the click goes to it.
-    view: ViewId,
-    last: Vec2,
-    moved: f32,
-    /// A press on an inset's picture with a click handler: the handler and
-    /// the picture (canvas points); the drag moves the picked point.
-    inset: Option<(String, egui::Rect)>,
-}
-
 /// The window while its scene loads (src/loading.rs): the surface, and
 /// the device the loading page draws with.
 struct Pending {
@@ -196,18 +179,9 @@ pub struct App {
     /// and when (a success shows for a few seconds, a failure until fixed).
     shader_reload: Option<(String, bool, Instant)>,
     audio: Option<crate::audio::AudioPlayer>,
-    cursor: Vec2,
-    drag: Option<Drag>,
-    /// The keys held down (the fly camera's movement).
-    held: Vec<KeyCode>,
-    /// The fly camera's speed in metres a second.
-    fly_speed: f32,
-    /// The gizmo's handle under the pointer, and the drag of one (src/gizmo.rs) with the entity it moves.
-    gizmo_hover: Option<crate::gizmo::Handle>,
-    gizmo_drag: Option<(crate::gizmo::Drag, crate::entity::Entity)>,
+    /// What the keyboard and the pointer hold between events.
+    input: InputController,
     pub ui_has_pointer: bool,
-    egui_events: Vec<egui::Event>,
-    modifiers: egui::Modifiers,
     /// The dock's slider rectangles from the last frame.
     pub dock_widgets: Vec<(String, egui::Rect)>,
     pub last_content: Option<FrameContent>,
@@ -310,15 +284,8 @@ impl App {
             skip: None,
             shader_reload: None,
             audio,
-            cursor: Vec2::ZERO,
-            drag: None,
-            held: Vec::new(),
-            fly_speed: FLY_SPEED,
-            gizmo_hover: None,
-            gizmo_drag: None,
+            input: InputController::default(),
             ui_has_pointer: false,
-            egui_events: Vec::new(),
-            modifiers: egui::Modifiers::default(),
             dock_widgets: Vec::new(),
             last_content: None,
             last_main_content: None,

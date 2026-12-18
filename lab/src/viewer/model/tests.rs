@@ -20,7 +20,6 @@ struct Parts {
     leaving: bool,
     popups: crate::popup::Popups,
     options: ViewerOptions,
-    gizmo_hover: Option<crate::gizmo::Handle>,
     features: crate::feature::Features,
 }
 
@@ -51,7 +50,6 @@ impl Parts {
                 layout: Default::default(),
                 settings: None,
             },
-            gizmo_hover: None,
             // No feature: none holds unsaved work, none adds a view.
             features: crate::feature::Features::default(),
         }
@@ -70,7 +68,6 @@ impl Parts {
             leaving: &mut self.leaving,
             popups: &mut self.popups,
             options: &self.options,
-            gizmo_hover: &mut self.gizmo_hover,
             features: &self.features,
         }
     }
