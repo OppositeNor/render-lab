@@ -35,7 +35,10 @@ pub struct Dock<'a> {
     playing: bool,
     /// Parameters the demonstration's animation drives.
     animated: Vec<String>,
-    pub actions: Vec<Change>,
+    pub actions: ui::Actions,
+    /// The drag of the slider `number` drew last: its widget's id while it is dragged and on the frame it is let
+    /// go; none for a typed value or a click.
+    gesture: Option<crate::viewer::GestureId>,
     /// Named widget rectangles, for the autotests.
     pub widgets: Vec<(String, Rect)>,
     /// The demonstration's defaults, when a tab's rows mark each changed value
@@ -170,7 +173,8 @@ impl<'a> Dock<'a> {
                 );
                 keys
             },
-            actions: Vec::new(),
+            actions: ui::Actions::default(),
+            gesture: None,
             widgets: Vec::new(),
             defaults: None,
             tabs: viewer.features.tabs(viewer.timeline_mode),
@@ -409,9 +413,10 @@ impl Dock<'_> {
                 if camera {
                     let mut c = self.state.camera;
                     c.set(channel, Value::F32(v));
-                    self.actions.push(Change::SetCamera(c));
+                    self.actions.push_in(Change::SetCamera(c), self.gesture);
                 } else {
-                    self.actions.push(Change::SetParam(channel, v));
+                    self.actions
+                        .push_in(Change::SetParam(channel, v), self.gesture);
                 }
             }
         }
@@ -554,13 +559,16 @@ impl Dock<'_> {
         self.reset_cell(ui, key);
         ui.end_row();
         self.widgets.push((key.to_string(), r.rect));
+        self.gesture =
+            (r.dragged() || r.drag_stopped()).then(|| crate::viewer::GestureId(r.id.value()));
         r.changed().then_some(v)
     }
 
     /// A grid row with a slider for the parameter `param`.
     pub fn slider(&mut self, ui: &mut Ui, param: &'static str, row: SliderRow) {
         if let Some(v) = self.number(ui, param, row, self.state.p(param)) {
-            self.actions.push(Change::SetParam(param, v));
+            self.actions
+                .push_in(Change::SetParam(param, v), self.gesture);
         }
     }
 }

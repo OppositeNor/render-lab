@@ -221,11 +221,20 @@ impl App {
             }
             self.last_insets = result.report.insets;
         }
-        for action in chrome.actions {
-            self.apply(action);
-        }
+        self.send_actions(chrome.actions);
         self.update_features();
         Ok(())
+    }
+
+    /// What the chrome asked this frame, sent through `update` in order as the user's, each with its drag.
+    fn send_actions(&mut self, actions: crate::ui::Actions) {
+        for (change, gesture) in actions {
+            let _ = self.send(Msg {
+                source: Source::User,
+                gesture,
+                change,
+            });
+        }
     }
 
     /// Live reload: about twice a second, the checkout's WGSL files changed since are read
@@ -305,7 +314,7 @@ impl App {
                 }),
             status: self.status(),
             tab: self.model.tab(),
-            actions: Vec::new(),
+            actions: Default::default(),
             ui_has_pointer: false,
             widgets: Vec::new(),
             popups: std::mem::take(&mut self.popups),

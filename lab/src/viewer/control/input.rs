@@ -5,7 +5,7 @@
 
 use crate::camera::{OrbitCamera, Projector};
 use crate::view::ViewId;
-use crate::viewer::{CameraTarget, Change, Msg};
+use crate::viewer::{CameraTarget, Change, GestureId, Msg};
 use glam::Vec2;
 use winit::event::{ElementState, MouseButton};
 use winit::keyboard::{KeyCode, PhysicalKey};
@@ -32,6 +32,8 @@ struct Drag {
     /// A press on an inset's picture with a click handler: the handler and
     /// the picture (canvas points); the drag moves the picked point.
     inset: Option<(String, egui::Rect)>,
+    /// The gesture its moves carry, from the press to the release.
+    gesture: GestureId,
 }
 
 /// What input asks of the viewer itself, not of the model.
@@ -66,6 +68,14 @@ impl InputOut {
         }
     }
 
+    /// The messages as changes of the drag `gesture`.
+    fn in_gesture(mut self, gesture: GestureId) -> Self {
+        for msg in &mut self.msgs {
+            msg.gesture = Some(gesture);
+        }
+        self
+    }
+
     fn intent(intent: Intent) -> Self {
         InputOut {
             msgs: Vec::new(),
@@ -84,9 +94,11 @@ pub(crate) struct InputController {
     fly_speed: f32,
     /// The gizmo's handle under the pointer, and the drag of one (src/gizmo.rs) with the entity it moves.
     gizmo_hover: Option<crate::gizmo::Handle>,
-    gizmo_drag: Option<(crate::gizmo::Drag, crate::entity::Entity)>,
+    gizmo_drag: Option<(crate::gizmo::Drag, crate::entity::Entity, GestureId)>,
     modifiers: egui::Modifiers,
     egui_events: Vec<egui::Event>,
+    /// The next drag's gesture number.
+    next_gesture: u64,
 }
 
 impl Default for InputController {
@@ -100,6 +112,7 @@ impl Default for InputController {
             gizmo_drag: None,
             modifiers: egui::Modifiers::default(),
             egui_events: Vec::new(),
+            next_gesture: 1,
         }
     }
 }
@@ -140,12 +153,18 @@ impl InputController {
 
     /// The gizmo's handle being dragged.
     pub(crate) fn gizmo_active(&self) -> Option<crate::gizmo::Handle> {
-        self.gizmo_drag.as_ref().map(|(d, _)| d.handle)
+        self.gizmo_drag.as_ref().map(|(d, _, _)| d.handle)
     }
 
     /// A selection made: the hovered handle was on the gizmo of the entity selected before (`gizmo_shape`).
     pub(crate) fn selected(&mut self) {
         self.gizmo_hover = None;
+    }
+
+    /// A press starts a drag: a new gesture, which its moves carry until the release.
+    fn open_gesture(&mut self) -> GestureId {
+        self.next_gesture += 1;
+        GestureId(self.next_gesture - 1)
     }
 
     /// An event for egui's next frame.
@@ -244,8 +263,10 @@ impl InputController {
         if button == MouseButton::Left
             && let Some(drag) = gizmo_at(v, at)
         {
-            self.gizmo_drag = Some(drag);
-            return InputOut::msg(Change::EndIntro);
+            let (drag, entity) = drag;
+            let gesture = self.open_gesture();
+            self.gizmo_drag = Some((drag, entity, gesture));
+            return InputOut::msg(Change::EndIntro).in_gesture(gesture);
         }
         // A left press on a picture with a click handler picks there at once,
         // and dragging keeps picking under the cursor.
@@ -267,20 +288,22 @@ impl InputController {
             }),
             None => InputOut::default(),
         };
+        let gesture = self.open_gesture();
         self.drag = Some(Drag {
             button,
             view,
             last: at,
             moved: 0.0,
             inset,
+            gesture,
         });
         out
     }
 
     fn pointer_move(&mut self, at: Vec2, v: &InputView) -> InputOut {
         self.cursor = at;
-        if let Some((drag, entity)) = &self.gizmo_drag {
-            return drag_gizmo(v, drag, entity, at);
+        if let Some((drag, entity, gesture)) = &self.gizmo_drag {
+            return drag_gizmo(v, drag, entity, at).in_gesture(*gesture);
         }
         let Some(drag) = self.drag.as_mut() else {
             self.gizmo_hover = if v.ui_has_pointer {
@@ -313,13 +336,14 @@ impl InputController {
         let height = v.viewport_height;
         // Left orbits (Shift: pans), middle pans; held right flies: the pointer turns the view about the eye.
         let shift = self.modifiers.shift;
-        move_camera(v, drag.view, |camera| match drag.button {
+        let moved = move_camera(v, drag.view, |camera| match drag.button {
             crate::bindings::ORBIT if shift => camera.pan(delta, height),
             crate::bindings::ORBIT => camera.orbit(delta),
             crate::bindings::FLY => camera.look(delta),
             crate::bindings::PAN => camera.pan(delta, height),
             _ => {}
-        })
+        });
+        moved.in_gesture(drag.gesture)
     }
 
     fn pointer_up(&mut self, button: MouseButton, at: Vec2, v: &InputView) -> InputOut {
@@ -353,16 +377,20 @@ impl InputController {
     /// The view a held right button flies (src/camera.rs `OrbitCamera::fly`), if any: WASD move along the view,
     /// Q and E down and up the world's Y; Shift faster.
     pub(crate) fn flying(&self, v: &InputView) -> Option<ViewId> {
+        self.fly_drag(v).map(|d| d.view)
+    }
+
+    /// The held right button's drag the fly camera moves with, if any.
+    fn fly_drag(&self, v: &InputView) -> Option<&Drag> {
         self.drag
             .as_ref()
             .filter(|d| d.button == crate::bindings::FLY && d.inset.is_none())
-            .map(|d| d.view)
-            .filter(|view| *view == ViewId::FREE || !v.model.timeline_playing())
+            .filter(|d| d.view == ViewId::FREE || !v.model.timeline_playing())
     }
 
     /// One frame of the fly camera: `dt` seconds of the held keys' motion.
     pub(crate) fn fly(&self, dt: f32, v: &InputView) -> InputOut {
-        let Some(view) = self.flying(v) else {
+        let Some(&Drag { view, gesture, .. }) = self.fly_drag(v) else {
             return InputOut::default();
         };
         use crate::bindings as b;
@@ -382,7 +410,7 @@ impl InputController {
                 1.0
             };
         let step = axis.normalize() * speed * dt;
-        move_camera(v, view, |camera| camera.fly(step))
+        move_camera(v, view, |camera| camera.fly(step)).in_gesture(gesture)
     }
 
     /// The wheel turned by `steps`: the fly speed while flying, else a zoom of the camera under the cursor.
@@ -568,3 +596,6 @@ fn drag_gizmo(
     }
     out
 }
+
+#[cfg(test)]
+mod tests;

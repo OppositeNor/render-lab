@@ -74,7 +74,7 @@ use control::input::InputController;
 use frame::*;
 pub use headless::run_headless;
 pub use model::Model;
-pub use msg::{CameraTarget, Change};
+pub use msg::{CameraTarget, Change, GestureId};
 pub(crate) use msg::{Msg, Refusal, Source};
 pub use snapshot::*;
 

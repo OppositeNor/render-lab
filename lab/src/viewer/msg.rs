@@ -45,9 +45,10 @@ pub(crate) enum Source {
     Feature(&'static str),
 }
 
-/// One continuous gesture: every change of one drag carries the same id.
+/// One continuous gesture: every change of one drag carries the same id. The pointer's drags over the views
+/// each take a new one; a widget's (a slider, a window's title bar or edge) carry its egui id while dragged.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct GestureId(pub u64);
+pub struct GestureId(pub u64);
 
 /// What a message changes. Each variant does exactly what the code it replaces did.
 #[derive(Clone, Debug, PartialEq)]

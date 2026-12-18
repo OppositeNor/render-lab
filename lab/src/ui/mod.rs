@@ -405,6 +405,48 @@ pub struct InsetArea {
     pub click: Option<String>,
 }
 
+/// The changes the chrome asks of the viewer this frame, in order, each with the drag it belongs to (none: a
+/// one-off change, a click or a typed value).
+#[derive(Debug, Default)]
+pub struct Actions(Vec<(Change, Option<crate::viewer::GestureId>)>);
+
+impl Actions {
+    /// A one-off change.
+    pub fn push(&mut self, change: Change) {
+        self.0.push((change, None));
+    }
+
+    /// A change of the drag `gesture` (none: a one-off change).
+    pub fn push_in(&mut self, change: Change, gesture: Option<crate::viewer::GestureId>) {
+        self.0.push((change, gesture));
+    }
+}
+
+impl Extend<Change> for Actions {
+    fn extend<I: IntoIterator<Item = Change>>(&mut self, changes: I) {
+        self.0
+            .extend(changes.into_iter().map(|change| (change, None)));
+    }
+}
+
+impl Extend<(Change, Option<crate::viewer::GestureId>)> for Actions {
+    fn extend<I: IntoIterator<Item = (Change, Option<crate::viewer::GestureId>)>>(
+        &mut self,
+        changes: I,
+    ) {
+        self.0.extend(changes);
+    }
+}
+
+impl IntoIterator for Actions {
+    type Item = (Change, Option<crate::viewer::GestureId>);
+    type IntoIter = std::vec::IntoIter<Self::Item>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+
 /// An action held until the user confirms it: it would discard what a feature holds unsaved
 /// (`FeatureState::unsaved`), and the message asking whether to.
 #[derive(Clone, Debug, PartialEq)]
@@ -415,7 +457,7 @@ pub struct Confirm {
 
 /// `confirm`'s question in place of the button that asked it: the message, Discard, and Cancel, read left to
 /// right in a row laid out either way.
-pub fn confirm_row(ui: &mut egui::Ui, confirm: &Confirm, actions: &mut Vec<Change>) {
+pub fn confirm_row(ui: &mut egui::Ui, confirm: &Confirm, actions: &mut Actions) {
     let mut items = [None, Some(true), Some(false)];
     if ui.layout().main_dir() == egui::Direction::RightToLeft {
         items.reverse();
@@ -503,7 +545,7 @@ pub struct ViewerChrome {
     pub skip: Option<(i64, f32)>,
     pub status: String,
     pub tab: DockTab,
-    pub actions: Vec<Change>,
+    pub actions: Actions,
     /// True while the pointer is over an egui widget (input belongs to egui).
     pub ui_has_pointer: bool,
     /// Canvas rectangle of each dock slider, by parameter (for the autotest).
