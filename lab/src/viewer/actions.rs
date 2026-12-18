@@ -5,7 +5,7 @@ use super::*;
 
 impl App {
     /// Send `msg` through `update`, then run what it left for the features (with the viewer as their host), in
-    /// order. A refusal leaves the model as it was.
+    /// order; the outcome lists the follow-ups, already run. A refusal leaves the model as it was.
     pub(crate) fn send(&mut self, msg: Msg) -> Result<msg::Outcome, Refusal> {
         let App {
             model,

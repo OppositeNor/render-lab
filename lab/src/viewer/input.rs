@@ -145,9 +145,11 @@ impl App {
         };
         let uv =
             ((point - picture.min) / picture.size()).clamp(egui::Vec2::ZERO, egui::vec2(1.0, 1.0));
+        // The handler runs on a copy of the state, which then replaces it if it changed.
+        let mut state = self.model.state.clone();
         let mut frame = crate::actions::ClickFrame {
             shown: &shown,
-            state: &mut self.model.state,
+            state: &mut state,
             uv: Vec2::new(uv.x, uv.y),
             content,
             statics: &renderer.statics,
@@ -157,6 +159,14 @@ impl App {
             && let Err(e) = (investigation::current().actions().click)(handler, &mut frame)
         {
             eprintln!("click on an image: {e}");
+        }
+        self.clicked(state);
+    }
+
+    /// The state a click handler left (on a copy): it becomes the live one if it changed.
+    fn clicked(&mut self, state: ShotState) {
+        if state != self.model.state {
+            let _ = self.send(Msg::user(Change::SetClickedShot(Box::new(state))));
         }
     }
 
@@ -212,19 +222,32 @@ impl App {
         change: impl FnOnce(&mut crate::camera::OrbitCamera),
     ) {
         if view == ViewId::FREE {
-            let free = self.free_view();
-            let mut orbit = free.orbit();
-            change(&mut orbit);
-            free.place(&orbit);
+            let mut camera = self.free_camera_moved().orbit();
+            change(&mut camera);
+            let target = CameraTarget::Free;
+            let _ = self.send(Msg::user(Change::MoveCamera { target, camera }));
             return;
         }
         self.end_intro();
-        if let Some((name, mut camera)) = self.over_camera(view) {
-            change(&mut camera);
-            self.model.state.set_own_camera(name, &camera);
-            return;
+        let (target, mut camera) = self.camera_of(Some(view));
+        change(&mut camera);
+        let _ = self.send(Msg::user(Change::MoveCamera { target, camera }));
+    }
+
+    /// The camera the pointer moves over `view` (none: the main one): a view's own when it is stacked over the
+    /// main one, else the main camera.
+    fn camera_of(&self, view: Option<ViewId>) -> (CameraTarget, crate::camera::OrbitCamera) {
+        match view.and_then(|v| self.over_camera(v)) {
+            Some((name, camera)) => (CameraTarget::Over(name), camera),
+            None => (CameraTarget::Main, self.model.state.camera),
         }
-        change(&mut self.model.state.camera);
+    }
+
+    /// The free camera the user moves: theirs, else the shown one.
+    fn free_camera_moved(&self) -> crate::camera::FreeCamera {
+        self.model
+            .free_view
+            .unwrap_or_else(|| self.render_state().free_camera)
     }
 
     /// F: the camera turned to the selected entity (the Scene window's Focus), its distance kept.
@@ -390,7 +413,7 @@ impl App {
                 return;
             }
             // A click focuses the view it is on (when there are several): the dock acts on it.
-            self.model.focus = drag.view;
+            let _ = self.send(Msg::user(Change::SetFocus(drag.view)));
             self.click(at, drag.view);
         }
     }
@@ -468,20 +491,13 @@ impl App {
         }
         let under = self.view_at(self.cursor).map(|(v, _)| v);
         if under == Some(ViewId::FREE) && !self.ui_has_pointer {
-            let free = self.free_view();
-            let mut orbit = free.orbit();
-            orbit.zoom(steps);
-            free.place(&orbit);
+            self.move_camera(ViewId::FREE, |camera| camera.zoom(steps));
         } else if !self.timeline_playing() && !self.ui_has_pointer {
             // Over a view with a camera of its own, the wheel zooms that camera; elsewhere the main one.
             self.end_intro();
-            match under.and_then(|v| self.over_camera(v)) {
-                Some((name, mut camera)) => {
-                    camera.zoom(steps);
-                    self.model.state.set_own_camera(name, &camera);
-                }
-                None => self.model.state.camera.zoom(steps),
-            }
+            let (target, mut camera) = self.camera_of(under);
+            camera.zoom(steps);
+            let _ = self.send(Msg::user(Change::MoveCamera { target, camera }));
         }
     }
 
@@ -489,7 +505,7 @@ impl App {
         let Some((_, rect)) = self.view_at(at).filter(|(v, _)| *v == view) else {
             return;
         };
-        // The view's content, by field (so `self.model.state` stays free to change).
+        // The view's content: the free camera's frame on its view, else the main view's.
         let content = match view {
             ViewId::FREE => self.last_content.as_ref(),
             _ => self
@@ -517,25 +533,26 @@ impl App {
         {
             return;
         }
-        // The scripts' `scene` click handler, else the investigation's code's.
+        // The scripts' `scene` click handler, else the investigation's code's, on a copy of the state.
+        let mut state = self.model.state.clone();
         let mut frame = crate::actions::ClickFrame {
             shown: &shown,
-            state: &mut self.model.state,
+            state: &mut state,
             uv: Vec2::new(uv.x, uv.y),
             content,
             statics: &renderer.statics,
         };
-        if crate::script::runtime::click("scene", &mut frame).is_some() {
-            return;
+        if crate::script::runtime::click("scene", &mut frame).is_none() {
+            let projector = Projector::new(&content.uniforms.camera);
+            investigation::current().click(
+                &shown,
+                &mut state,
+                content,
+                &renderer.statics,
+                &projector,
+                pixel,
+            );
         }
-        let projector = Projector::new(&content.uniforms.camera);
-        investigation::current().click(
-            &shown,
-            &mut self.model.state,
-            content,
-            &renderer.statics,
-            &projector,
-            pixel,
-        );
+        self.clicked(state);
     }
 }

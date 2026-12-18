@@ -72,7 +72,7 @@ use frame::*;
 pub use headless::run_headless;
 use model::Model;
 use msg::After;
-pub(crate) use msg::{Change, Msg, Refusal, Source};
+pub(crate) use msg::{CameraTarget, Change, Msg, Refusal, Source};
 pub use snapshot::*;
 
 /// How long FFplay takes from starting to sounding (measured on this lab's
@@ -446,12 +446,6 @@ impl App {
     pub fn render_state(&self) -> ShotState {
         self.model
             .render_state(self.timeline.as_ref(), self.inspecting.as_deref())
-    }
-
-    /// The free camera the user moves: theirs, else the shown one, now theirs.
-    fn free_view(&mut self) -> &mut crate::camera::FreeCamera {
-        let shown = self.render_state().free_camera;
-        self.model.free_view.get_or_insert(shown)
     }
 
     /// Whether the viewport shows the free camera's view.

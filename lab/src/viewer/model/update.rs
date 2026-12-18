@@ -8,7 +8,7 @@ use crate::renderer::Renderer;
 use crate::shot::{DemoId, ShotState, Timeline};
 use crate::ui::ViewerAction;
 use crate::view::ViewId;
-use crate::viewer::msg::{After, Change, Msg, Outcome, Refusal};
+use crate::viewer::msg::{After, CameraTarget, Change, Msg, Outcome, Refusal};
 use crate::viewer::{ViewerExit, ViewerOptions};
 use std::time::Instant;
 
@@ -141,6 +141,8 @@ impl Updater<'_, '_> {
             Change::SetFocus(view) => self.m.focus = view,
             Change::PlayTimeline { from } => self.play_timeline(from),
             Change::PauseTimeline => self.pause_timeline(),
+            Change::MoveCamera { target, camera } => self.move_camera(target, camera),
+            Change::SetClickedShot(state) => self.m.state = *state,
             Change::Inspect(key) => crate::feature::graph::inspect(&mut self.m.state, key),
             Change::SetLiveValue { key, value } => self.set_live_value(&key, value),
             Change::PlaceMainCamera(camera) => {
@@ -419,6 +421,21 @@ impl Updater<'_, '_> {
                 std::iter::once((name, value)).chain(linked.iter().map(|(k, v)| (&**k, *v)))
             {
                 crate::values::Reflect::set(free, k, crate::values::Value::F32(v));
+            }
+        }
+    }
+
+    /// The pointer moved the camera of `target` to `camera`; the intro, still gliding, stops where it is first.
+    fn move_camera(&mut self, target: CameraTarget, camera: crate::camera::OrbitCamera) {
+        match target {
+            CameraTarget::Free => self.free_view().place(&camera),
+            CameraTarget::Over(name) => {
+                self.end_intro();
+                self.m.state.set_own_camera(name, &camera);
+            }
+            CameraTarget::Main => {
+                self.end_intro();
+                self.m.state.camera = camera;
             }
         }
     }

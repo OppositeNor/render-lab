@@ -33,7 +33,8 @@ impl Msg {
 pub(crate) enum Source {
     /// The user, through the window.
     User,
-    /// An agent over remote control: its `hello` name, none for an unnamed stdio client.
+    /// An agent over remote control: its `hello` name; none for an unnamed stdio client, or where the caller is
+    /// not at hand.
     Agent(Option<String>),
     /// The viewer's clock (a playing timeline or demonstration moving on).
     Clock,
@@ -66,10 +67,18 @@ pub(crate) enum Change {
     EndIntro { camera: crate::camera::OrbitCamera },
     /// The view the dock and the keyboard act on.
     SetFocus(ViewId),
-    /// Play the timeline (it is in timeline mode already), from `from` seconds if given.
+    /// Play the timeline (into timeline mode first), from `from` seconds if given.
     PlayTimeline { from: Option<f32> },
     /// Pause the timeline where it is (nothing when it is paused already).
     PauseTimeline,
+    /// The camera of a view moved by the pointer (a drag, the wheel, the fly keys), to `camera`. A playing
+    /// timeline's guard is the input's.
+    MoveCamera {
+        target: CameraTarget,
+        camera: crate::camera::OrbitCamera,
+    },
+    /// The live state as a click handler left it (it ran on a copy).
+    SetClickedShot(Box<crate::shot::ShotState>),
     /// The frame graph's inspector on `key`'s resource, or off (src/feature/graph.rs `inspect`).
     Inspect(Option<String>),
     /// Set a value of the live state as its dock slider does, whatever view is focused: an animation that drives
@@ -92,6 +101,17 @@ pub(crate) enum Change {
         camera: crate::camera::OrbitCamera,
         free_camera: crate::camera::FreeCamera,
     },
+}
+
+/// Whose camera the pointer moves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CameraTarget {
+    /// The free camera, on its view (the user's from then on).
+    Free,
+    /// The own camera of the view stacked over the main one by this name (src/view.rs).
+    Over(&'static str),
+    /// The main camera.
+    Main,
 }
 
 /// Why `update` did not apply a change.
