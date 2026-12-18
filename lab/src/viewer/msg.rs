@@ -154,6 +154,9 @@ pub enum Change {
     ShowShot(Box<crate::shot::ShotState>),
     /// The live state replaced, the demonstration's clock at its start (a session opening a demonstration).
     ResetShot(Box<crate::shot::ShotState>),
+    /// Values a gizmo's drag puts an entity at, in order: each set (`SetLiveValue`) only where the live shot,
+    /// as the ones before left it, holds another.
+    SetChangedValues(Vec<(String, f32)>),
     /// The live state's values and cameras replaced (a session's reload keeping them).
     SetShotParts {
         values: crate::values::ValueMap,

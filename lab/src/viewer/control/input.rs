@@ -575,26 +575,17 @@ fn drag_gizmo(
     if let Some(key) = entity.scale {
         set.push((key, scale));
     }
-    let mut out = InputOut::default();
-    // The values as the messages before leave them (each with those linked to it), for the next one's check.
-    let mut values = v.model.shot().clone();
-    let investigation = crate::investigation::current();
-    for (key, value) in set {
-        // Each value the gizmo moves stays in its range, and is set only when it changes.
-        let value = crate::values::entry(key)
-            .and_then(|e| e.range_of(crate::values::component(e, key)))
-            .map_or(value, |(lo, hi)| value.clamp(lo, hi));
-        if values.try_get(key).is_none_or(|old| old.f32() != value) {
-            values.set(key, value);
-            for (k, linked) in investigation.linked_params(key, value) {
-                values.set(k, linked);
-            }
-            let key = key.to_string();
-            out.msgs
-                .push(Msg::user(Change::SetLiveValue { key, value }));
-        }
-    }
-    out
+    // Each value the gizmo moves stays in its range; `update` sets each only where the live shot differs.
+    let values = set
+        .into_iter()
+        .map(|(key, value)| {
+            let value = crate::values::entry(key)
+                .and_then(|e| e.range_of(crate::values::component(e, key)))
+                .map_or(value, |(lo, hi)| value.clamp(lo, hi));
+            (key.to_string(), value)
+        })
+        .collect();
+    InputOut::msg(Change::SetChangedValues(values))
 }
 
 #[cfg(test)]

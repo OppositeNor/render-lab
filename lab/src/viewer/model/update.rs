@@ -158,6 +158,19 @@ impl Updater<'_, '_> {
             Change::SetDiagramPreset(preset) => self.m.diagram_preset = preset,
             Change::Inspect(key) => crate::feature::graph::inspect(&mut self.m.state, key),
             Change::SetLiveValue { key, value } => self.set_live_value(&key, value),
+            Change::SetChangedValues(values) => {
+                for (key, value) in values {
+                    // A value set before (its links, an animation stopped and baked) may have changed this one.
+                    if self
+                        .m
+                        .state
+                        .try_get(&key)
+                        .is_none_or(|old| old.f32() != value)
+                    {
+                        self.set_live_value(&key, value);
+                    }
+                }
+            }
             Change::PlaceMainCamera(camera) => {
                 self.m.focus = ViewId::MAIN;
                 self.apply(Change::SetCamera(camera));
