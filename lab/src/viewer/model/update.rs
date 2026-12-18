@@ -143,6 +143,18 @@ impl Updater<'_, '_> {
             Change::PauseTimeline => self.pause_timeline(),
             Change::MoveCamera { target, camera } => self.move_camera(target, camera),
             Change::SetClickedShot(state) => self.m.state = *state,
+            Change::ReplaceShot(state) => self.m.state = *state,
+            Change::SetDemo(demo) => self.m.state.demo = demo,
+            Change::SetTimelineCursor {
+                frame,
+                mode,
+                playing,
+            } => {
+                self.m.timeline_frame = frame;
+                self.m.timeline_mode = mode;
+                self.m.playing = playing;
+            }
+            Change::SetDiagramPreset(preset) => self.m.diagram_preset = preset,
             Change::Inspect(key) => crate::feature::graph::inspect(&mut self.m.state, key),
             Change::SetLiveValue { key, value } => self.set_live_value(&key, value),
             Change::PlaceMainCamera(camera) => {

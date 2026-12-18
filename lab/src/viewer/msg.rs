@@ -79,6 +79,18 @@ pub(crate) enum Change {
     },
     /// The live state as a click handler left it (it ran on a copy).
     SetClickedShot(Box<crate::shot::ShotState>),
+    /// The live state replaced, nothing else (a snapshot page's defaults).
+    ReplaceShot(Box<crate::shot::ShotState>),
+    /// The live state's demonstration, nothing else (a snapshot opening on one).
+    SetDemo(crate::shot::DemoId),
+    /// The timeline's cursor: its frame, timeline mode, and playing (a snapshot page's).
+    SetTimelineCursor {
+        frame: u64,
+        mode: bool,
+        playing: bool,
+    },
+    /// A paused diagram's first view: its zoom and centre (a snapshot page's).
+    SetDiagramPreset(Option<(f32, [f32; 2])>),
     /// The frame graph's inspector on `key`'s resource, or off (src/feature/graph.rs `inspect`).
     Inspect(Option<String>),
     /// Set a value of the live state as its dock slider does, whatever view is focused: an animation that drives
