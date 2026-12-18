@@ -204,6 +204,23 @@ impl Model {
         self.timeline_mode && self.playing && self.timeline.is_some()
     }
 
+    /// Paused on a 2D scene of `timeline` (the loaded one): the viewport keeps showing its page (a diagram or a
+    /// sources card), not the 3D state behind it.
+    pub fn paused_page(&self, timeline: Option<&Timeline>) -> bool {
+        match (timeline, self.timeline_mode && !self.playing) {
+            (Some(t), true) => {
+                t.beat_at(self.timeline_frame).1.kind == crate::shot::SceneType::TwoD
+            }
+            _ => false,
+        }
+    }
+
+    /// Paused on a 2D scene of `timeline` that shows a diagram.
+    pub fn paused_diagram(&self, timeline: Option<&Timeline>) -> bool {
+        self.paused_page(timeline)
+            && timeline.is_some_and(|t| t.beat_at(self.timeline_frame).1.shows_diagram())
+    }
+
     /// The state that is rendered: the playing timeline's frame (of `timeline`, the loaded one), or the
     /// interactive state (a paused timeline's shot, or a demonstration with its animation applied while it
     /// plays); the inspector key a read draws (`inspecting`) shown in it.

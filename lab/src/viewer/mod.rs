@@ -70,7 +70,7 @@ mod remote;
 /// The offscreen viewer the RPC session drives.
 pub mod session;
 mod snapshot;
-use control::input::{Drag, FLY_SHIFT, FLY_SPEED_MAX, FLY_SPEED_MIN, InputController};
+use control::input::InputController;
 use frame::*;
 pub use headless::run_headless;
 pub use model::Model;
@@ -396,22 +396,12 @@ impl App {
     /// Paused on a 2D scene of the timeline: the viewport keeps showing its
     /// page (a diagram or a sources card), not the 3D state behind it.
     pub fn paused_page(&self) -> bool {
-        match (
-            &self.timeline,
-            self.model.timeline_mode() && !self.model.playing(),
-        ) {
-            (Some(t), true) => t.beat_at(self.model.timeline_frame()).1.kind == SceneType::TwoD,
-            _ => false,
-        }
+        self.model.paused_page(self.timeline.as_ref())
     }
 
     /// Paused on a 2D scene that shows a diagram: the viewport is the diagram's panel, zoomed and panned.
     pub fn paused_diagram(&self) -> bool {
-        self.paused_page()
-            && self
-                .timeline
-                .as_ref()
-                .is_some_and(|t| t.beat_at(self.model.timeline_frame()).1.shows_diagram())
+        self.model.paused_diagram(self.timeline.as_ref())
     }
 
     /// The state that is rendered: the playing timeline's frame, or the
@@ -422,25 +412,12 @@ impl App {
             .render_state(self.timeline.as_ref(), self.inspecting.as_deref())
     }
 
-    /// Whether the viewport shows the free camera's view.
-    fn free_camera_on(&self) -> bool {
-        self.render_state().free_camera.on
-    }
-
     pub fn default_state(&mut self, demo: impl Into<DemoId>) -> ShotState {
         let demo = demo.into();
         self.renderer
             .as_mut()
             .map(|r| r.default_state(demo))
             .unwrap_or_else(|| ShotState::for_demo(demo))
-    }
-
-    /// Stop the intro where it is, keeping its camera, so the user's camera input carries on from what they see.
-    fn end_intro(&mut self) {
-        if let Some((intro, started)) = self.intro.take() {
-            let camera = intro.camera(self.model.shot().camera, started.elapsed().as_secs_f32());
-            let _ = self.send(Msg::user(Change::EndIntro { camera }));
-        }
     }
 
     /// The rendered state with the intro's camera on its way into the shot.

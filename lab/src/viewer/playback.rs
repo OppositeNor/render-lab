@@ -25,10 +25,4 @@ impl App {
             a.stop();
         }
     }
-
-    /// Skip the timeline `seconds` back or forward; presses in the same
-    /// direction while the notice shows add up in it.
-    pub(super) fn skip(&mut self, seconds: i64) {
-        let _ = self.send(Msg::user(Change::Skip(seconds)));
-    }
 }

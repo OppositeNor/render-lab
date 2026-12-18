@@ -104,10 +104,8 @@ pub enum Change {
         to: u64,
         dt: f32,
     },
-    /// The intro cut where it is, its camera kept (`camera`: where it had got to).
-    EndIntro {
-        camera: crate::camera::OrbitCamera,
-    },
+    /// The intro cut where it is, the camera kept where it had got to.
+    EndIntro,
     /// The view the dock and the keyboard act on.
     SetFocus(ViewId),
     /// Play the timeline (into timeline mode first), from `from` seconds if given.

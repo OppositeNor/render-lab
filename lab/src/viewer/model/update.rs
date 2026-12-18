@@ -134,7 +134,7 @@ impl Updater<'_, '_> {
             Change::SettleDemo => self.settle_demo(),
             Change::Skip(seconds) => self.skip(seconds),
             Change::Advance { to, dt } => self.advance(to, dt),
-            Change::EndIntro { camera } => self.m.state.camera = camera,
+            Change::EndIntro => self.end_intro(),
             Change::SetFocus(view) => self.m.focus = view,
             Change::PlayTimeline { from } => self.play_timeline(from),
             Change::PauseTimeline => self.pause_timeline(),

@@ -101,8 +101,7 @@ impl follow_ups::Viewer for App {
         let selects = matches!(msg.change, Change::Select(_));
         let outcome = model::update(model, &mut cx, msg)?;
         if selects {
-            // The hovered handle was on the gizmo of the entity selected before (`gizmo_shape`).
-            input.gizmo_hover = None;
+            input.selected();
         }
         Ok(outcome)
     }
