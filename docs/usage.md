@@ -166,7 +166,9 @@ was left before it opened, is refused (`moved-on`) rather than left waiting; so 
 answers the demonstration's `instance` (each viewer and demonstration has its own); any method that needs an open
 demonstration, and `wait`, take it as an optional `instance` parameter (its schema in `describe` lists it), and are
 refused `moved-on` when the window no longer
-shows that instance, so a client's later calls cannot run on a demonstration the user switched to in between.
+shows that instance, so a client's later calls cannot run on a demonstration the user switched to in between. Once
+the user has gone back to the homepage, a method that needs an open demonstration answers `not-open` instead, whatever
+its `instance`: that check comes first.
 
 - **Where:** a local socket in the user's runtime folder (`$XDG_RUNTIME_DIR/render-lab/<pid>.sock`, mode 600, in a
   folder of mode 700) or, on Windows, a named pipe only the user's account can open

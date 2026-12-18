@@ -117,7 +117,8 @@ Only in a lab the user asked you to drive, and only after `hello`.
 - **Keep to what you opened:** `open` answers the demonstration's `instance`. Pass it as `instance` to the later
   calls whose `describe` schema lists it (every method that needs an open demonstration, such as `step`, `read`,
   `values.set`, `camera.animate`, and `wait`): if the user has moved the window on since, the call is refused
-  `moved-on` instead of running on whatever the window shows now.
+  `moved-on` instead of running on whatever the window shows now. If the user went back to the homepage, those that
+  need an open demonstration answer `not-open` instead: no demonstration is open to compare with.
 - **When you are done:** clear your caption and disconnect. Your captions and animations end when the last agent
   leaves.
 
