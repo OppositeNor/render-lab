@@ -134,8 +134,9 @@ impl Connection {
         imp::peer(&creds)
     }
 
-    /// Whether the client is known to have closed its end, before what it sent last is read: on Unix, where the
-    /// socket says so; never on Windows, where a pipe's server learns it only after reading.
+    /// Whether the client is known to have closed its end or shut down its writing (it sends nothing more), before
+    /// what it sent last is read: on Unix, where the socket says so; never on Windows, where a pipe's server learns
+    /// it only after reading.
     pub fn peer_gone(&self) -> bool {
         imp::peer_gone(&self.stream)
     }

@@ -131,19 +131,17 @@ fn a_client_that_leaves_is_gone_before_what_it_wrote_is_read() {
 
 #[cfg(unix)]
 #[test]
-fn a_client_that_stops_writing_is_gone_once_its_lines_are_read() {
+fn a_client_that_stops_writing_is_gone_before_what_it_wrote_is_read() {
     let (_listener, server, mut client) = connected();
     writeln!(client, "last").unwrap();
+    assert!(!server.peer_gone());
     let Stream::UdSocket(socket) = &*client.stream;
     socket.inner().shutdown(std::net::Shutdown::Write).unwrap();
-    // Its line still waits to be read: the reader reaches the end only after it.
-    assert!(!server.peer_gone());
+    // It sends nothing more: gone on every Unix, its line still unread.
+    assert!(server.peer_gone());
     let mut line = String::new();
     BufReader::new(server.clone()).read_line(&mut line).unwrap();
-    assert!(
-        server.peer_gone(),
-        "nothing left to read, and no more to come"
-    );
+    assert_eq!(line, "last\n");
 }
 
 #[cfg(unix)]

@@ -484,13 +484,7 @@ impl App {
     /// its animation applied while it plays).
     pub fn render_state(&self) -> ShotState {
         let mut s = match &self.timeline {
-            Some(t) if self.timeline_playing() => {
-                let mut s = t.state_at(self.timeline_frame);
-                if let Some(key) = &self.inspecting {
-                    crate::feature::graph::inspect(&mut s, Some(key.clone()));
-                }
-                s
-            }
+            Some(t) if self.timeline_playing() => t.state_at(self.timeline_frame),
             _ => {
                 let mut s = self.state.clone();
                 if self.playing && !self.timeline_mode {
@@ -506,6 +500,11 @@ impl App {
         };
         if let Some(free) = self.free_view {
             s.free_camera = free;
+        }
+        // A read's inspection holds for its render, whatever it draws: a timeline's frame, or the shot a render
+        // that ends the timeline leaves.
+        if let Some(key) = &self.inspecting {
+            crate::feature::graph::inspect(&mut s, Some(key.clone()));
         }
         s
     }

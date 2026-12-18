@@ -290,7 +290,8 @@ impl Live<'_> {
                 "the window was left before the demonstration opened",
             )));
         };
-        if app.is_loading() {
+        // A viewer that is leaving (for this `open`'s navigation, or another) is not the one it opens.
+        if app.is_loading() || app.leaving {
             return None;
         }
         let matches = same(crate::investigation::current(), wanted.investigation)

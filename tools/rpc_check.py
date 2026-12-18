@@ -1190,6 +1190,8 @@ def check_attach(client: Client, package: str | None) -> None:
             fail(f"{demo}: wait for 2 frames answered {waited} after frame {stepped['frame']}")
         note(f"{demo}: opened in the window, its frame and viewport read, step and wait waited for its frames")
         check_instance(client, opened, demo)
+        client.request("wait", {"frames": 1, "instance": opened["instance"]})
+        note(f"{demo}: a wait for frames takes its instance")
     answer = client.call("experiment", {"file": "none.toml"})
     if answer.get("error", {}).get("code") != -32012:
         fail(f"experiment on the window answered {answer}, not -32012")

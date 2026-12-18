@@ -108,15 +108,16 @@ Only in a lab the user asked you to drive, and only after `hello`.
 - **`ui.open`**: a dock tab (`tab`), the panel (`panel`: values, code, performance, graph, dag, resources, …), or the
   inspector on `<node>.<resource>` (`inspect`).
 - **Timelines:** `timeline.play` and `timeline.pause` drive a timeline the viewer has loaded. While one plays it draws
-  its own shot: `ui.open` with a panel or inspector, main-camera edits, and `values.animate` answer `playing`
+  its own shot: `ui.open` with a panel or inspector, main-camera edits, `values.set`, and `values.animate` answer `playing`
   (-32015) until `timeline.pause`.
 - **The user is in charge:** their drag ends your camera animation (`moved`), *Disconnect* in the agent tag ends
   your connection, and an `open` the user navigated away from answers `moved-on`, as does a `read`, `step`, or `wait`
   for frames when the window leaves that demonstration first (its pixels would be of another). Do not fight it:
   stop, or ask.
-- **Keep to what you opened:** `open` answers the demonstration's `instance`. Pass it as `instance` to any later
-  call that needs an open demonstration (`step`, `read`, `values.set`, `camera.animate`, …): if the user has moved
-  the window on since, the call is refused `moved-on` instead of running on whatever the window shows now.
+- **Keep to what you opened:** `open` answers the demonstration's `instance`. Pass it as `instance` to the later
+  calls whose `describe` schema lists it (every method that needs an open demonstration, such as `step`, `read`,
+  `values.set`, `camera.animate`, and `wait`): if the user has moved the window on since, the call is refused
+  `moved-on` instead of running on whatever the window shows now.
 - **When you are done:** clear your caption and disconnect. Your captions and animations end when the last agent
   leaves.
 

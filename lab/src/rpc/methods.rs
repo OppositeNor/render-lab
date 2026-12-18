@@ -314,7 +314,7 @@ pub fn describe_value(host: &dyn Host) -> Value {
                 "draws": m.draws,
                 "available": true,
             });
-            if m.needs_session {
+            if takes_instance(m) {
                 with_instance(&mut method["params"]);
             }
             if let Some(why) = host.unavailable(m.name) {
@@ -365,7 +365,7 @@ pub fn describe_value(host: &dyn Host) -> Value {
             {"code": code::APP_UNAVAILABLE, "kind": "moved-on", "description": "on the window, an `open` replaced by a later one, or whose viewer the user left or moved to another demonstration; a `read`, `step`, or frame `wait` whose viewer or demonstration the window left before drawing its frames; a call whose `instance` is no longer the demonstration shown"},
             {"code": code::APP_NAME_TAKEN, "kind": "name-taken", "description": "another agent connected has that name; `connected` lists them, and the connection is closed"},
             {"code": code::APP_UNNAMED, "kind": "unnamed", "description": "a connection on the endpoint says `hello` with a name before any method but `describe`"},
-            {"code": code::APP_PLAYING, "kind": "playing", "description": "the timeline plays its own shot: the panel, the inspector, and the main camera wait for `timeline.pause`"},
+            {"code": code::APP_PLAYING, "kind": "playing", "description": "the timeline plays its own shot: the panel, the inspector, the main camera, and the values wait for `timeline.pause`"},
         ],
     })
 }
@@ -642,9 +642,10 @@ pub(super) fn bounded_f32(
     Ok(value)
 }
 
-/// A method that needs an open demonstration may name the one it means, `instance` (as `open` answered it): it
-/// runs only while the host still shows that one, and is answered `moved-on` otherwise. The parameters without
-/// `instance` come back for the method to read, or `None` when it was not given.
+/// A method that needs an open demonstration (or waits for its frames, `takes_instance`) may name the one it
+/// means, `instance` (as `open` answered it): it runs only while the host still shows that one, and is answered
+/// `moved-on` otherwise. The parameters without `instance` come back for the method to read, or `None` when it was
+/// not given.
 pub(super) fn shown_instance(
     host: &mut dyn Host,
     params: Option<&Value>,
@@ -675,7 +676,13 @@ pub(super) fn shown_instance(
     Ok(Some(Value::Object(rest)))
 }
 
-/// The parameter every method that needs an open demonstration takes (`shown_instance`), added to its schema.
+/// Whether `method` takes `instance` (`shown_instance`): every method that needs an open demonstration, and `wait`,
+/// whose frames are the open demonstration's.
+pub(super) fn takes_instance(method: &Method) -> bool {
+    method.needs_session || method.name == "wait"
+}
+
+/// The parameter every method that `takes_instance` takes (`shown_instance`), added to its schema.
 fn with_instance(schema: &mut Value) {
     schema["properties"]["instance"] = json!({
         "type": "integer",

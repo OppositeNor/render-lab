@@ -164,7 +164,8 @@ that a later one replaced, whose demonstration the window left for another (you 
 was left before it opened, is refused (`moved-on`) rather than left waiting; so is a `step`, frame `wait`, or frame
 `read` whose demonstration the window left (another one, or another viewer) before drawing its frames. `open`
 answers the demonstration's `instance` (each viewer and demonstration has its own); any method that needs an open
-demonstration takes it as an optional `instance` parameter, and is refused `moved-on` when the window no longer
+demonstration, and `wait`, take it as an optional `instance` parameter (its schema in `describe` lists it), and are
+refused `moved-on` when the window no longer
 shows that instance, so a client's later calls cannot run on a demonstration the user switched to in between.
 
 - **Where:** a local socket in the user's runtime folder (`$XDG_RUNTIME_DIR/render-lab/<pid>.sock`, mode 600, in a
@@ -198,7 +199,7 @@ shows that instance, so a client's later calls cannot run on a demonstration the
   nothing is drawn until an agent opens a demonstration, which the viewer then draws offscreen about sixty times a
   second, its calls run between frames as in a window. Only agents drive it; it runs until the process is ended.
 - **While a timeline plays:** it draws its own shot, so a panel or inspector change (`ui.open`), an edit of the main
-  camera (`camera.set`, `camera.animate`), and a `values.animate` are refused (`playing`, -32015) until
+  camera (`camera.set`, `camera.animate`), and a `values.set` or `values.animate` are refused (`playing`, -32015) until
   `timeline.pause`; a tab alone opens. A value animation started before playback ends `interrupted`, as does a
   main-camera one; a free-camera animation keeps moving.
 

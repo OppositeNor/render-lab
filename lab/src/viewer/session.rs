@@ -720,8 +720,9 @@ fn inspect_key(
 }
 
 /// The inspector's image of `<node>.<resource>` right after `node`: the inspector draws it into its own texture,
-/// so `app` renders once with it and reads it, then once without it, so its next frame is as it was (`readback`,
-/// if given, is drawn into, and the caller puts it back). Two renders, never presented: they advance the
+/// so `app` renders once with it (`App::render_state` adds it to whatever that render draws) and reads it, then
+/// once without it, so its next frame is as it was (`readback`, if given, is drawn into, and the caller puts it
+/// back). Two renders, never presented: they advance the
 /// viewer's history, and its frame count by two.
 pub fn inspect_image(
     app: &mut App,
@@ -731,9 +732,6 @@ pub fn inspect_image(
     resource: &str,
 ) -> Result<Image, SessionError> {
     let key = inspect_key(investigation, node, resource)?;
-    let saved_images = app.state.images.clone();
-    let saved_highlight = app.state.highlight.clone();
-    crate::feature::graph::inspect(&mut app.state, Some(key.clone()));
     app.inspecting = Some(key);
     let drawn = app.render(readback);
     app.inspecting = None;
@@ -744,8 +742,6 @@ pub fn inspect_image(
     } else {
         None
     };
-    app.state.images = saved_images;
-    app.state.highlight = saved_highlight;
     let _ = app.render(readback);
     app.frames += 1;
     drawn.map_err(|e| SessionError::Load(format!("drawing the inspector: {e:#}")))?;
@@ -875,6 +871,10 @@ pub fn apply_values(
     app: &mut App,
     map: &serde_json::Map<String, serde_json::Value>,
 ) -> Result<serde_json::Map<String, serde_json::Value>, SessionError> {
+    // A playing timeline draws its own shot: a value set now would not show.
+    if app.timeline_playing() {
+        return Err(SessionError::Playing { what: "the values" });
+    }
     let resolved = resolve_values(map)?;
     for (channel, number) in &resolved {
         app.set_value(channel, *number);

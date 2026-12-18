@@ -67,7 +67,7 @@ impl Lab {
                 Value::Null,
             ));
         }
-        let rest = if entry.needs_session {
+        let rest = if methods::takes_instance(entry) {
             methods::shown_instance(host, params)?
         } else {
             None
