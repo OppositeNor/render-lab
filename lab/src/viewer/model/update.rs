@@ -80,6 +80,8 @@ pub(super) fn check(model: &Model, cx: &UpdateCtx<'_>, change: &Change) -> Resul
         // The pointer's moves (a drag, the wheel, the fly keys): a playing timeline holds every camera but the
         // free one, a view's own too (`SetCamera` lets a view's own move).
         Change::MoveCamera { target, .. } if *target != CameraTarget::Free => Edit::MainCamera,
+        Change::SetValues(_) => Edit::Values,
+        Change::SetCameras { main: Some(_), .. } => Edit::MainCamera,
         _ => return Ok(()),
     };
     refuse_while_playing(model, edit)
@@ -209,13 +211,13 @@ impl Updater<'_, '_> {
                     }
                 }
             }
-            Change::PlaceMainCamera(camera) => {
-                self.m.focus = ViewId::MAIN;
-                self.apply(Change::SetCamera(camera));
-            }
-            Change::PlaceFreeCamera(free) => {
-                self.m.free_view = Some(free);
-                self.m.state.free_camera = free;
+            Change::PlaceMainCamera(camera) => self.set_cameras(Some(camera), None),
+            Change::PlaceFreeCamera(free) => self.set_cameras(None, Some(free)),
+            Change::SetCameras { main, free } => self.set_cameras(main, free),
+            Change::SetValues(values) => {
+                for (key, value) in values {
+                    self.set_live_value(&key, value);
+                }
             }
             Change::SetShot(state) => self.set_shot(*state),
             Change::ResetShot(state) => {
@@ -483,6 +485,22 @@ impl Updater<'_, '_> {
             {
                 crate::values::Reflect::set(free, k, crate::values::Value::F32(v));
             }
+        }
+    }
+
+    /// The main camera placed as the dock's sliders place it (the main view focused), then the free camera.
+    fn set_cameras(
+        &mut self,
+        main: Option<crate::camera::OrbitCamera>,
+        free: Option<crate::camera::FreeCamera>,
+    ) {
+        if let Some(camera) = main {
+            self.m.focus = ViewId::MAIN;
+            self.apply(Change::SetCamera(camera));
+        }
+        if let Some(free) = free {
+            self.m.free_view = Some(free);
+            self.m.state.free_camera = free;
         }
     }
 

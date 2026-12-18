@@ -553,30 +553,6 @@ pub fn performance(app: &mut App) -> Result<crate::ui::PerformanceView, SessionE
     Ok(renderer.performance_view())
 }
 
-/// Places the main and/or free camera, from the fields each given object names; returns the cameras after.
-pub(crate) fn set_camera(
-    app: &mut App,
-    source: Source,
-    main: Option<&serde_json::Map<String, serde_json::Value>>,
-    free: Option<&serde_json::Map<String, serde_json::Value>>,
-) -> Result<(crate::camera::OrbitCamera, crate::camera::FreeCamera), SessionError> {
-    // Both sides are validated before either is placed: a refused free camera must not move the main one, and a
-    // playing timeline, which drops the main camera's edits, refuses both.
-    if main.is_some() && app.timeline_playing() {
-        return Err(SessionError::Playing {
-            what: "the main camera",
-        });
-    }
-    let (camera, free_camera) = camera_targets(app, main, free)?;
-    if main.is_some() {
-        app.place_camera(source.clone(), camera);
-    }
-    if free.is_some() {
-        app.place_free_camera(source, free_camera);
-    }
-    Ok(app.cameras())
-}
-
 /// What `reload` did.
 fn reload_report(
     cooked: Option<crate::cook::Report>,
@@ -867,32 +843,20 @@ pub(crate) fn resolve_values(
     Ok(resolved)
 }
 
-/// Applies `values` to `app` as the dock does: each key is resolved and range-checked (`resolve_values`), then set
-/// through `App::set_value` (the dock's own path), and every input key is read back.
-pub(crate) fn apply_values(
-    app: &mut App,
-    source: Source,
+/// Each key of `map` as the live shot `state` holds it now (null for one it does not hold).
+pub(crate) fn read_back(
+    state: &ShotState,
     map: &serde_json::Map<String, serde_json::Value>,
-) -> Result<serde_json::Map<String, serde_json::Value>, SessionError> {
-    // A playing timeline draws its own shot: a value set now would not show.
-    if app.timeline_playing() {
-        return Err(SessionError::Playing { what: "the values" });
-    }
-    let resolved = resolve_values(map)?;
-    for (channel, number) in &resolved {
-        app.set_value(source.clone(), channel, *number);
-    }
-    let mut read_back = serde_json::Map::new();
-    for key in map.keys() {
-        let value = app
-            .model
-            .shot()
-            .try_get_scoped(key)
-            .map(|value| value.to_json())
-            .unwrap_or(serde_json::Value::Null);
-        read_back.insert(key.clone(), value);
-    }
-    Ok(read_back)
+) -> serde_json::Map<String, serde_json::Value> {
+    map.keys()
+        .map(|key| {
+            let value = state
+                .try_get_scoped(key)
+                .map(|value| value.to_json())
+                .unwrap_or(serde_json::Value::Null);
+            (key.clone(), value)
+        })
+        .collect()
 }
 
 /// The main and free cameras `main` and `free` name, each over the one `app` shows (both checked, neither placed).

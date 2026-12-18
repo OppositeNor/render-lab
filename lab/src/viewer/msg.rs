@@ -151,6 +151,15 @@ pub enum Change {
     SetShot(Box<crate::shot::ShotState>),
     /// `SetShot`, then the clock at the start and the tab's panel kept (a feature's).
     ShowShot(Box<crate::shot::ShotState>),
+    /// Values set on the main view, each channel as resolved (`values.set`), in order; refused while the timeline
+    /// plays.
+    SetValues(Vec<(String, f32)>),
+    /// The main camera placed (focusing the main view, as the dock's sliders) and the free camera placed, each if
+    /// given (`camera.set`); the main one refused while the timeline plays.
+    SetCameras {
+        main: Option<crate::camera::OrbitCamera>,
+        free: Option<crate::camera::FreeCamera>,
+    },
     /// The live state replaced, the demonstration's clock at its start (a session opening a demonstration).
     ResetShot(Box<crate::shot::ShotState>),
     /// Values a gizmo's drag puts an entity at, in order: each set (`SetLiveValue`) only where the live shot,
