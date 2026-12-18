@@ -183,7 +183,8 @@ pub struct App {
     pub surface: Option<Surface>,
     pub renderer: Option<Renderer>,
     pending: Option<Pending>,
-    pub timeline: Option<Timeline>,
+    /// The loaded timeline: content, set once when the viewer opens (the model's `TimelineFacts` are its).
+    timeline: Option<Timeline>,
     /// While the timeline plays: the instant it was (or will be) at a frame.
     /// Its position is read from the wall clock against this anchor, so a slow
     /// or skipped redraw drops frames instead of falling behind the narration.

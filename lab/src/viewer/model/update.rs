@@ -102,12 +102,18 @@ fn holds(cx: &UpdateCtx<'_>, action: &ViewerAction) -> Option<String> {
     cx.features.states().find_map(|s| s.unsaved())
 }
 
-/// Whether the viewport shows the free camera's view.
+/// Whether the viewport shows the free camera's view: the user's free camera, which the rendered state takes,
+/// else the rendered state's.
 fn free_camera_on(model: &Model, cx: &UpdateCtx<'_>) -> bool {
-    model
-        .render_state(cx.timeline, cx.inspecting)
-        .free_camera
-        .on
+    model.free_view.map_or_else(
+        || {
+            model
+                .render_state(cx.timeline, cx.inspecting)
+                .free_camera
+                .on
+        },
+        |free| free.on,
+    )
 }
 
 /// A view stacked over the main one (src/view.rs): its name and its camera as last drawn.
@@ -248,7 +254,7 @@ impl Updater<'_, '_> {
             ViewerAction::SelectTab(tab) => {
                 self.m.tab = tab;
                 self.show_tab();
-                self.after.push(After::SelectFeature(self.m.tab));
+                self.after.push(After::SelectFeature);
             }
             ViewerAction::Home => {
                 self.stop_audio();
@@ -454,11 +460,15 @@ impl Updater<'_, '_> {
 
     /// The free camera the user moves: theirs, else the shown one, now theirs.
     fn free_view(&mut self) -> &mut crate::camera::FreeCamera {
-        let shown = self
-            .m
-            .render_state(self.cx.timeline, self.cx.inspecting)
-            .free_camera;
-        self.m.free_view.get_or_insert(shown)
+        // The shown one is the rendered state's: evaluated only when the user has none yet.
+        if self.m.free_view.is_none() {
+            let shown = self.m.render_state(self.cx.timeline, self.cx.inspecting);
+            self.m.free_view = Some(shown.free_camera);
+        }
+        self.m
+            .free_view
+            .as_mut()
+            .expect("the free camera was just set")
     }
 
     /// `demo` at its defaults: the renderer's (its scene's values), else the demonstration's own.

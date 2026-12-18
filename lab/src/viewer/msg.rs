@@ -1,7 +1,7 @@
 //! What changes the viewer's model (model.rs): a message, from a source, through `update` (model/update.rs), the
 //! one place the model is written.
 
-use crate::ui::{DockTab, ViewerAction};
+use crate::ui::ViewerAction;
 use crate::view::ViewId;
 
 /// A change of the model, and who asked for it.
@@ -147,8 +147,9 @@ pub(crate) struct Outcome {
 /// A follow-up of a change, run by `App::send` once `update` returns.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum After {
-    /// Tell the tab's feature it was selected.
-    SelectFeature(DockTab),
+    /// Tell the feature of the tab shown it was selected: the tab once the follow-ups before this one ran (a
+    /// change of demonstration they finish may have put another tab up).
+    SelectFeature,
     /// The slider of a view a feature adds set that view's value.
     FeatureValue {
         view: ViewId,

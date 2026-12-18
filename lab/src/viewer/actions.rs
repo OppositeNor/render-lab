@@ -57,7 +57,7 @@ impl App {
             change,
         };
         match after {
-            After::SelectFeature(tab) => self.select_feature(tab),
+            After::SelectFeature => self.select_feature(self.model.tab()),
             After::FeatureValue { view, key, value } => self.with_features(|features, _| {
                 for state in features.states_mut() {
                     if state.set_value(view, key, value) {
