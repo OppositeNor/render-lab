@@ -295,7 +295,7 @@ impl Live<'_> {
             return None;
         }
         let matches = same(crate::investigation::current(), wanted.investigation)
-            && app.state.demo == wanted.demo;
+            && app.model.state.demo == wanted.demo;
         // The viewer it was asked in counts from `asked`; one opened after the old one closed, from zero.
         let since = wanted.asked.or(wanted.left.then_some(0));
         if !matches {

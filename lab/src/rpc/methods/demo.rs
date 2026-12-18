@@ -126,7 +126,7 @@ pub(super) fn values_animate_handler(
         .into_iter()
         .map(|(key, to)| {
             let from = crate::values::Reflect::get(&shown_free, &key)
-                .or_else(|| app.state.try_get_scoped(&key))
+                .or_else(|| app.model.state.try_get_scoped(&key))
                 .and_then(|value| value.components().first().copied())
                 .unwrap_or(to);
             // A view's own value (`view.<name>.<key>`) moves as its key does.
@@ -187,9 +187,14 @@ pub(super) fn camera_animate_handler(
     // Each camera starts from what the window shows, and is let go if the user moves it before the first step.
     let shown_free = app.free_camera_shown();
     let track = Track::Camera {
-        main: main.map(|_| (Pose::of_main(&app.state.camera), Pose::of_main(&to_main))),
+        main: main.map(|_| {
+            (
+                Pose::of_main(&app.model.state.camera),
+                Pose::of_main(&to_main),
+            )
+        }),
         free: free.map(|_| (Pose::of_free(&shown_free), Pose::of_free(&to_free))),
-        left_main: app.state.camera,
+        left_main: app.model.state.camera,
         left_free: app.free_camera_placed(),
     };
     cx.lab.animations.toggles_at_start(toggles);
@@ -299,7 +304,7 @@ pub(super) fn ui_open_handler(cx: &mut Ctx, params: Option<&Value>) -> Result<Re
         app.apply(crate::ui::ViewerAction::SetPanel(mode));
     }
     if inspect.is_some() {
-        crate::feature::graph::inspect(&mut app.state, inspect.clone());
+        crate::feature::graph::inspect(&mut app.model.state, inspect.clone());
     }
     Ok(Reply::Now(json!({
         "tab": tab,

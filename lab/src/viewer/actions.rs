@@ -9,7 +9,7 @@ impl App {
     pub fn apply(&mut self, action: ViewerAction) {
         if let ViewerAction::Confirm(yes) = action {
             // The held action is done on yes, dropped on no.
-            if let Some(confirm) = self.confirm.take()
+            if let Some(confirm) = self.model.confirm.take()
                 && yes
             {
                 self.apply_now(confirm.action);
@@ -19,7 +19,7 @@ impl App {
         if matches!(action, ViewerAction::Home | ViewerAction::ResetParameters)
             && let Some(message) = self.features.states().find_map(|s| s.unsaved())
         {
-            self.confirm = Some(crate::ui::Confirm { action, message });
+            self.model.confirm = Some(crate::ui::Confirm { action, message });
             return;
         }
         self.apply_now(action);
@@ -30,7 +30,7 @@ impl App {
         match action {
             ViewerAction::SelectDemo(d) => self.select_demo(d),
             ViewerAction::TogglePlay => {
-                if self.playing {
+                if self.model.playing {
                     self.stop();
                 } else {
                     self.play();
@@ -38,12 +38,12 @@ impl App {
             }
             ViewerAction::Step => {
                 self.stop();
-                if self.timeline_mode {
-                    self.seek(self.timeline_frame + 1);
+                if self.model.timeline_mode {
+                    self.seek(self.model.timeline_frame + 1);
                 } else {
                     // Without a timeline, a step moves the demonstration's animation on by one frame at 30 per second.
-                    self.drift_from = self.demo_time;
-                    self.demo_time += 1.0 / 30.0;
+                    self.model.drift_from = self.model.demo_time;
+                    self.model.demo_time += 1.0 / 30.0;
                     self.bake_animation();
                 }
             }
@@ -55,28 +55,28 @@ impl App {
                 if free.on {
                     free.place(&crate::camera::FreeCamera::beside(&shown.camera));
                 }
-                self.free_view = Some(free);
+                self.model.free_view = Some(free);
             }
             ViewerAction::Reset => {
-                self.free_view = None;
-                if self.timeline_mode {
+                self.model.free_view = None;
+                if self.model.timeline_mode {
                     self.seek(0);
                 } else {
                     // Without a timeline, the demonstration starts over from its defaults, paused.
-                    self.state = self.default_state(self.state.demo);
-                    self.demo_time = 0.0;
-                    self.drift_from = 0.0;
-                    self.playing = false;
+                    self.model.state = self.default_state(self.model.state.demo);
+                    self.model.demo_time = 0.0;
+                    self.model.drift_from = 0.0;
+                    self.model.playing = false;
                 }
             }
             ViewerAction::ToggleTimeline => {
                 if self.timeline.is_some() {
                     self.stop_audio();
-                    self.playing = false;
-                    self.timeline_mode = !self.timeline_mode;
-                    self.free_view = Self::PLACED_AFTER_TOGGLE;
-                    self.timeline_toggles += 1;
-                    if self.timeline_mode {
+                    self.model.playing = false;
+                    self.model.timeline_mode = !self.model.timeline_mode;
+                    self.model.free_view = Self::PLACED_AFTER_TOGGLE;
+                    self.model.timeline_toggles += 1;
+                    if self.model.timeline_mode {
                         self.take_timeline_shot();
                     }
                     self.show_tab();
@@ -87,7 +87,7 @@ impl App {
                 self.seek((fraction.clamp(0.0, 1.0) as f64 * total as f64) as u64);
             }
             ViewerAction::SelectTab(tab) => {
-                self.tab = tab;
+                self.model.tab = tab;
                 self.show_tab();
                 self.select_feature();
             }
@@ -97,27 +97,27 @@ impl App {
                 self.leaving = true;
             }
             ViewerAction::Window(id, change) => self.change_window(id, change),
-            ViewerAction::ToggleHelp => self.help = !self.help,
+            ViewerAction::ToggleHelp => self.model.help = !self.model.help,
             ViewerAction::Select(id) => {
-                self.selected = id;
+                self.model.selected = id;
                 self.gizmo_hover = None;
             }
-            ViewerAction::SetGizmo(mode) => self.gizmo_mode = mode,
+            ViewerAction::SetGizmo(mode) => self.model.gizmo_mode = mode,
             // A window changed by hand: the layout is the user's own again, and written.
             ViewerAction::SaveLayout => {
-                self.preset = None;
-                self.custom = None;
+                self.model.preset = None;
+                self.model.custom = None;
                 self.save_layout();
             }
             ViewerAction::ResetLayout => {
-                self.preset = None;
-                self.custom = None;
-                self.layout = Default::default();
+                self.model.preset = None;
+                self.model.custom = None;
+                self.model.layout = Default::default();
                 self.save_layout();
             }
             ViewerAction::LayoutPreset(preset) => self.layout_preset(preset),
             ViewerAction::SetNarration(volume, finished) => {
-                self.narration = volume;
+                self.model.narration = volume;
                 if let Some(a) = self.audio.as_mut() {
                     a.set_gain(volume.gain());
                 }
@@ -136,13 +136,13 @@ impl App {
         // Playing, the timeline goes on from where it is at the new speed, the narration with it.
         if self.timeline_playing() {
             let total = self.timeline.as_ref().map_or(0, |t| t.total_frames);
-            self.timeline_frame = self
+            self.model.timeline_frame = self
                 .anchored_frame(Instant::now())
                 .min(total.saturating_sub(1));
-            self.speed = speed;
+            self.model.speed = speed;
             self.start_audio();
         } else {
-            self.speed = speed;
+            self.model.speed = speed;
         }
     }
 
@@ -154,10 +154,13 @@ impl App {
             // A view a feature adds focused (the experiment's reference): the slider sets that view's value.
             ViewerAction::SetParam(name, value)
                 if interactive
-                    && self.focus != ViewId::MAIN
-                    && self.features.view_state(self.focus, &self.state).is_some() =>
+                    && self.model.focus != ViewId::MAIN
+                    && self
+                        .features
+                        .view_state(self.model.focus, &self.model.state)
+                        .is_some() =>
             {
-                let focus = self.focus;
+                let focus = self.model.focus;
                 self.with_features(|features, _| {
                     for state in features.states_mut() {
                         if state.set_value(focus, name, value) {
@@ -168,51 +171,53 @@ impl App {
             }
             // A view stacked over the main one focused: the slider sets that view's value (src/view.rs).
             ViewerAction::SetParam(name, value)
-                if interactive && self.over_camera(self.focus).is_some() =>
+                if interactive && self.over_camera(self.model.focus).is_some() =>
             {
                 let (view, _) = self
-                    .over_camera(self.focus)
+                    .over_camera(self.model.focus)
                     .expect("a view over the main one");
-                self.state.set(&format!("view.{view}.{name}"), value);
+                self.model.state.set(&format!("view.{view}.{name}"), value);
                 for (k, v) in investigation::current().linked_params(name, value) {
-                    self.state.set(&format!("view.{view}.{k}"), v);
+                    self.model.state.set(&format!("view.{view}.{k}"), v);
                 }
             }
             ViewerAction::SetParam(name, value) if interactive => self.set_live_value(name, value),
             // The free camera's view focused: the camera sliders move the free camera.
             ViewerAction::SetCamera(camera)
-                if self.focus == ViewId::FREE && self.free_camera_on() =>
+                if self.model.focus == ViewId::FREE && self.free_camera_on() =>
             {
                 self.free_view().place(&camera);
             }
-            ViewerAction::SetCamera(camera) if self.over_camera(self.focus).is_some() => {
+            ViewerAction::SetCamera(camera) if self.over_camera(self.model.focus).is_some() => {
                 let (view, _) = self
-                    .over_camera(self.focus)
+                    .over_camera(self.model.focus)
                     .expect("a view over the main one");
-                self.state.set_own_camera(view, &camera);
+                self.model.state.set_own_camera(view, &camera);
             }
             ViewerAction::SetCamera(camera) if interactive => {
                 // The camera sliders show the swayed view; hold it before changing it.
                 self.end_intro();
                 self.stop();
-                self.state.camera = camera;
+                self.model.state.camera = camera;
             }
-            ViewerAction::SetHighlight(fields) if interactive => self.state.highlight = fields,
-            ViewerAction::SetPanel(mode) if interactive => self.state.panel = mode,
+            ViewerAction::SetHighlight(fields) if interactive => {
+                self.model.state.highlight = fields
+            }
+            ViewerAction::SetPanel(mode) if interactive => self.model.state.panel = mode,
             ViewerAction::ResetParameters if interactive => {
                 // The camera stays unless the dock shows it (the overview's camera sliders).
                 self.stop();
-                let demo = self.state.demo;
+                let demo = self.model.state.demo;
                 let defaults = self.default_state(demo);
                 let camera = if investigation::current().resets_camera(demo) {
                     defaults.camera
                 } else {
-                    self.state.camera
+                    self.model.state.camera
                 };
-                self.state = ShotState { camera, ..defaults };
-                self.demo_time = 0.0;
-                self.drift_from = 0.0;
-                self.playing = false;
+                self.model.state = ShotState { camera, ..defaults };
+                self.model.demo_time = 0.0;
+                self.model.drift_from = 0.0;
+                self.model.playing = false;
             }
             _ => {}
         }
@@ -228,7 +233,7 @@ impl App {
             .as_ref()
             .and_then(|r| r.frame_layout().window(id));
         let area = self.renderer.as_ref().map(|r| r.frame_layout().area);
-        let place = self.layout.window_mut(id);
+        let place = self.model.layout.window_mut(id);
         match change {
             WindowChange::Move(delta) => {
                 let Some(drawn) = drawn else { return };
@@ -282,17 +287,17 @@ impl App {
     fn layout_preset(&mut self, preset: Option<crate::ui::windows::Preset>) {
         use crate::ui::windows::Preset;
         let Some(preset) = preset else {
-            if let Some(custom) = self.custom.take() {
-                self.layout = custom;
+            if let Some(custom) = self.model.custom.take() {
+                self.model.layout = custom;
             }
-            self.preset = None;
+            self.model.preset = None;
             return;
         };
-        if self.preset.is_none() {
-            self.custom = Some(self.layout);
+        if self.model.preset.is_none() {
+            self.model.custom = Some(self.model.layout);
         }
-        self.layout = preset.layout();
-        self.preset = Some(preset);
+        self.model.layout = preset.layout();
+        self.model.preset = Some(preset);
         // The tab it shows, if the investigation has its feature; the Frame graph's with its DAG.
         let tab = match preset {
             Preset::Explore => DockTab::default(),
@@ -312,7 +317,7 @@ impl App {
             let l = r.frame_layout();
             for w in l.windows.iter().flatten().filter(|w| !w.collapsed) {
                 // Each docked window keeps the size it was drawn at; floating ones keep their own.
-                let place = self.layout.window_mut(w.id);
+                let place = self.model.layout.window_mut(w.id);
                 let size = match w.dock {
                     crate::ui::windows::Dock::Bottom => w.frame.height(),
                     crate::ui::windows::Dock::Float => continue,
@@ -324,14 +329,14 @@ impl App {
                     &mut place.size
                 }) = size.round();
             }
-            for place in &mut self.layout.windows {
+            for place in &mut self.model.layout.windows {
                 place.float = place.float.map(f32::round);
             }
         }
         let Some(path) = self.options.settings.clone() else {
             return;
         };
-        if let Err(e) = crate::config::Config::save_layout(&path, self.layout) {
+        if let Err(e) = crate::config::Config::save_layout(&path, self.model.layout) {
             self.popups.push(
                 Popup::new(crate::i18n::tr("ui-layout_not_saved"), format!("{e:#}"))
                     .closing_after(8.0),
@@ -341,7 +346,7 @@ impl App {
 
     /// Tell the current tab's feature (src/feature/) it was selected.
     pub(super) fn select_feature(&mut self) {
-        let tab = self.tab;
+        let tab = self.model.tab;
         self.with_features(|features, host| {
             if let Some(state) = features.state_mut(tab.0) {
                 state.selected(host);
@@ -372,15 +377,15 @@ impl App {
     /// Set a value of the live state, as its dock slider does: taking hold of an animated value stops the
     /// animation where it is; the values linked to it follow.
     pub(super) fn set_live_value(&mut self, name: &str, value: f32) {
-        if self.playing && self.animated(name) {
+        if self.model.playing && self.animated(name) {
             self.stop();
         }
         let linked = investigation::current().linked_params(name, value);
-        self.state.set(name, value);
+        self.model.state.set(name, value);
         for (k, v) in &linked {
-            self.state.set(k, *v);
+            self.model.state.set(k, *v);
         }
-        if let Some(free) = self.free_view.as_mut() {
+        if let Some(free) = self.model.free_view.as_mut() {
             // The free camera the frame shows is the user's override: it takes the value, and those linked to it.
             for (k, v) in
                 std::iter::once((name, value)).chain(linked.iter().map(|(k, v)| (&**k, *v)))
@@ -404,24 +409,24 @@ impl App {
 
     /// Places the main camera as the dock's camera sliders do: the intro and any play stop.
     pub fn place_camera(&mut self, camera: crate::camera::OrbitCamera) {
-        self.focus = ViewId::MAIN;
+        self.model.focus = ViewId::MAIN;
         self.apply(ViewerAction::SetCamera(camera));
     }
 
     /// Places the free camera, its `on` showing the scene from it (or hiding it again).
     pub fn place_free_camera(&mut self, free: crate::camera::FreeCamera) {
-        self.free_view = Some(free);
-        self.state.free_camera = free;
+        self.model.free_view = Some(free);
+        self.model.state.free_camera = free;
     }
 }
 
 impl crate::feature::Host for App {
     fn state(&self) -> &ShotState {
-        &self.state
+        &self.model.state
     }
 
     fn state_mut(&mut self) -> &mut ShotState {
-        &mut self.state
+        &mut self.model.state
     }
 
     fn interactive(&self) -> bool {
@@ -429,7 +434,7 @@ impl crate::feature::Host for App {
     }
 
     fn ready(&self) -> bool {
-        self.renderer.is_some() && !self.timeline_mode
+        self.renderer.is_some() && !self.model.timeline_mode
     }
 
     fn default_state(&mut self, demo: DemoId) -> ShotState {
@@ -439,13 +444,13 @@ impl crate::feature::Host for App {
     fn set_state(&mut self, state: ShotState) {
         self.stop();
         self.intro = None;
-        self.state = state;
+        self.model.state = state;
     }
 
     fn show(&mut self, state: ShotState) {
         self.set_state(state);
-        self.demo_time = 0.0;
-        self.drift_from = 0.0;
+        self.model.demo_time = 0.0;
+        self.model.drift_from = 0.0;
         self.show_tab();
     }
 
@@ -469,14 +474,14 @@ impl crate::feature::Host for App {
     }
 
     fn tab(&self) -> DockTab {
-        self.tab
+        self.model.tab
     }
 
     fn timeline_chapter(&self) -> Option<u32> {
         self.timeline
             .as_ref()
-            .filter(|_| self.timeline_mode)
-            .map(|t| t.chapter_at(self.timeline_frame).number)
+            .filter(|_| self.model.timeline_mode)
+            .map(|t| t.chapter_at(self.model.timeline_frame).number)
     }
 
     /// Paused: the caption at or last before the frame, and the one before that.
@@ -484,15 +489,15 @@ impl crate::feature::Host for App {
         let Some(t) = self
             .timeline
             .as_ref()
-            .filter(|_| self.timeline_mode && !self.playing)
+            .filter(|_| self.model.timeline_mode && !self.model.playing)
         else {
             return (None, None);
         };
-        let (_, beat) = t.beat_at(self.timeline_frame);
+        let (_, beat) = t.beat_at(self.model.timeline_frame);
         let at = beat
             .captions
             .iter()
-            .rposition(|c| c.start <= self.timeline_frame);
+            .rposition(|c| c.start <= self.model.timeline_frame);
         (
             at.and_then(|i| i.checked_sub(1))
                 .map(|i| beat.captions[i].text.clone()),

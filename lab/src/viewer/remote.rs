@@ -16,7 +16,7 @@ impl App {
 
     /// The demonstration instance on screen: an animation moves only the one it was started on.
     pub fn demo_instance(&self) -> u64 {
-        self.demo_instance
+        self.model.demo_instance
     }
 
     /// Whether the scene is still loading (the loading page is shown).
@@ -29,17 +29,18 @@ impl App {
 
     /// How many times timeline mode was entered or left, each time leaving `PLACED_AFTER_TOGGLE`.
     pub fn timeline_toggles(&self) -> u64 {
-        self.timeline_toggles
+        self.model.timeline_toggles
     }
 
     /// The free camera the user (or an agent) placed, if any: only their moves change it, never a timeline.
     pub fn free_camera_placed(&self) -> Option<crate::camera::FreeCamera> {
-        self.free_view
+        self.model.free_view
     }
 
     /// The free camera the window shows: the one the user moved, else the playing timeline's, else the state's.
     pub fn free_camera_shown(&self) -> crate::camera::FreeCamera {
-        self.free_view
+        self.model
+            .free_view
             .unwrap_or_else(|| self.render_state().free_camera)
     }
 
@@ -71,7 +72,7 @@ impl App {
     /// The dock's tabs now: each one's id.
     pub fn tab_ids(&self) -> Vec<&'static str> {
         self.features
-            .tabs(self.timeline_mode)
+            .tabs(self.model.timeline_mode)
             .into_iter()
             .map(|(tab, _)| tab.0)
             .collect()
@@ -82,13 +83,13 @@ impl App {
         let Some(fps) = self.timeline.as_ref().map(|t| t.fps) else {
             return false;
         };
-        if !self.timeline_mode {
+        if !self.model.timeline_mode {
             self.apply(ViewerAction::ToggleTimeline);
         }
         if let Some(seconds) = seconds {
             self.seek((seconds.max(0.0) * fps as f32) as u64);
         }
-        if !self.playing {
+        if !self.model.playing {
             self.play();
         }
         true
@@ -99,7 +100,7 @@ impl App {
         if self.timeline.is_none() {
             return false;
         }
-        if self.timeline_mode && self.playing {
+        if self.model.timeline_mode && self.model.playing {
             self.stop();
         }
         true

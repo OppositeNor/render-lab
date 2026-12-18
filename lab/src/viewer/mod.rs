@@ -61,6 +61,7 @@ mod events;
 mod frame;
 mod headless;
 mod input;
+mod model;
 mod playback;
 mod remote;
 /// The offscreen viewer the RPC session drives.
@@ -68,6 +69,7 @@ pub mod session;
 mod snapshot;
 use frame::*;
 pub use headless::run_headless;
+use model::Model;
 pub use snapshot::*;
 
 /// How long FFplay takes from starting to sounding (measured on this lab's
@@ -173,74 +175,39 @@ struct Pending {
 
 pub struct App {
     options: ViewerOptions,
+    /// What the user and agents change (model.rs); only `update` writes it.
+    pub(crate) model: Model,
     pub surface: Option<Surface>,
     pub renderer: Option<Renderer>,
     pending: Option<Pending>,
-    pub state: ShotState,
-    /// The demonstration instance on screen: an animation started on another (or before the same demonstration was
-    /// opened again) ends when the viewer changes.
-    demo_instance: u64,
-    /// The free camera as the user set it (toggled, or moved while on), over
-    /// whatever the state or a playing timeline says, until Reset or a
-    /// change of mode.
-    free_view: Option<crate::camera::FreeCamera>,
-    /// How many times timeline mode was entered or left (`ViewerAction::ToggleTimeline`, which gives the free
-    /// camera back to the shot): a camera animation tells that reset from the user's move by it.
-    timeline_toggles: u64,
-    pub demo_time: f32,
-    /// Demo time at which the camera sway of the playing animation started.
-    drift_from: f32,
-    pub playing: bool,
     pub timeline: Option<Timeline>,
-    pub timeline_frame: u64,
     /// While the timeline plays: the instant it was (or will be) at a frame.
     /// Its position is read from the wall clock against this anchor, so a slow
     /// or skipped redraw drops frames instead of falling behind the narration.
     timeline_anchor: (Instant, u64),
-    pub timeline_mode: bool,
     /// The last skip: the seconds skipped by presses in a row, and when the last one was.
     skip: Option<(i64, Instant)>,
     /// The last live reload of the shaders: what it says, whether it failed,
     /// and when (a success shows for a few seconds, a failure until fixed).
     shader_reload: Option<(String, bool, Instant)>,
     audio: Option<crate::audio::AudioPlayer>,
-    /// The narration's volume; the viewer hands it back when it closes.
-    pub narration: Volume,
-    /// The timeline's speed, the narration's too (`ui::SPEEDS`; 1 by default).
-    pub speed: f32,
-    /// Paused on a diagram beat: a first view of it (a snapshot's: src/diagram.rs
-    /// `Paused`), which the UI's view (zoom, pan, boxes moved) starts from.
-    diagram_preset: Option<(f32, egui::Vec2)>,
     cursor: Vec2,
     drag: Option<Drag>,
     /// The keys held down (the fly camera's movement).
     held: Vec<KeyCode>,
     /// The fly camera's speed in metres a second.
     fly_speed: f32,
-    /// The entity selected in the Scene window (src/entity.rs `Entity::id`), and what its gizmo does.
-    selected: Option<String>,
-    gizmo_mode: crate::gizmo::Mode,
     /// The gizmo's handle under the pointer, and the drag of one (src/gizmo.rs) with the entity it moves.
     gizmo_hover: Option<crate::gizmo::Handle>,
     gizmo_drag: Option<(crate::gizmo::Drag, crate::entity::Entity)>,
-    /// An action waiting for the user's answer: it would discard what a feature holds unsaved.
-    confirm: Option<crate::ui::Confirm>,
-    /// The help card is open.
-    help: bool,
-    /// The task layout shown (src/ui/windows.rs `Preset`), and the user's own layout it stands in for.
-    preset: Option<crate::ui::windows::Preset>,
-    custom: Option<crate::config::ViewerLayout>,
     pub ui_has_pointer: bool,
     egui_events: Vec<egui::Event>,
     modifiers: egui::Modifiers,
-    tab: DockTab,
     /// The dock's slider rectangles from the last frame.
     pub dock_widgets: Vec<(String, egui::Rect)>,
     pub last_content: Option<FrameContent>,
     /// The main view's last content when it was not the one on screen (the free camera on).
     last_main_content: Option<FrameContent>,
-    /// The view the dock and the keyboard act on (src/view.rs): a click on a view focuses it.
-    pub focus: ViewId,
     /// The insets of the last frame drawn, for clicks (`UiReport::insets`).
     last_insets: Vec<crate::ui::InsetArea>,
     /// Every beat of the timeline, for the bar's hover preview.
@@ -286,8 +253,6 @@ pub struct App {
     tab_opening: bool,
     /// Recent frame times in milliseconds (the Experiments tab's readout).
     frame_times: std::collections::VecDeque<f64>,
-    /// The layout's dragged sizes; the viewer hands them back when it closes.
-    pub layout: crate::config::ViewerLayout,
     /// The window's cursor as last set (egui's request, src/renderer/ `cursor`).
     cursor_icon: egui::CursorIcon,
 }
@@ -314,53 +279,44 @@ impl App {
         let (start_frame, state) = Self::opening(&options, timeline.as_ref(), start_in_timeline);
         let camera = state.camera;
         let scene = investigation::current().demo_scene(state.demo);
-        let tab = options.tab.unwrap_or_default();
         let tab_opening = options.tab.is_some();
-        let layout = options.layout;
+        let model = Model::new(
+            model::Opening {
+                shot: state,
+                timeline: timeline.as_ref().map(model::TimelineFacts::of),
+                timeline_frame: start_frame,
+                timeline_mode: start_in_timeline,
+                narration,
+                tab: options.tab.unwrap_or_default(),
+                layout: options.layout,
+            },
+            NEXT_DEMO_INSTANCE.fetch_add(1, Ordering::Relaxed),
+        );
         Ok(App {
             options,
+            model,
             surface: None,
             renderer: None,
             pending: None,
-            state,
-            demo_instance: NEXT_DEMO_INSTANCE.fetch_add(1, Ordering::Relaxed),
-            free_view: None,
-            timeline_toggles: 0,
-            demo_time: 0.0,
-            drift_from: 0.0,
-            playing: false,
             bar_sections: timeline.as_ref().map(bar_sections).unwrap_or_default(),
             bar_hover: None,
             timeline,
-            timeline_frame: start_frame,
             timeline_anchor: (Instant::now(), start_frame),
-            timeline_mode: start_in_timeline,
             skip: None,
             shader_reload: None,
             audio,
-            narration,
-            speed: 1.0,
-            diagram_preset: None,
             cursor: Vec2::ZERO,
             drag: None,
             held: Vec::new(),
             fly_speed: FLY_SPEED,
-            selected: None,
-            gizmo_mode: crate::gizmo::Mode::Move,
             gizmo_hover: None,
             gizmo_drag: None,
-            confirm: None,
-            help: false,
-            preset: None,
-            custom: None,
             ui_has_pointer: false,
             egui_events: Vec::new(),
             modifiers: egui::Modifiers::default(),
-            tab,
             dock_widgets: Vec::new(),
             last_content: None,
             last_main_content: None,
-            focus: ViewId::MAIN,
             last_insets: Vec::new(),
             last_tick: Instant::now(),
             fixed_dt: None,
@@ -387,7 +343,6 @@ impl App {
             feature_actions: Vec::new(),
             tab_opening,
             frame_times: std::collections::VecDeque::new(),
-            layout,
             cursor_icon: egui::CursorIcon::Default,
         })
     }
@@ -458,14 +413,17 @@ impl App {
 
     /// Whether the timeline is playing (and owns the shot).
     pub fn timeline_playing(&self) -> bool {
-        self.timeline_mode && self.playing && self.timeline.is_some()
+        self.model.timeline_mode && self.model.playing && self.timeline.is_some()
     }
 
     /// Paused on a 2D scene of the timeline: the viewport keeps showing its
     /// page (a diagram or a sources card), not the 3D state behind it.
     pub fn paused_page(&self) -> bool {
-        match (&self.timeline, self.timeline_mode && !self.playing) {
-            (Some(t), true) => t.beat_at(self.timeline_frame).1.kind == SceneType::TwoD,
+        match (
+            &self.timeline,
+            self.model.timeline_mode && !self.model.playing,
+        ) {
+            (Some(t), true) => t.beat_at(self.model.timeline_frame).1.kind == SceneType::TwoD,
             _ => false,
         }
     }
@@ -476,7 +434,7 @@ impl App {
             && self
                 .timeline
                 .as_ref()
-                .is_some_and(|t| t.beat_at(self.timeline_frame).1.shows_diagram())
+                .is_some_and(|t| t.beat_at(self.model.timeline_frame).1.shows_diagram())
     }
 
     /// The state that is rendered: the playing timeline's frame, or the
@@ -484,21 +442,25 @@ impl App {
     /// its animation applied while it plays).
     pub fn render_state(&self) -> ShotState {
         let mut s = match &self.timeline {
-            Some(t) if self.timeline_playing() => t.state_at(self.timeline_frame),
+            Some(t) if self.timeline_playing() => t.state_at(self.model.timeline_frame),
             _ => {
-                let mut s = self.state.clone();
-                if self.playing && !self.timeline_mode {
-                    for (k, v) in investigation::current().animation(s.demo, self.demo_time) {
+                let mut s = self.model.state.clone();
+                if self.model.playing && !self.model.timeline_mode {
+                    for (k, v) in investigation::current().animation(s.demo, self.model.demo_time) {
                         s.set(k, v);
                     }
-                    crate::script::runtime::animate(s.demo, self.demo_time, &mut s);
-                    s.camera =
-                        shot::camera_drift(s.camera, self.drift_from, self.demo_time, drift(&s));
+                    crate::script::runtime::animate(s.demo, self.model.demo_time, &mut s);
+                    s.camera = shot::camera_drift(
+                        s.camera,
+                        self.model.drift_from,
+                        self.model.demo_time,
+                        drift(&s),
+                    );
                 }
                 s
             }
         };
-        if let Some(free) = self.free_view {
+        if let Some(free) = self.model.free_view {
             s.free_camera = free;
         }
         // A read's inspection holds for its render, whatever it draws: a timeline's frame, or the shot a render
@@ -512,7 +474,7 @@ impl App {
     /// The free camera the user moves: theirs, else the shown one, now theirs.
     fn free_view(&mut self) -> &mut crate::camera::FreeCamera {
         let shown = self.render_state().free_camera;
-        self.free_view.get_or_insert(shown)
+        self.model.free_view.get_or_insert(shown)
     }
 
     /// Whether the viewport shows the free camera's view.
@@ -531,7 +493,8 @@ impl App {
     /// Stop the intro where it is, keeping its camera, so the user's camera input carries on from what they see.
     fn end_intro(&mut self) {
         if let Some((intro, started)) = self.intro.take() {
-            self.state.camera = intro.camera(self.state.camera, started.elapsed().as_secs_f32());
+            self.model.state.camera =
+                intro.camera(self.model.state.camera, started.elapsed().as_secs_f32());
         }
     }
 
@@ -583,5 +546,5 @@ fn run_app(
     {
         anyhow::bail!("viewer autotest failed; see {}", test.report().display());
     }
-    Ok((app.exit, app.narration, app.layout))
+    Ok((app.exit, app.model.narration, app.model.layout))
 }

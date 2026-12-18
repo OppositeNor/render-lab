@@ -64,13 +64,13 @@ pub(super) fn blit_group(renderer: &Renderer) -> wgpu::BindGroup {
 impl App {
     pub(super) fn status(&self) -> String {
         use crate::i18n::{args, tr, tr_with};
-        let mode = if let (true, Some(tl)) = (self.timeline_mode, &self.timeline) {
+        let mode = if let (true, Some(tl)) = (self.model.timeline_mode, &self.timeline) {
             let clock = |frame: u64| {
                 let s = frame / tl.fps as u64;
                 format!("{}:{:02}", s / 60, s % 60)
             };
-            let chapter = tl.chapter_at(self.timeline_frame);
-            let what = if self.playing {
+            let chapter = tl.chapter_at(self.model.timeline_frame);
+            let what = if self.model.playing {
                 tr("viewer-playing")
             } else {
                 tr("viewer-paused_hint")
@@ -82,23 +82,23 @@ impl App {
             };
             format!(
                 "{} / {} · {} · {what}{audio}",
-                clock(self.timeline_frame),
+                clock(self.model.timeline_frame),
                 clock(tl.total_frames),
                 tr_with("viewer-chapter", args!(number = chapter.number))
             )
         } else {
             format!(
                 "{} · t = {:.2} s",
-                if self.playing {
+                if self.model.playing {
                     tr("viewer-playing")
                 } else {
                     tr("viewer-paused")
                 },
-                self.demo_time
+                self.model.demo_time
             )
         };
         let hint = investigation::current()
-            .demo_hint(self.state.demo)
+            .demo_hint(self.model.state.demo)
             .unwrap_or_else(|| tr("viewer-drag_hint"));
         format!("{mode} · {hint}")
     }
@@ -129,7 +129,7 @@ impl App {
         self.reload_shaders(now);
         self.advance(now, dt);
         // Opened on a feature's tab (a homepage button): it is selected once the scene can set up its views.
-        if self.tab_opening && self.renderer.is_some() && !self.timeline_mode {
+        if self.tab_opening && self.renderer.is_some() && !self.model.timeline_mode {
             self.tab_opening = false;
             self.select_feature();
         }
@@ -140,11 +140,11 @@ impl App {
         let caption = self
             .timeline
             .as_ref()
-            .filter(|_| self.timeline_mode && self.playing)
+            .filter(|_| self.model.timeline_mode && self.model.playing)
             .and_then(|t| {
-                t.beat_at(self.timeline_frame)
+                t.beat_at(self.model.timeline_frame)
                     .1
-                    .caption_at(self.timeline_frame)
+                    .caption_at(self.model.timeline_frame)
                     .map(|c| c.text.clone())
             });
         let mut chrome = self.chrome(now, caption);
@@ -170,7 +170,7 @@ impl App {
         let focus = self.focus_state(&chrome.features, &state);
         let clock = self.clock();
         let renderer = self.renderer.as_mut().expect("renderer");
-        renderer.user_layout = self.layout;
+        renderer.user_layout = self.model.layout;
         let result = renderer.render_frame(
             FrameRequest {
                 state: &state,
@@ -215,9 +215,9 @@ impl App {
                 .renderer()
                 .frame_views()
                 .iter()
-                .any(|(v, _)| *v == self.focus)
+                .any(|(v, _)| *v == self.model.focus)
             {
-                self.focus = ViewId::MAIN;
+                self.model.focus = ViewId::MAIN;
             }
             self.last_insets = result.report.insets;
         }
@@ -264,28 +264,28 @@ impl App {
     /// The clock moved on by `dt`: a playing timeline's frame (the wall clock since its anchor, so the
     /// narration stays in step; the autotest advances one frame per redraw), or the demonstration's time.
     fn advance(&mut self, now: Instant, dt: f32) {
-        if self.playing {
-            if self.timeline_mode {
+        if self.model.playing {
+            if self.model.timeline_mode {
                 if let Some(t) = &self.timeline {
                     // The wall clock since the anchor, so the narration stays in
                     // step; the autotest advances one frame per redraw.
                     let frame = if self.autotest.is_some() || self.frame_by_frame {
-                        self.timeline_frame + 1
+                        self.model.timeline_frame + 1
                     } else {
                         self.anchored_frame(now)
                     };
-                    self.timeline_frame = frame.min(t.total_frames - 1);
-                    if self.timeline_frame + 1 >= t.total_frames {
+                    self.model.timeline_frame = frame.min(t.total_frames - 1);
+                    if self.model.timeline_frame + 1 >= t.total_frames {
                         // The end: pause on the last frame.
                         self.stop();
                     }
                 }
             } else {
-                self.demo_time += dt;
+                self.model.demo_time += dt;
             }
         }
         if let Some(t) = &self.timeline {
-            self.timeline_frame = self.timeline_frame.min(t.total_frames - 1);
+            self.model.timeline_frame = self.model.timeline_frame.min(t.total_frames - 1);
         }
     }
 
@@ -293,12 +293,12 @@ impl App {
     /// notices, the dock's tab, and the features, popups, and selection it takes for the frame.
     fn chrome(&mut self, now: Instant, caption: Option<String>) -> ViewerChrome {
         ViewerChrome {
-            playing: self.playing,
+            playing: self.model.playing,
             timeline: self
                 .timeline
                 .as_ref()
-                .map(|t| (self.timeline_frame, t.total_frames)),
-            timeline_mode: self.timeline_mode,
+                .map(|t| (self.model.timeline_frame, t.total_frames)),
+            timeline_mode: self.model.timeline_mode,
             chapters: self
                 .timeline
                 .as_ref()
@@ -315,19 +315,19 @@ impl App {
             caption,
             skip: self
                 .skip
-                .filter(|_| self.timeline_mode)
+                .filter(|_| self.model.timeline_mode)
                 .and_then(|(s, at)| {
                     let left = 1.0 - (now - at).as_secs_f32() / SKIP_NOTICE.as_secs_f32();
                     (left > 0.0).then(|| (s, (left * 3.0).min(1.0)))
                 }),
             status: self.status(),
-            tab: self.tab,
+            tab: self.model.tab,
             actions: Vec::new(),
             ui_has_pointer: false,
             widgets: Vec::new(),
             popups: std::mem::take(&mut self.popups),
-            narration: self.narration,
-            speed: self.speed,
+            narration: self.model.narration,
+            speed: self.model.speed,
             diagram: None,
             features: std::mem::take(&mut self.features),
             shader_reload: self
@@ -335,12 +335,12 @@ impl App {
                 .as_ref()
                 .filter(|(_, failed, at)| *failed || at.elapsed().as_secs_f32() < 4.0)
                 .map(|(t, f, _)| (t.clone(), *f)),
-            selected: self.selected.clone(),
-            confirm: self.confirm.clone(),
-            help: self.help,
-            preset: self.preset,
+            selected: self.model.selected.clone(),
+            confirm: self.model.confirm.clone(),
+            help: self.model.help,
+            preset: self.model.preset,
             gizmo: crate::ui::GizmoView {
-                mode: self.gizmo_mode,
+                mode: self.model.gizmo_mode,
                 hover: self.gizmo_hover,
                 active: self.gizmo_drag.as_ref().map(|(d, _)| d.handle),
             },
@@ -349,7 +349,11 @@ impl App {
                 .as_ref()
                 .map(|r| r.frame_views())
                 .filter(|v| v.len() > 1)
-                .and_then(|v| v.iter().find(|(id, _)| *id == self.focus).map(|(_, r)| *r)),
+                .and_then(|v| {
+                    v.iter()
+                        .find(|(id, _)| *id == self.model.focus)
+                        .map(|(_, r)| *r)
+                }),
         }
     }
 
@@ -364,9 +368,9 @@ impl App {
         // What the features ask of the frame (src/feature/): the experiment's reference drawn with the live
         // state, and timings while its tab is in use; then what they read of the renderer.
         let frame = crate::feature::FrameInfo {
-            tab: self.tab,
+            tab: self.model.tab,
             opened: self.options.tab,
-            timeline_mode: self.timeline_mode,
+            timeline_mode: self.model.timeline_mode,
             frame_ms: (mean, p95),
         };
         let ask = chrome.features.frame_request(state, &frame);
@@ -387,10 +391,10 @@ impl App {
             self.timeline_playing() || self.paused_page(),
         ) {
             (Some(t), true) => {
-                let (_, beat) = t.beat_at(self.timeline_frame);
+                let (_, beat) = t.beat_at(self.model.timeline_frame);
                 // Playing, a diagram moves from the beat before (or builds up); paused, it is settled.
                 let shown = if self.timeline_playing() {
-                    t.diagram_at(self.timeline_frame)
+                    t.diagram_at(self.model.timeline_frame)
                 } else {
                     beat.beat_diagram()
                 };
@@ -398,7 +402,7 @@ impl App {
                 let fade = if self.paused_page() {
                     0.0
                 } else {
-                    beat_fade(t, self.timeline_frame)
+                    beat_fade(t, self.model.timeline_frame)
                 };
                 (
                     beat.kind,
@@ -440,9 +444,9 @@ impl App {
     pub(super) fn clock(&self) -> f32 {
         match &self.timeline {
             Some(t) if self.timeline_playing() || self.paused_page() => {
-                self.timeline_frame as f32 / t.fps.max(1) as f32
+                self.model.timeline_frame as f32 / t.fps.max(1) as f32
             }
-            _ => self.demo_time,
+            _ => self.model.demo_time,
         }
     }
 
@@ -452,13 +456,16 @@ impl App {
         let beat = self
             .timeline
             .as_ref()
-            .map_or(0, |t| t.beat_at(self.timeline_frame).1.start_frame);
-        let preset = self.diagram_preset.map_or(0, |(z, c)| {
-            (z.to_bits() as u64) << 32 ^ (c.x.to_bits() as u64) << 16 ^ c.y.to_bits() as u64
+            .map_or(0, |t| t.beat_at(self.model.timeline_frame).1.start_frame);
+        let preset = self.model.diagram_preset.map_or(0, |(z, [x, y])| {
+            (z.to_bits() as u64) << 32 ^ (x.to_bits() as u64) << 16 ^ y.to_bits() as u64
         });
         crate::ui::DiagramPage {
             key: beat ^ preset.rotate_left(7),
-            preset: self.diagram_preset,
+            preset: self
+                .model
+                .diagram_preset
+                .map(|(z, [x, y])| (z, egui::vec2(x, y))),
         }
     }
 
@@ -469,7 +476,7 @@ impl App {
         features: &crate::feature::Features,
         state: &ShotState,
     ) -> Option<ShotState> {
-        match self.focus {
+        match self.model.focus {
             ViewId::FREE => state.free_camera.on.then(|| ShotState {
                 camera: state.free_camera.orbit(),
                 ..state.clone()

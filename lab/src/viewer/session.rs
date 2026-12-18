@@ -260,13 +260,13 @@ impl Session {
         // The client asks for `reload`; the desktop's live shader watch would put a notice over the frame.
         app.set_auto_reload(false);
         let state = app.default_state(demo);
-        app.state = state;
-        app.demo_time = 0.0;
-        app.drift_from = 0.0;
+        app.model.state = state;
+        app.model.demo_time = 0.0;
+        app.model.drift_from = 0.0;
         if let Some((values, camera, free)) = saved {
-            app.state.values = values;
-            app.state.camera = camera;
-            app.state.free_camera = free;
+            app.model.state.values = values;
+            app.model.state.camera = camera;
+            app.model.state.free_camera = free;
             if free.on {
                 app.place_free_camera(free);
             }
@@ -504,9 +504,9 @@ impl Session {
         // renderer, and a still frame shows a text or script edit too, settling exactly as `open` does.
         let saved = self.app.as_ref().map(|app| {
             (
-                app.state.values.clone(),
-                app.state.camera,
-                app.state.free_camera,
+                app.model.state.values.clone(),
+                app.model.state.camera,
+                app.model.state.free_camera,
             )
         });
         // A panic while reopening (a text key the new content lacks) is a failed reload, rolled back like an error.
@@ -882,6 +882,7 @@ pub fn apply_values(
     let mut read_back = serde_json::Map::new();
     for key in map.keys() {
         let value = app
+            .model
             .state
             .try_get_scoped(key)
             .map(|value| value.to_json())

@@ -199,7 +199,7 @@ pub fn snapshot_remote(options: ViewerOptions, png: &std::path::Path) -> Result<
         },
         None,
     )?;
-    app.state = app.default_state(app.state.demo);
+    app.model.state = app.default_state(app.model.state.demo);
     let buffer = readback_buffer(&gpu.device, size[0], size[1]);
     settle(&mut app, &buffer, 2)?;
     crate::remote::live::set_enabled(true);
