@@ -5,7 +5,6 @@ use super::*;
 use crate::camera::OrbitCamera;
 use crate::viewer::msg::{Change, Msg, Refusal, Source};
 use crate::viewer::{ViewerExit, ViewerOptions};
-use std::time::Instant;
 
 mod follow_ups;
 
@@ -15,7 +14,6 @@ struct Parts {
     timeline: Option<crate::shot::Timeline>,
     /// The frame the playing timeline's clock reads now.
     timeline_now: u64,
-    intro: Option<(crate::animation::IntroMove, Instant)>,
     exit: ViewerExit,
     leaving: bool,
     popups: crate::popup::Popups,
@@ -28,7 +26,6 @@ impl Parts {
         Parts {
             timeline: None,
             timeline_now: 0,
-            intro: None,
             exit: ViewerExit::Closed,
             leaving: false,
             popups: Default::default(),
@@ -60,7 +57,6 @@ impl Parts {
             renderer: None,
             inspecting: None,
             timeline_now: self.timeline_now,
-            intro: &mut self.intro,
             exit: &mut self.exit,
             leaving: &mut self.leaving,
             popups: &mut self.popups,
@@ -90,6 +86,7 @@ fn model(facts: Option<TimelineFacts>) -> Model {
             narration: crate::volume::Volume::new(100),
             tab: DockTab::default(),
             layout: Default::default(),
+            intro: None,
         },
         1,
     )

@@ -33,6 +33,8 @@ pub(crate) struct ClockController {
     /// While the timeline plays: the instant it was (or will be) at a frame. Its position is read from the wall
     /// clock against this anchor, so a slow or skipped redraw drops frames instead of falling behind the narration.
     anchor: (Instant, u64),
+    /// When the camera's intro started gliding into the first shot.
+    intro_start: Instant,
     /// The last skip: the seconds skipped by presses in a row, and when the last one was.
     skip: Option<(i64, Instant)>,
     /// Recent frame times in milliseconds (the Experiments tab's readout).
@@ -47,15 +49,17 @@ impl ClockController {
             fixed_dt: None,
             frame_by_frame: false,
             anchor: (now, frame),
+            intro_start: now,
             skip: None,
             frame_times: VecDeque::new(),
         }
     }
 
-    /// The clocks start now, the timeline anchored at `frame` (the scene loaded).
+    /// The clocks start now, the timeline anchored at `frame`, the intro at its start (the scene loaded).
     pub fn start(&mut self, now: Instant, frame: u64) {
         self.last_tick = now;
         self.anchor = (now, frame);
+        self.intro_start = now;
     }
 
     /// The frame step is measured from `now` (a snapshot's scene loaded).
@@ -89,14 +93,19 @@ impl ClockController {
 
     /// What the time gone by this frame (`dt`, at `now`) changes, for `update`: a playing timeline's frame (the
     /// wall clock since its anchor, at `fps`, so the narration stays in step; the next one frame by frame), or a
-    /// playing demonstration's time.
+    /// playing demonstration's time; then the intro's glide, while it lasts.
     pub fn messages(&self, model: &Model, fps: f64, now: Instant, dt: f32) -> Vec<Msg> {
         let to = if self.frame_by_frame {
             model.timeline_frame() + 1
         } else {
             self.anchored_frame(fps, model.speed(), now)
         };
-        vec![Msg::new(Source::Clock, Change::Advance { to, dt })]
+        let mut msgs = vec![Msg::new(Source::Clock, Change::Advance { to, dt })];
+        if model.intro().is_some() {
+            let t = (now - self.intro_start).as_secs_f32();
+            msgs.push(Msg::new(Source::Clock, Change::IntroStep { t }));
+        }
+        msgs
     }
 
     /// The playing timeline's frame at `now`, at `fps` times `speed`.

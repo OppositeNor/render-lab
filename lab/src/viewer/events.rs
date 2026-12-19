@@ -77,9 +77,6 @@ impl App {
             self.configure(size);
             let now = Instant::now();
             self.clock.start(now, self.model.timeline_frame());
-            if let Some((_, started)) = self.intro.as_mut() {
-                *started = now;
-            }
             return Ok(());
         }
         let frame = match pending.surface.get_current_texture() {

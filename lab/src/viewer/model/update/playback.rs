@@ -15,7 +15,7 @@ impl Updater<'_, '_> {
     /// (`After::DemoSelected`) before `settle_demo` finishes it.
     pub(super) fn select_demo(&mut self, demo: DemoId) {
         self.m.demo_instance = crate::viewer::NEXT_DEMO_INSTANCE.fetch_add(1, Ordering::Relaxed);
-        *self.cx.intro = None;
+        self.m.intro = None;
         self.stop_audio();
         let old = self.m.state.clone();
         let old_defaults = self.default_state(old.demo);

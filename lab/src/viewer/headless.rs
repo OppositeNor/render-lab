@@ -38,9 +38,6 @@ pub fn run_headless(
     // The scene is loaded: the clocks start now, as the windowed viewer's do.
     let now = Instant::now();
     app.clock.start(now, app.model.timeline_frame());
-    if let Some((_, started)) = app.intro.as_mut() {
-        *started = now;
-    }
     while !app.leaving {
         let started = Instant::now();
         app.redraw_served()?;

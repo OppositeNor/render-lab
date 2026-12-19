@@ -106,6 +106,12 @@ pub enum Change {
     },
     /// The intro cut where it is, the camera kept where it had got to.
     EndIntro,
+    /// The clock moved the intro on: `t` seconds since it started (at its end, it is over).
+    IntroStep {
+        t: f32,
+    },
+    /// The intro dropped, the camera at the shot's (a snapshot or a session opening straight on it).
+    CancelIntro,
     /// The view the dock and the keyboard act on.
     SetFocus(ViewId),
     /// Play the timeline (into timeline mode first), from `from` seconds if given.

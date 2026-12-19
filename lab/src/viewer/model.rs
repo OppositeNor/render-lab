@@ -1,6 +1,7 @@
 //! The viewer's model: the state a user or an agent changes (the shot, the timeline's cursor, the selection, the
 //! layout, the tab), as plain data with no window, GPU, or egui in it. Only `update` (model/update.rs) writes it.
 
+use crate::animation::IntroMove;
 use crate::camera::FreeCamera;
 use crate::config::ViewerLayout;
 use crate::shot::{ShotState, Timeline};
@@ -40,6 +41,16 @@ pub(crate) struct Opening {
     pub narration: Volume,
     pub tab: DockTab,
     pub layout: ViewerLayout,
+    /// The camera's move into the first shot (src/animation.rs), if it makes one.
+    pub intro: Option<IntroMove>,
+}
+
+/// The camera's move into the first shot, and how far into it the clock is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct IntroGlide {
+    pub motion: IntroMove,
+    /// Seconds since it started (the clock's, src/viewer/control/clock.rs).
+    pub t: f32,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -85,6 +96,8 @@ pub struct Model {
     focus: ViewId,
     /// The layout's dragged sizes; the viewer hands them back when it closes.
     layout: ViewerLayout,
+    /// The camera still gliding into the first shot.
+    intro: Option<IntroGlide>,
 }
 
 impl Model {
@@ -112,6 +125,7 @@ impl Model {
             tab: opening.tab,
             focus: ViewId::MAIN,
             layout: opening.layout,
+            intro: opening.intro.map(|motion| IntroGlide { motion, t: 0.0 }),
         }
     }
 
@@ -197,6 +211,25 @@ impl Model {
 
     pub fn layout(&self) -> ViewerLayout {
         self.layout
+    }
+
+    /// The camera's glide into the first shot, while it lasts.
+    pub fn intro(&self) -> Option<IntroGlide> {
+        self.intro
+    }
+
+    /// The camera the intro shows now, on its way into the shot's, while it glides.
+    pub fn intro_camera(&self) -> Option<crate::camera::OrbitCamera> {
+        self.intro
+            .map(|glide| glide.motion.camera(self.state.camera, glide.t))
+    }
+
+    /// `state` (a rendered state) with the intro's camera on its way into the shot.
+    pub fn with_intro(&self, mut state: ShotState) -> ShotState {
+        if let Some(glide) = self.intro {
+            state.camera = glide.motion.camera(state.camera, glide.t);
+        }
+        state
     }
 
     /// Whether the timeline is playing (and owns the shot).

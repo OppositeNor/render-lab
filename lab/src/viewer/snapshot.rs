@@ -81,7 +81,7 @@ pub(super) fn load_app(
         audio: None,
         ..options
     })?;
-    app.intro = None;
+    app.apply_scripted(Change::CancelIntro);
     app.clock.set_fixed_dt(Some(1.0 / 60.0));
     if let Some(key) = demo {
         let demo = *investigation::current()

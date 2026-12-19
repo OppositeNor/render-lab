@@ -133,7 +133,7 @@ impl App {
         }
         self.update_features();
         let state = self.render_state();
-        let state = self.with_intro(state, now);
+        let state = self.model.with_intro(state);
         // Playing, the caption on screen (paused, the Captions tab has them, src/feature/captions.rs).
         let caption = self
             .timeline

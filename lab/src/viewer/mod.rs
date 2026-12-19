@@ -30,7 +30,7 @@
 //! The viewer runs on an event loop it is given (`run_on`), so the homepage
 //! can open it and get the window back when it closes.
 
-use crate::animation::{Intro, IntroMove};
+use crate::animation::Intro;
 use crate::camera::Projector;
 use crate::frame::FrameContent;
 use crate::gpu::{self, Gpu};
@@ -209,8 +209,6 @@ pub struct App {
     /// Messages over the viewer (src/popup.rs), such as where a screenshot went.
     popups: Popups,
     error: Option<anyhow::Error>,
-    /// The camera's move into the first shot, and when it started (src/animation.rs).
-    intro: Option<(IntroMove, Instant)>,
     /// The viewer's features (src/feature/): each one's state.
     pub features: crate::feature::Features,
     /// What the features asked of the viewer (`Host::act`), applied once they are updated.
@@ -256,6 +254,9 @@ impl App {
                 narration,
                 tab: options.tab.unwrap_or_default(),
                 layout: options.layout,
+                // The autotest checks the camera, so it opens straight on the shot.
+                intro: no_autotest
+                    .then(|| Intro::random().fit(camera, |c| scene.camera_clear(c.eye()))),
             },
             NEXT_DEMO_INSTANCE.fetch_add(1, Ordering::Relaxed),
         );
@@ -288,13 +289,6 @@ impl App {
             screenshot: false,
             popups: Popups::default(),
             error: None,
-            // The autotest checks the camera, so it opens straight on the shot.
-            intro: no_autotest.then(|| {
-                (
-                    Intro::random().fit(camera, |c| scene.camera_clear(c.eye())),
-                    Instant::now(),
-                )
-            }),
             features: crate::feature::Features::new(investigation::current()),
             feature_actions: Vec::new(),
             tab_opening,
@@ -401,18 +395,6 @@ impl App {
             .as_mut()
             .map(|r| r.default_state(demo))
             .unwrap_or_else(|| ShotState::for_demo(demo))
-    }
-
-    /// The rendered state with the intro's camera on its way into the shot.
-    fn with_intro(&mut self, mut state: ShotState, now: Instant) -> ShotState {
-        if let Some((intro, started)) = self.intro {
-            let t = (now - started).as_secs_f32();
-            state.camera = intro.camera(state.camera, t);
-            if t >= Intro::SECONDS {
-                self.intro = None;
-            }
-        }
-        state
     }
 }
 

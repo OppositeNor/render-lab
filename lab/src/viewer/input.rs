@@ -23,9 +23,7 @@ impl App {
                 .map_or(0.0, |r| r.frame_layout().viewport_size_px()[1] as f32),
             ui_has_pointer: self.ui_has_pointer,
             covered: self.features.covered(self.model.shot()),
-            intro_camera: self.intro.map(|(intro, started)| {
-                intro.camera(self.model.shot().camera, started.elapsed().as_secs_f32())
-            }),
+            intro_camera: self.model.intro_camera(),
         }
     }
 

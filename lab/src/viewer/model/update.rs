@@ -2,7 +2,7 @@
 //! needs of the viewer besides the model comes through `UpdateCtx`.
 
 use super::Model;
-use crate::animation::IntroMove;
+use crate::animation::Intro;
 use crate::popup::Popups;
 use crate::renderer::Renderer;
 use crate::shot::{DemoId, ShotState, Timeline};
@@ -10,13 +10,12 @@ use crate::view::ViewId;
 use crate::viewer::effect::Effect;
 use crate::viewer::msg::{After, CameraTarget, Change, Msg, Outcome, Refusal};
 use crate::viewer::{ViewerExit, ViewerOptions};
-use std::time::Instant;
 
 mod layout;
 mod playback;
 
 /// The parts of the viewer besides the model that `update` reads or writes: the loaded timeline, the renderer (a
-/// demonstration's defaults, the frame's layout), the clock's reading, the intro, how the viewer is left.
+/// demonstration's defaults, the frame's layout), the clock's reading, how the viewer is left.
 ///
 /// A temporary bridge while the viewer becomes model, controllers, and views (#62): each later stage moves a part
 /// out of it (the input's, the clock's), and effects replace the rest, until it is gone.
@@ -27,7 +26,6 @@ pub(crate) struct UpdateCtx<'a> {
     pub inspecting: Option<&'a str>,
     /// The frame the playing timeline's clock reads now (from its anchor, which the viewer keeps).
     pub timeline_now: u64,
-    pub intro: &'a mut Option<(IntroMove, Instant)>,
     pub exit: &'a mut ViewerExit,
     pub leaving: &'a mut bool,
     pub popups: &'a mut Popups,
@@ -182,6 +180,8 @@ impl Updater<'_, '_> {
             Change::Skip(seconds) => self.skip(seconds),
             Change::Advance { to, dt } => self.advance(to, dt),
             Change::EndIntro => self.end_intro(),
+            Change::IntroStep { t } => self.intro_step(t),
+            Change::CancelIntro => self.m.intro = None,
             Change::SetFocus(view) => self.m.focus = view,
             Change::PlayTimeline { from } => self.play_timeline(from),
             Change::PauseTimeline => self.pause_timeline(),
@@ -462,7 +462,7 @@ impl Updater<'_, '_> {
     /// Make `state` the live one: the animation stopped and the camera's intro cut.
     fn set_shot(&mut self, state: ShotState) {
         self.stop();
-        *self.cx.intro = None;
+        self.m.intro = None;
         self.m.state = state;
     }
 
@@ -543,9 +543,17 @@ impl Updater<'_, '_> {
 
     /// Stop the intro where it is, keeping its camera, so the user's camera input carries on from what they see.
     fn end_intro(&mut self) {
-        if let Some((intro, started)) = self.cx.intro.take() {
-            self.m.state.camera =
-                intro.camera(self.m.state.camera, started.elapsed().as_secs_f32());
+        if let Some(glide) = self.m.intro.take() {
+            self.m.state.camera = glide.motion.camera(self.m.state.camera, glide.t);
+        }
+    }
+
+    /// The intro `t` seconds in: over at its end (where its camera is the shot's own).
+    fn intro_step(&mut self, t: f32) {
+        if t >= Intro::SECONDS {
+            self.m.intro = None;
+        } else if let Some(glide) = self.m.intro.as_mut() {
+            glide.t = t;
         }
     }
 }
