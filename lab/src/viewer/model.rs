@@ -1,6 +1,7 @@
 //! The viewer's model: the state a user or an agent changes (the shot, the timeline's cursor, the selection, the
 //! layout, the tab), as plain data with no window, GPU, or egui in it. Only `update` (model/update.rs) writes it.
 
+use crate::animation::IntroMove;
 use crate::camera::FreeCamera;
 use crate::config::ViewerLayout;
 use crate::shot::{ShotState, Timeline};
@@ -12,7 +13,7 @@ use crate::volume::Volume;
 #[cfg(test)]
 mod tests;
 mod update;
-pub(crate) use update::{Edit, UpdateCtx, anchored_frame, refuse_while_playing, update};
+pub(crate) use update::{Edit, UpdateCtx, refuse_while_playing, update};
 
 /// What the model knows of the loaded timeline: that there is one, and its clock. The timeline itself is content
 /// the viewer holds beside the model.
@@ -40,6 +41,16 @@ pub(crate) struct Opening {
     pub narration: Volume,
     pub tab: DockTab,
     pub layout: ViewerLayout,
+    /// The camera's move into the first shot (src/animation.rs), if it makes one.
+    pub intro: Option<IntroMove>,
+}
+
+/// The camera's move into the first shot, and how far into it the clock is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct IntroGlide {
+    pub motion: IntroMove,
+    /// Seconds since it started (the clock's, src/viewer/control/clock.rs).
+    pub t: f32,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -52,9 +63,6 @@ pub struct Model {
     /// whatever the state or a playing timeline says, until Reset or a
     /// change of mode.
     free_view: Option<FreeCamera>,
-    /// How many times timeline mode was entered or left (`Change::ToggleTimeline`, which gives the free
-    /// camera back to the shot): a camera animation tells that reset from the user's move by it.
-    timeline_toggles: u64,
     demo_time: f32,
     /// Demo time at which the camera sway of the playing animation started.
     drift_from: f32,
@@ -85,6 +93,8 @@ pub struct Model {
     focus: ViewId,
     /// The layout's dragged sizes; the viewer hands them back when it closes.
     layout: ViewerLayout,
+    /// The camera still gliding into the first shot.
+    intro: Option<IntroGlide>,
 }
 
 impl Model {
@@ -93,7 +103,6 @@ impl Model {
             state: opening.shot,
             demo_instance,
             free_view: None,
-            timeline_toggles: 0,
             demo_time: 0.0,
             drift_from: 0.0,
             playing: false,
@@ -112,6 +121,7 @@ impl Model {
             tab: opening.tab,
             focus: ViewId::MAIN,
             layout: opening.layout,
+            intro: opening.intro.map(|motion| IntroGlide { motion, t: 0.0 }),
         }
     }
 
@@ -133,10 +143,6 @@ impl Model {
     /// The free camera the user (or an agent) placed, if any.
     pub fn free_view(&self) -> Option<FreeCamera> {
         self.free_view
-    }
-
-    pub fn timeline_toggles(&self) -> u64 {
-        self.timeline_toggles
     }
 
     pub fn demo_time(&self) -> f32 {
@@ -197,6 +203,25 @@ impl Model {
 
     pub fn layout(&self) -> ViewerLayout {
         self.layout
+    }
+
+    /// The camera's glide into the first shot, while it lasts.
+    pub fn intro(&self) -> Option<IntroGlide> {
+        self.intro
+    }
+
+    /// The camera the intro shows now, on its way into the shot's, while it glides.
+    pub fn intro_camera(&self) -> Option<crate::camera::OrbitCamera> {
+        self.intro
+            .map(|glide| glide.motion.camera(self.state.camera, glide.t))
+    }
+
+    /// `state` (a rendered state) with the intro's camera on its way into the shot.
+    pub fn with_intro(&self, mut state: ShotState) -> ShotState {
+        if let Some(glide) = self.intro {
+            state.camera = glide.motion.camera(state.camera, glide.t);
+        }
+        state
     }
 
     /// Whether the timeline is playing (and owns the shot).

@@ -2,22 +2,20 @@
 //! needs of the viewer besides the model comes through `UpdateCtx`.
 
 use super::Model;
-use crate::animation::IntroMove;
+use crate::animation::Intro;
 use crate::popup::Popups;
 use crate::renderer::Renderer;
 use crate::shot::{DemoId, ShotState, Timeline};
 use crate::view::ViewId;
-use crate::viewer::msg::{After, CameraTarget, Change, Msg, Outcome, Refusal};
+use crate::viewer::effect::Effect;
+use crate::viewer::msg::{After, CameraTarget, Change, Changed, Msg, Outcome, Refusal};
 use crate::viewer::{ViewerExit, ViewerOptions};
-use std::time::Instant;
 
 mod layout;
 mod playback;
 
-pub(crate) use playback::anchored_frame;
-
 /// The parts of the viewer besides the model that `update` reads or writes: the loaded timeline, the renderer (a
-/// demonstration's defaults, the frame's layout), the narration, the clock, the intro, how the viewer is left.
+/// demonstration's defaults, the frame's layout), the clock's reading, how the viewer is left.
 ///
 /// A temporary bridge while the viewer becomes model, controllers, and views (#62): each later stage moves a part
 /// out of it (the input's, the clock's), and effects replace the rest, until it is gone.
@@ -26,10 +24,8 @@ pub(crate) struct UpdateCtx<'a> {
     pub renderer: Option<&'a mut Renderer>,
     /// The inspector key a read draws in this render (the rendered state shows it).
     pub inspecting: Option<&'a str>,
-    pub audio: Option<&'a mut crate::audio::AudioPlayer>,
-    pub timeline_anchor: &'a mut (Instant, u64),
-    pub skip: &'a mut Option<(i64, Instant)>,
-    pub intro: &'a mut Option<(IntroMove, Instant)>,
+    /// The frame the playing timeline's clock reads now (from its anchor, which the viewer keeps).
+    pub timeline_now: u64,
     pub exit: &'a mut ViewerExit,
     pub leaving: &'a mut bool,
     pub popups: &'a mut Popups,
@@ -45,13 +41,25 @@ pub(crate) fn update(
     msg: Msg,
 ) -> Result<Outcome, Refusal> {
     check(model, cx, &msg.change)?;
+    let (camera, played) = (model.state.camera, model.timeline_playing());
     let mut up = Updater {
+        free_left: model.free_view,
         m: model,
         cx,
+        effects: Vec::new(),
         after: Vec::new(),
     };
     up.apply(msg.change);
-    Ok(Outcome { after: up.after })
+    let changed = Changed {
+        main_camera: up.m.state.camera != camera,
+        free_camera: up.m.free_view != up.free_left,
+        playback_started: !played && up.m.timeline_playing(),
+    };
+    Ok(Outcome {
+        effects: up.effects,
+        after: up.after,
+        changed,
+    })
 }
 
 /// Whether `update` would refuse `change`, and why: the same rules, without applying it. The timeline playing
@@ -164,11 +172,15 @@ fn over_camera(
         .map(|(_, name, camera)| (*name, *camera))
 }
 
-/// One `update`: the model, the viewer's other parts, and the follow-ups collected so far.
+/// One `update`: the model, the viewer's other parts, and the effects and follow-ups collected so far.
 struct Updater<'u, 'a> {
     m: &'u mut Model,
     cx: &'u mut UpdateCtx<'a>,
+    effects: Vec<Effect>,
     after: Vec<After>,
+    /// The free camera the user placed as the change found it, or as a change of timeline mode left it (giving
+    /// it back to the shot is not a move of it): what `Changed::free_camera` compares with.
+    free_left: Option<crate::camera::FreeCamera>,
 }
 
 impl Updater<'_, '_> {
@@ -179,6 +191,8 @@ impl Updater<'_, '_> {
             Change::Skip(seconds) => self.skip(seconds),
             Change::Advance { to, dt } => self.advance(to, dt),
             Change::EndIntro => self.end_intro(),
+            Change::IntroStep { t } => self.intro_step(t),
+            Change::CancelIntro => self.m.intro = None,
             Change::SetFocus(view) => self.m.focus = view,
             Change::PlayTimeline { from } => self.play_timeline(from),
             Change::PauseTimeline => self.pause_timeline(),
@@ -318,9 +332,7 @@ impl Updater<'_, '_> {
             }
             Change::SetNarration(volume, finished) => {
                 self.m.narration = volume;
-                if let Some(a) = self.cx.audio.as_deref_mut() {
-                    a.set_gain(volume.gain());
-                }
+                self.effects.push(Effect::SetGain(volume.gain()));
                 // FFplay takes a volume when it starts: a playing narration restarts where it is.
                 if finished && self.m.timeline_playing() {
                     self.start_audio();
@@ -364,8 +376,8 @@ impl Updater<'_, '_> {
             self.stop_audio();
             self.m.playing = false;
             self.m.timeline_mode = !self.m.timeline_mode;
-            self.m.free_view = crate::viewer::App::PLACED_AFTER_TOGGLE;
-            self.m.timeline_toggles += 1;
+            self.m.free_view = None;
+            self.free_left = None;
             if self.m.timeline_mode {
                 self.take_timeline_shot();
             }
@@ -378,9 +390,7 @@ impl Updater<'_, '_> {
         // Playing, the timeline goes on from where it is at the new speed, the narration with it.
         if self.m.timeline_playing() {
             let total = self.cx.timeline.map_or(0, |t| t.total_frames);
-            self.m.timeline_frame = self
-                .anchored_frame(Instant::now())
-                .min(total.saturating_sub(1));
+            self.m.timeline_frame = self.cx.timeline_now.min(total.saturating_sub(1));
             self.m.speed = speed;
             self.start_audio();
         } else {
@@ -463,7 +473,7 @@ impl Updater<'_, '_> {
     /// Make `state` the live one: the animation stopped and the camera's intro cut.
     fn set_shot(&mut self, state: ShotState) {
         self.stop();
-        *self.cx.intro = None;
+        self.m.intro = None;
         self.m.state = state;
     }
 
@@ -544,9 +554,17 @@ impl Updater<'_, '_> {
 
     /// Stop the intro where it is, keeping its camera, so the user's camera input carries on from what they see.
     fn end_intro(&mut self) {
-        if let Some((intro, started)) = self.cx.intro.take() {
-            self.m.state.camera =
-                intro.camera(self.m.state.camera, started.elapsed().as_secs_f32());
+        if let Some(glide) = self.m.intro.take() {
+            self.m.state.camera = glide.motion.camera(self.m.state.camera, glide.t);
+        }
+    }
+
+    /// The intro `t` seconds in: over at its end (where its camera is the shot's own).
+    fn intro_step(&mut self, t: f32) {
+        if t >= Intro::SECONDS {
+            self.m.intro = None;
+        } else if let Some(glide) = self.m.intro.as_mut() {
+            glide.t = t;
         }
     }
 }

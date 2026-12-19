@@ -23,6 +23,9 @@ pub struct AudioPlayer {
     speed: f32,
     /// The playing process tree, ended when this player is dropped or restarted.
     player: Option<Player>,
+    /// A test records the start position and gain instead of spawning FFplay.
+    #[cfg(test)]
+    pub(crate) starts: Option<Vec<(f64, f32)>>,
 }
 
 impl AudioPlayer {
@@ -39,7 +42,22 @@ impl AudioPlayer {
             gain: 1.0,
             speed: 1.0,
             player: None,
+            #[cfg(test)]
+            starts: None,
         })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn recording() -> Self {
+        Self {
+            track: PathBuf::new(),
+            ffplay: PathBuf::new(),
+            looping: None,
+            gain: 1.0,
+            speed: 1.0,
+            player: None,
+            starts: Some(Vec::new()),
+        }
     }
 
     /// Loop the track for ever, fading in over `fade` seconds.
@@ -68,6 +86,11 @@ impl AudioPlayer {
         self.stop();
         if self.gain <= 0.0 {
             return false;
+        }
+        #[cfg(test)]
+        if let Some(starts) = &mut self.starts {
+            starts.push((seconds, self.gain));
+            return true;
         }
         let mut filter = format!("volume={:.2}", self.gain);
         filter.push_str(&atempo(self.speed));

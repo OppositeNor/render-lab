@@ -110,9 +110,10 @@ fn describe_has_the_codes_and_the_protocol() {
     assert!(errors.iter().any(|e| e["code"] == code::PARSE));
 }
 
-/// A host with no viewer: it counts frames, and finishes the work it was given a token for when told to.
+/// A host with an optional viewer: it counts frames, and finishes the work it was given a token for when told to.
 #[derive(Default)]
 struct FakeHost {
+    viewer: Option<Box<App>>,
     frames: u64,
     ready: BTreeSet<u64>,
     forgotten: Vec<u64>,
@@ -127,7 +128,9 @@ impl Host for FakeHost {
         (method == "selftest").then_some("is not offered by this fake")
     }
     fn investigation(&self) -> Option<&'static dyn crate::investigation::Investigation> {
-        None
+        self.viewer
+            .as_ref()
+            .map(|_| crate::investigation::current())
     }
     fn package(&self) -> Option<&'static str> {
         None
@@ -136,7 +139,7 @@ impl Host for FakeHost {
         self.frames
     }
     fn app(&mut self) -> Result<&mut App, SessionError> {
-        Err(SessionError::NotOpen)
+        self.viewer.as_deref_mut().ok_or(SessionError::NotOpen)
     }
     fn open(&mut self, _: OpenRequest) -> Result<Reply, RpcError> {
         Err(RpcError::internal("no"))
@@ -755,4 +758,53 @@ fn a_refusal_answers_as_the_session_error_it_replaces() {
             Value::Null,
         ),
     );
+}
+
+#[test]
+fn a_refused_camera_animation_leaves_the_users_move_for_the_next_tick() {
+    crate::investigation::scoped(crate::values::tests::test_investigation(), || {
+        let mut lab = super::backend::Lab::new(&super::Options {
+            default_package: None,
+            listen: false,
+        });
+        let mut host = FakeHost {
+            viewer: Some(Box::new(App::for_clock_test())),
+            ..Default::default()
+        };
+        let start = |lab: &mut super::backend::Lab, host: &mut FakeHost| {
+            let params = json!({"main":{"yaw":75}, "seconds":10, "wait":true});
+            let reply = lab
+                .call(host, STDIO, "camera.animate", Some(&params))
+                .unwrap();
+            let Reply::Later(Pending::Dispatch { token }) = reply else {
+                panic!("the animation should wait for its last tick");
+            };
+            token
+        };
+        let id = start(&mut lab, &mut host);
+        let app = host.app().unwrap();
+        let mut camera = app.cameras().0;
+        camera.yaw += 1.0;
+        app.apply(crate::viewer::Change::PlaceMainCamera(camera));
+
+        // The invalid request comes after the user's move in the same poll.
+        let invalid = json!({"main":{"bogus":1}, "seconds":1});
+        let error = lab
+            .call(&mut host, STDIO, "camera.animate", Some(&invalid))
+            .err()
+            .unwrap();
+        assert_eq!(error.code, code::INVALID_PARAMS);
+        assert_eq!(error.data.unwrap()["key"], "camera.bogus");
+        lab.tick(&mut host);
+        assert_eq!(lab.animations.outcome(id), Some("moved"));
+        assert_eq!(host.app().unwrap().cameras().0, camera);
+
+        // Playback takes the main camera from the next animation.
+        let next = start(&mut lab, &mut host);
+        host.app()
+            .unwrap()
+            .apply(crate::viewer::Change::PlayTimeline { from: None });
+        lab.tick(&mut host);
+        assert_eq!(lab.animations.outcome(next), Some("interrupted"));
+    });
 }

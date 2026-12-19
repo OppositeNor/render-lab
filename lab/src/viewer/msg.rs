@@ -106,6 +106,12 @@ pub enum Change {
     },
     /// The intro cut where it is, the camera kept where it had got to.
     EndIntro,
+    /// The clock moved the intro on: `t` seconds since it started (at its end, it is over).
+    IntroStep {
+        t: f32,
+    },
+    /// The intro dropped, the camera at the shot's (a snapshot or a session opening straight on it).
+    CancelIntro,
     /// The view the dock and the keyboard act on.
     SetFocus(ViewId),
     /// Play the timeline (into timeline mode first), from `from` seconds if given.
@@ -195,11 +201,46 @@ pub(crate) enum Refusal {
     Ignored,
 }
 
-/// What `update` did, besides the model: the features' hooks it could not run itself (they need the viewer as
-/// their host), which `App::send` runs after it, in order.
+/// What `update` did, besides the model: the I/O it asks for (run first, in order), and the features' hooks it
+/// could not run itself (they need the viewer as their host), which `App::send` runs after it, in order.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Outcome {
+    pub effects: Vec<super::effect::Effect>,
     pub after: Vec<After>,
+    pub changed: Changed,
+}
+
+/// What a change moved that an agent's animation holds (src/rpc/animate.rs): the main camera, the free camera the
+/// user placed, and the timeline's playback, which takes the values and the main camera.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Changed {
+    pub main_camera: bool,
+    /// The placed free camera changed; a change of timeline mode giving it back to the shot does not count.
+    pub free_camera: bool,
+    /// The timeline started playing.
+    pub playback_started: bool,
+}
+
+/// Who moved what since it was last read: the sources of each camera's moves (each once), and whether the
+/// timeline's playback started.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Moved {
+    pub main: Vec<Source>,
+    pub free: Vec<Source>,
+    pub playback_started: bool,
+}
+
+impl Moved {
+    /// `source`'s change moved what `changed` says.
+    pub fn note(&mut self, source: &Source, changed: Changed) {
+        if changed.main_camera && !self.main.contains(source) {
+            self.main.push(source.clone());
+        }
+        if changed.free_camera && !self.free.contains(source) {
+            self.free.push(source.clone());
+        }
+        self.playback_started |= changed.playback_started;
+    }
 }
 
 /// A follow-up of a change, run by `App::send` once `update` returns.

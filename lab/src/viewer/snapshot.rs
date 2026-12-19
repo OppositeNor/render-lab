@@ -81,8 +81,8 @@ pub(super) fn load_app(
         audio: None,
         ..options
     })?;
-    app.intro = None;
-    app.fixed_dt = Some(1.0 / 60.0);
+    app.apply_scripted(Change::CancelIntro);
+    app.clock.set_fixed_dt(Some(1.0 / 60.0));
     if let Some(key) = demo {
         let demo = *investigation::current()
             .demos()
@@ -96,7 +96,7 @@ pub(super) fn load_app(
     renderer.ui_scale = app.options.ui_scale;
     app.renderer = Some(renderer);
     // The scene is loaded: the clocks start now, as the windowed viewer's do.
-    app.last_tick = std::time::Instant::now();
+    app.clock.reset_tick(std::time::Instant::now());
     Ok((app, size))
 }
 
@@ -627,10 +627,7 @@ pub fn snapshot_page(
     if playing {
         app.play_from_snapshot();
         // The clock holds the frame: it starts counting an hour from now.
-        app.timeline_anchor = (
-            Instant::now() + std::time::Duration::from_secs(3600),
-            app.model.timeline_frame(),
-        );
+        app.clock.hold(app.model.timeline_frame());
     } else if let Some(page) = paused {
         let wanted = |b: &crate::shot::TimelineBeat| {
             b.kind == SceneType::TwoD && b.shows_diagram() == (page == PausedPage::Diagram)
@@ -721,14 +718,11 @@ pub fn snapshot_played(options: ViewerOptions, frames: u64, png: &std::path::Pat
     let (mut app, gpu, size) = offscreen_app(options, None)?;
     app.play_from_snapshot();
     // The clock holds the frame while the view settles: it starts counting an hour from now.
-    app.timeline_anchor = (
-        Instant::now() + std::time::Duration::from_secs(3600),
-        app.model.timeline_frame(),
-    );
+    app.clock.hold(app.model.timeline_frame());
     let buffer = readback_buffer(&gpu.device, size[0], size[1]);
     settle(&mut app, &buffer, 16)?;
     let from = app.model.timeline_frame();
-    app.frame_by_frame = true;
+    app.clock.set_frame_by_frame(true);
     for _ in 0..frames {
         app.render(Some(&buffer))?;
     }

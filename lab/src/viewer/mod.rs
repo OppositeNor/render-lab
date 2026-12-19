@@ -30,7 +30,7 @@
 //! The viewer runs on an event loop it is given (`run_on`), so the homepage
 //! can open it and get the window back when it closes.
 
-use crate::animation::{Intro, IntroMove};
+use crate::animation::Intro;
 use crate::camera::Projector;
 use crate::frame::FrameContent;
 use crate::gpu::{self, Gpu};
@@ -58,6 +58,7 @@ use winit::window::{Window, WindowId};
 
 mod actions;
 mod control;
+mod effect;
 mod events;
 mod follow_ups;
 mod frame;
@@ -65,23 +66,20 @@ mod headless;
 mod input;
 mod model;
 mod msg;
-mod playback;
 mod remote;
 /// The offscreen viewer the RPC session drives.
 pub mod session;
 mod snapshot;
+use control::clock::ClockController;
 use control::input::InputController;
+use effect::Effect;
 use frame::*;
 pub use headless::run_headless;
 pub use model::Model;
 pub(crate) use model::{Edit, refuse_while_playing};
 pub use msg::{CameraTarget, Change, GestureId};
-pub(crate) use msg::{Msg, Refusal, Source};
+pub(crate) use msg::{Moved, Msg, Refusal, Source};
 pub use snapshot::*;
-
-/// How long FFplay takes from starting to sounding (measured on this lab's
-/// machine: 0.11–0.17 s of overhead for one second of audio, start and end together).
-const AUDIO_START_DELAY: std::time::Duration = std::time::Duration::from_millis(100);
 
 /// How far Left and Right skip on a timeline, and how long the viewport says so.
 const SKIP_SECONDS: i64 = 10;
@@ -170,16 +168,14 @@ pub struct App {
     pending: Option<Pending>,
     /// The loaded timeline: content, set once when the viewer opens (the model's `TimelineFacts` are its).
     timeline: Option<Timeline>,
-    /// While the timeline plays: the instant it was (or will be) at a frame.
-    /// Its position is read from the wall clock against this anchor, so a slow
-    /// or skipped redraw drops frames instead of falling behind the narration.
-    timeline_anchor: (Instant, u64),
-    /// The last skip: the seconds skipped by presses in a row, and when the last one was.
-    skip: Option<(i64, Instant)>,
+    /// The wall clock: the frame's step, the playing timeline's anchor, the skip notice, the frame times.
+    clock: ClockController,
     /// The last live reload of the shaders: what it says, whether it failed,
     /// and when (a success shows for a few seconds, a failure until fixed).
     shader_reload: Option<(String, bool, Instant)>,
     audio: Option<crate::audio::AudioPlayer>,
+    /// Who moved the cameras, or started the playback, since an agent's animations last looked (src/rpc/animate.rs).
+    moved: msg::Moved,
     /// What the keyboard and the pointer hold between events.
     input: InputController,
     pub ui_has_pointer: bool,
@@ -194,11 +190,6 @@ pub struct App {
     bar_sections: Vec<crate::ui::BarSection>,
     /// The bar's hover preview drawn last frame (for the autotest).
     pub bar_hover: Option<String>,
-    last_tick: Instant,
-    /// The seconds every frame advances the clocks by, instead of the wall clock's (offscreen snapshots,
-    /// `snapshot::offscreen_app`), so a snapshot draws the same frame on every run; the frame-time readout
-    /// still measures the wall clock.
-    fixed_dt: Option<f32>,
     frames: u64,
     /// The frames shown: presented to the window (or, without one, drawn as it would be). The inspector's
     /// renders count in `frames`, not here.
@@ -207,9 +198,6 @@ pub struct App {
     /// shows it too, for that render alone.
     inspecting: Option<String>,
     autotest: Option<Box<dyn ViewerTest>>,
-    /// A playing timeline moves on one frame per render, not by the wall clock (the autotest's, and a
-    /// snapshot's that plays it, `snapshot_played`).
-    frame_by_frame: bool,
     /// Measure the frame's GPU time per pass even when no panel asks for it (the RPC session's `perf`).
     measure_timing: bool,
     /// Whether the viewer watches the checkout's shaders and reloads them by itself (the desktop's): an RPC
@@ -223,16 +211,12 @@ pub struct App {
     /// Messages over the viewer (src/popup.rs), such as where a screenshot went.
     popups: Popups,
     error: Option<anyhow::Error>,
-    /// The camera's move into the first shot, and when it started (src/animation.rs).
-    intro: Option<(IntroMove, Instant)>,
     /// The viewer's features (src/feature/): each one's state.
     pub features: crate::feature::Features,
     /// What the features asked of the viewer (`Host::act`), applied once they are updated.
     feature_actions: Vec<Change>,
     /// Opened on a tab (`ViewerOptions::tab`): its feature is told so once the scene can set up a view.
     tab_opening: bool,
-    /// Recent frame times in milliseconds (the Experiments tab's readout).
-    frame_times: std::collections::VecDeque<f64>,
     /// The window's cursor as last set (egui's request, src/renderer/ `cursor`).
     cursor_icon: egui::CursorIcon,
 }
@@ -250,18 +234,38 @@ impl App {
                 .or(timeline.as_ref().map(|t| t.locale))
                 .unwrap_or_default(),
         );
+        // The autotest checks the camera, so it opens straight on the shot.
+        let glide = options.autotest.is_none();
+        Self::with_timeline(
+            options,
+            timeline,
+            |state| {
+                let scene = investigation::current().demo_scene(state.demo);
+                glide.then(|| Intro::random().fit(state.camera, |c| scene.camera_clear(c.eye())))
+            },
+            || crate::feature::Features::new(investigation::current()),
+        )
+    }
+
+    fn with_timeline(
+        options: ViewerOptions,
+        timeline: Option<Timeline>,
+        intro: impl FnOnce(&ShotState) -> Option<crate::animation::IntroMove>,
+        features: impl FnOnce() -> crate::feature::Features,
+    ) -> Result<App> {
         let autotest = Self::autotest_of(&options)?;
         let audio = Self::narration_player(&options);
         let narration = options.narration;
         // A timeline opens on its first frame, paused; the autotest starts in the free demonstrations.
         let start_in_timeline = timeline.is_some() && autotest.is_none();
-        let no_autotest = autotest.is_none();
         let (start_frame, state) = Self::opening(&options, timeline.as_ref(), start_in_timeline);
-        let camera = state.camera;
-        let scene = investigation::current().demo_scene(state.demo);
         let tab_opening = options.tab.is_some();
+        // The autotest moves a playing timeline on one frame per redraw.
+        let mut clock = ClockController::new(Instant::now(), start_frame);
+        clock.set_frame_by_frame(autotest.is_some());
         let model = Model::new(
             model::Opening {
+                intro: intro(&state),
                 shot: state,
                 timeline: timeline.as_ref().map(model::TimelineFacts::of),
                 timeline_frame: start_frame,
@@ -281,23 +285,20 @@ impl App {
             bar_sections: timeline.as_ref().map(bar_sections).unwrap_or_default(),
             bar_hover: None,
             timeline,
-            timeline_anchor: (Instant::now(), start_frame),
-            skip: None,
+            clock,
             shader_reload: None,
             audio,
+            moved: Default::default(),
             input: InputController::default(),
             ui_has_pointer: false,
             dock_widgets: Vec::new(),
             last_content: None,
             last_main_content: None,
             last_insets: Vec::new(),
-            last_tick: Instant::now(),
-            fixed_dt: None,
             frames: 0,
             presented: 0,
             inspecting: None,
             autotest,
-            frame_by_frame: false,
             measure_timing: false,
             auto_reload: true,
             exit: ViewerExit::Closed,
@@ -305,17 +306,9 @@ impl App {
             screenshot: false,
             popups: Popups::default(),
             error: None,
-            // The autotest checks the camera, so it opens straight on the shot.
-            intro: no_autotest.then(|| {
-                (
-                    Intro::random().fit(camera, |c| scene.camera_clear(c.eye())),
-                    Instant::now(),
-                )
-            }),
-            features: crate::feature::Features::new(investigation::current()),
+            features: features(),
             feature_actions: Vec::new(),
             tab_opening,
-            frame_times: std::collections::VecDeque::new(),
             cursor_icon: egui::CursorIcon::Default,
         })
     }
@@ -419,18 +412,6 @@ impl App {
             .as_mut()
             .map(|r| r.default_state(demo))
             .unwrap_or_else(|| ShotState::for_demo(demo))
-    }
-
-    /// The rendered state with the intro's camera on its way into the shot.
-    fn with_intro(&mut self, mut state: ShotState, now: Instant) -> ShotState {
-        if let Some((intro, started)) = self.intro {
-            let t = (now - started).as_secs_f32();
-            state.camera = intro.camera(state.camera, t);
-            if t >= Intro::SECONDS {
-                self.intro = None;
-            }
-        }
-        state
     }
 }
 

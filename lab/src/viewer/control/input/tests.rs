@@ -21,6 +21,7 @@ fn model() -> Model {
             narration: crate::volume::Volume::new(100),
             tab: Default::default(),
             layout: Default::default(),
+            intro: None,
         },
         1,
     )

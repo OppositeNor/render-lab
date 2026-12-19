@@ -24,17 +24,9 @@ impl App {
         self.renderer.is_none()
     }
 
-    /// The free camera placed once timeline mode is entered or left: none, the shot's showing.
-    pub const PLACED_AFTER_TOGGLE: Option<crate::camera::FreeCamera> = None;
-
-    /// How many times timeline mode was entered or left, each time leaving `PLACED_AFTER_TOGGLE`.
-    pub fn timeline_toggles(&self) -> u64 {
-        self.model.timeline_toggles()
-    }
-
-    /// The free camera the user (or an agent) placed, if any: only their moves change it, never a timeline.
-    pub fn free_camera_placed(&self) -> Option<crate::camera::FreeCamera> {
-        self.model.free_view()
+    /// Who moved the cameras, or started the playback, since this was last taken.
+    pub(crate) fn take_moved(&mut self) -> msg::Moved {
+        std::mem::take(&mut self.moved)
     }
 
     /// The free camera the window shows: the one the user moved, else the playing timeline's, else the state's.
@@ -46,7 +38,7 @@ impl App {
 
     /// Whether the camera still glides into the shot, as a viewer opens (the intro).
     pub fn intro_playing(&self) -> bool {
-        self.intro.is_some()
+        self.model.intro().is_some()
     }
 
     /// The size of the text and panels.
