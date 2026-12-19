@@ -9,7 +9,9 @@ use crate::rpc::backend::session_error;
 use crate::rpc::hub::{Pending, Reply};
 use crate::rpc::protocol::{RpcError, code};
 use crate::shot::PanelMode;
+use crate::ui::ViewerAction;
 use crate::viewer::session::{self as viewer_session, SessionError};
+use crate::viewer::{Change, Msg};
 use serde_json::{Map, Value, json};
 use std::time::{Duration, Instant};
 
@@ -126,7 +128,7 @@ pub(super) fn values_animate_handler(
         .into_iter()
         .map(|(key, to)| {
             let from = crate::values::Reflect::get(&shown_free, &key)
-                .or_else(|| app.state.try_get_scoped(&key))
+                .or_else(|| app.model().shot().try_get_scoped(&key))
                 .and_then(|value| value.components().first().copied())
                 .unwrap_or(to);
             // A view's own value (`view.<name>.<key>`) moves as its key does.
@@ -187,9 +189,14 @@ pub(super) fn camera_animate_handler(
     // Each camera starts from what the window shows, and is let go if the user moves it before the first step.
     let shown_free = app.free_camera_shown();
     let track = Track::Camera {
-        main: main.map(|_| (Pose::of_main(&app.state.camera), Pose::of_main(&to_main))),
+        main: main.map(|_| {
+            (
+                Pose::of_main(&app.model().shot().camera),
+                Pose::of_main(&to_main),
+            )
+        }),
         free: free.map(|_| (Pose::of_free(&shown_free), Pose::of_free(&to_free))),
-        left_main: app.state.camera,
+        left_main: app.model().shot().camera,
         left_free: app.free_camera_placed(),
     };
     cx.lab.animations.toggles_at_start(toggles);
@@ -250,6 +257,7 @@ pub(super) fn ui_open_handler(cx: &mut Ctx, params: Option<&Value>) -> Result<Re
         .host
         .investigation()
         .ok_or_else(|| session_error(SessionError::NotOpen))?;
+    let source = agent_source(cx);
     let app = cx.host.app().map_err(session_error)?;
     // Every name is checked before anything opens.
     let tab = match tab {
@@ -293,19 +301,28 @@ pub(super) fn ui_open_handler(cx: &mut Ctx, params: Option<&Value>) -> Result<Re
         })?;
     }
     if let Some(tab) = tab {
-        app.apply(crate::ui::ViewerAction::SelectTab(crate::ui::DockTab(tab)));
+        let select = Change::Action(ViewerAction::SelectTab(crate::ui::DockTab(tab)));
+        let _ = app.send(Msg::new(source.clone(), select));
     }
     if let Some(mode) = panel {
-        app.apply(crate::ui::ViewerAction::SetPanel(mode));
+        let _ = app.send(Msg::new(
+            source.clone(),
+            Change::Action(ViewerAction::SetPanel(mode)),
+        ));
     }
     if inspect.is_some() {
-        crate::feature::graph::inspect(&mut app.state, inspect.clone());
+        let _ = app.send(Msg::new(source, Change::Inspect(inspect.clone())));
     }
     Ok(Reply::Now(json!({
         "tab": tab,
         "panel": panel.map(|mode| panel_name(&mode)),
         "inspect": inspect,
     })))
+}
+
+/// Who a call's changes come from: the calling agent, by its `hello` name (none for an unnamed stdio client).
+pub(super) fn agent_source(cx: &Ctx) -> crate::viewer::Source {
+    crate::viewer::Source::Agent(cx.lab.agents.name_of(cx.conn).map(str::to_owned))
 }
 
 /// The refusal of a timeline method in a viewer without a timeline.
@@ -328,11 +345,10 @@ pub(super) fn timeline_play_handler(
     let map = params_object(params, &["from"])?;
     let from = bounded_f32(map, "from", 0.0, LATEST_FROM)?;
     let investigation = investigation_id(cx)?;
+    let source = agent_source(cx);
     let app = cx.host.app().map_err(session_error)?;
-    let played = app.play_timeline(from);
-    if !played {
-        return Err(no_timeline());
-    }
+    // The one refusal of playing is that there is no timeline.
+    app.play_timeline(source, from).map_err(|_| no_timeline())?;
     let instance = app.demo_instance();
     // Playback now owns the values and the main camera: those tracks end instead of reporting a target they
     // cannot apply.
@@ -345,10 +361,10 @@ pub(super) fn timeline_pause_handler(
     params: Option<&Value>,
 ) -> Result<Reply, RpcError> {
     crate::rpc::protocol::empty_params(params)?;
+    let source = agent_source(cx);
     let app = cx.host.app().map_err(session_error)?;
-    if !app.pause_timeline() {
-        return Err(no_timeline());
-    }
+    // The one refusal of pausing is that there is no timeline.
+    app.pause_timeline(source).map_err(|_| no_timeline())?;
     Ok(Reply::Now(json!({"playing": false})))
 }
 

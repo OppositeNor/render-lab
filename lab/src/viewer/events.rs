@@ -26,7 +26,7 @@ impl App {
             if let Some(a) = &self.audio {
                 eprintln!("Narration: {}", a.track().display());
             }
-            let scene = investigation::current().demo_scene(self.state.demo);
+            let scene = investigation::current().demo_scene(self.model.shot().demo);
             let loading = Loading::start(
                 investigation::current(),
                 gpu.clone(),
@@ -77,7 +77,7 @@ impl App {
             self.configure(size);
             let now = Instant::now();
             self.last_tick = now;
-            self.timeline_anchor = (now, self.timeline_frame);
+            self.timeline_anchor = (now, self.model.timeline_frame());
             if let Some((_, started)) = self.intro.as_mut() {
                 *started = now;
             }

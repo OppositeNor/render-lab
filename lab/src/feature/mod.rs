@@ -295,6 +295,12 @@ pub fn page_help() -> String {
 /// Every feature, in the order of their tabs: the lab's, then the packages' (their libraries' `features`
 /// handle, src/plugin.rs).
 pub fn all() -> Vec<&'static dyn Feature> {
+    #[cfg(test)]
+    if let Some(features) = TEST_FEATURES.get() {
+        // A test's features (`scoped`) join the lab's, on this thread alone.
+        let packages: Vec<_> = features.iter().map(|f| ("test", *f)).collect();
+        return merge(BUILT_IN, &packages).0;
+    }
     static ALL: std::sync::OnceLock<Vec<&'static dyn Feature>> = std::sync::OnceLock::new();
     ALL.get_or_init(|| {
         let (all, refused) = merge(BUILT_IN, &crate::investigations::features());
@@ -304,6 +310,25 @@ pub fn all() -> Vec<&'static dyn Feature> {
         all
     })
     .clone()
+}
+
+#[cfg(test)]
+thread_local! {
+    static TEST_FEATURES: std::cell::Cell<Option<&'static [&'static dyn Feature]>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// Runs `f` with `features` beside the lab's in `all`, on this thread alone (a package's features, in a test).
+#[cfg(test)]
+pub(crate) fn scoped<R>(features: &'static [&'static dyn Feature], f: impl FnOnce() -> R) -> R {
+    struct Restore(Option<&'static [&'static dyn Feature]>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            TEST_FEATURES.set(self.0);
+        }
+    }
+    let _restore = Restore(TEST_FEATURES.replace(Some(features)));
+    f()
 }
 
 /// The lab's features and the packages' (each with its package), in the order of their tabs; and why any
@@ -373,6 +398,21 @@ impl Features {
                 .map(|feature| Held {
                     feature,
                     available: feature.available(investigation),
+                    state: feature.state(),
+                })
+                .collect(),
+        }
+    }
+
+    /// `features`, each with a new state, all of them available: a test's, whose investigation cannot say.
+    #[cfg(test)]
+    pub(crate) fn for_tests(features: &[&'static dyn Feature]) -> Features {
+        Features {
+            held: features
+                .iter()
+                .map(|&feature| Held {
+                    feature,
+                    available: true,
                     state: feature.state(),
                 })
                 .collect(),

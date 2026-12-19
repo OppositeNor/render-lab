@@ -84,13 +84,14 @@ pub(super) fn load_app(
     app.intro = None;
     app.fixed_dt = Some(1.0 / 60.0);
     if let Some(key) = demo {
-        app.state.demo = *investigation::current()
+        let demo = *investigation::current()
             .demos()
             .iter()
             .find(|d| d.key() == key)
             .ok_or_else(|| anyhow::anyhow!("no demonstration `{key}`"))?;
+        let _ = app.send(Msg::new(Source::Script, Change::SetDemo(demo)));
     }
-    let scene = investigation::current().demo_scene(app.state.demo);
+    let scene = investigation::current().demo_scene(app.model.shot().demo);
     let mut renderer = Loading::start(investigation::current(), gpu, scene, size).wait()?;
     renderer.ui_scale = app.options.ui_scale;
     app.renderer = Some(renderer);
@@ -170,8 +171,12 @@ pub fn snapshot_free(
 ) -> Result<()> {
     use crate::readback::{read_rgba, readback_buffer, write_png};
     let (mut app, gpu, size) = offscreen_app(options, demo)?;
-    app.state = app.default_state(app.state.demo);
-    app.apply(ViewerAction::ToggleFreeCamera);
+    let defaults = app.default_state(app.model.shot().demo);
+    let _ = app.send(Msg::new(
+        Source::Script,
+        Change::ReplaceShot(Box::new(defaults)),
+    ));
+    app.script(ViewerAction::ToggleFreeCamera);
     let buffer = readback_buffer(&gpu.device, size[0], size[1]);
     settle(&mut app, &buffer, 8)?;
     write_png(
@@ -186,7 +191,7 @@ pub fn snapshot_free(
         png.display(),
         size[0],
         size[1],
-        app.state.demo,
+        app.model.shot().demo,
         free.yaw,
         free.pitch,
         free.distance,
@@ -213,7 +218,11 @@ pub fn snapshot_layout(options: ViewerOptions, png: &std::path::Path) -> Result<
         },
         None,
     )?;
-    app.state = app.default_state(app.state.demo);
+    let defaults = app.default_state(app.model.shot().demo);
+    let _ = app.send(Msg::new(
+        Source::Script,
+        Change::ReplaceShot(Box::new(defaults)),
+    ));
     let buffer = readback_buffer(&gpu.device, size[0], size[1]);
     settle(&mut app, &buffer, 3)?;
     let before = app.renderer().frame_layout();
@@ -298,10 +307,10 @@ fn layout_presets(
 ) -> Result<String> {
     use crate::readback::{read_rgba, write_png};
     let written = std::fs::read_to_string(settings).unwrap_or_default();
-    let dragged = app.layout;
+    let dragged = app.model.layout();
     let mut report = Vec::new();
     for preset in crate::ui::windows::Preset::ALL {
-        app.apply(ViewerAction::LayoutPreset(Some(preset)));
+        app.script(ViewerAction::LayoutPreset(Some(preset)));
         settle(app, buffer, 4)?;
         let path = png.with_file_name(format!(
             "{}-{}.png",
@@ -318,14 +327,14 @@ fn layout_presets(
         report.push(format!(
             "{}: tab {}, viewport {:.0}x{:.0}",
             preset.key(),
-            app.tab.0,
+            app.model.tab().0,
             l.viewport.width(),
             l.viewport.height()
         ));
     }
     let kept = std::fs::read_to_string(settings).unwrap_or_default() == written;
-    app.apply(ViewerAction::LayoutPreset(None));
-    let back = app.layout == dragged;
+    app.script(ViewerAction::LayoutPreset(None));
+    let back = app.model.layout() == dragged;
     report.push(format!(
         "settings file {}; Custom {}",
         if kept {
@@ -356,21 +365,25 @@ pub fn snapshot_camera(options: ViewerOptions, png: &std::path::Path) -> Result<
         },
         None,
     )?;
-    app.state = app.default_state(app.state.demo);
+    let defaults = app.default_state(app.model.shot().demo);
+    let _ = app.send(Msg::new(
+        Source::Script,
+        Change::ReplaceShot(Box::new(defaults)),
+    ));
     let buffer = readback_buffer(&gpu.device, size[0], size[1]);
     settle(&mut app, &buffer, 2)?;
     let vp = app.renderer().frame_layout().viewport_px();
     let center = Vec2::new((vp[0] + vp[2] / 2) as f32, (vp[1] + vp[3] / 2) as f32);
     let mut checks: Vec<String> = Vec::new();
     let check = camera_check;
-    let before = app.state.camera;
+    let before = app.model.shot().camera;
     camera_drag(
         &mut app,
         (&buffer, center),
         MouseButton::Left,
         Vec2::new(120.0, 0.0),
     )?;
-    let orbit = app.state.camera;
+    let orbit = app.model.shot().camera;
     check(
         &mut checks,
         orbit.target == before.target
@@ -389,7 +402,7 @@ pub fn snapshot_camera(options: ViewerOptions, png: &std::path::Path) -> Result<
         Vec2::new(120.0, 60.0),
     )?;
     app.modifiers.shift = false;
-    let pan = app.state.camera;
+    let pan = app.model.shot().camera;
     let moved = (glam::Vec3::from(pan.target) - glam::Vec3::from(orbit.target)).length();
     check(
         &mut checks,
@@ -433,7 +446,7 @@ fn check_flying(
         app.cursor_moved(center + Vec2::new(16.0 * k as f32, 0.0));
         app.render(Some(buffer))?;
     }
-    let look = app.state.camera;
+    let look = app.model.shot().camera;
     check(
         checks,
         look.eye().distance(eye) < 1e-3 && (look.yaw - pan.yaw).abs() > 5.0,
@@ -442,7 +455,7 @@ fn check_flying(
             pan.yaw, look.yaw
         ),
     )?;
-    let a = app.state.camera;
+    let a = app.model.shot().camera;
     let w = hold_key(app, buffer, KeyCode::KeyW)?;
     let (forward, _) = a.forward_right();
     let step = w.eye() - a.eye();
@@ -472,7 +485,7 @@ fn check_flying(
     app.wheel(3.0);
     check(
         checks,
-        app.fly_speed > speed && app.state.camera.distance == q.distance,
+        app.fly_speed > speed && app.model.shot().camera.distance == q.distance,
         format!(
             "the wheel while flying sets the speed: {speed:.2} → {:.2} m/s, distance kept",
             app.fly_speed
@@ -485,7 +498,7 @@ fn check_flying(
     app.held.clear();
     check(
         checks,
-        app.state.camera.eye().distance(q.eye()) < 1e-4,
+        app.model.shot().camera.eye().distance(q.eye()) < 1e-4,
         "after the right button is let go, W no longer moves the camera".into(),
     )?;
     Ok(())
@@ -514,13 +527,17 @@ pub fn snapshot_scene(
         },
         None,
     )?;
-    app.state = app.default_state(app.state.demo);
+    let defaults = app.default_state(app.model.shot().demo);
+    let _ = app.send(Msg::new(
+        Source::Script,
+        Change::ReplaceShot(Box::new(defaults)),
+    ));
     let buffer = readback_buffer(&gpu.device, size[0], size[1]);
     settle(&mut app, &buffer, 2)?;
-    let entities = crate::entity::list(&app.state, &app.renderer().statics);
+    let entities = crate::entity::list(app.model.shot(), &app.renderer().statics);
     let chosen = pick_entity(&entities, entity)?;
-    app.apply(ViewerAction::Select(Some(chosen.id.clone())));
-    app.apply(ViewerAction::SetGizmo(mode));
+    app.script(ViewerAction::Select(Some(chosen.id.clone())));
+    app.script(ViewerAction::SetGizmo(mode));
     settle(&mut app, &buffer, 2)?;
     // The handle's place on screen, in window pixels.
     let vp = app.renderer().frame_layout().viewport_px();
@@ -535,7 +552,7 @@ pub fn snapshot_scene(
             .map(|k| {
                 format!(
                     "{k} {:.2}",
-                    app.state.try_get(k).map_or(f32::NAN, |v| v.f32())
+                    app.model.shot().try_get(k).map_or(f32::NAN, |v| v.f32())
                 )
             })
             .collect::<Vec<_>>()
@@ -608,11 +625,11 @@ pub fn snapshot_page(
     let playing = options.timeline.is_some() && paused.is_none();
     let (mut app, gpu, size) = offscreen_app(options, demo)?;
     if playing {
-        app.playing = true;
+        app.play_from_snapshot();
         // The clock holds the frame: it starts counting an hour from now.
         app.timeline_anchor = (
             Instant::now() + std::time::Duration::from_secs(3600),
-            app.timeline_frame,
+            app.model.timeline_frame(),
         );
     } else if let Some(page) = paused {
         let wanted = |b: &crate::shot::TimelineBeat| {
@@ -623,15 +640,23 @@ pub fn snapshot_page(
             .as_ref()
             .and_then(|t| t.beats.iter().find(|b| wanted(b)))
             .ok_or_else(|| anyhow::anyhow!("the timeline has no {page:?} 2D scene"))?;
-        app.timeline_frame = beat.start_frame + beat.frames / 2;
-        app.timeline_mode = true;
-        app.playing = false;
+        let cursor = Change::SetTimelineCursor {
+            frame: beat.start_frame + beat.frames / 2,
+            mode: true,
+            playing: false,
+        };
+        let _ = app.send(Msg::new(Source::Script, cursor));
         app.render(None)?;
         if page == PausedPage::Diagram {
-            app.diagram_preset = Some((2.5, egui::vec2(0.35, 0.5)));
+            let preset = Change::SetDiagramPreset(Some((2.5, [0.35, 0.5])));
+            let _ = app.send(Msg::new(Source::Script, preset));
         }
     } else {
-        app.state = app.default_state(app.state.demo);
+        let defaults = app.default_state(app.model.shot().demo);
+        let _ = app.send(Msg::new(
+            Source::Script,
+            Change::ReplaceShot(Box::new(defaults)),
+        ));
     }
     let buffer = readback_buffer(&gpu.device, size[0], size[1]);
     // egui sizes its areas on the first passes, and fades them in over its
@@ -641,7 +666,8 @@ pub fn snapshot_page(
         // The page's values go in as the dock would set them once the viewer has settled, and settle again, so
         // the page is the same still the RPC session draws after `values.set` and `step`.
         let map: serde_json::Map<String, serde_json::Value> = values.iter().cloned().collect();
-        super::session::apply_values(&mut app, &map).map_err(|e| anyhow::anyhow!("{e}"))?;
+        super::session::apply_values(&mut app, Source::Script, &map)
+            .map_err(|e| anyhow::anyhow!("{e}"))?;
         settle(&mut app, &buffer, SETTLE_FRAMES)?;
     }
     write_png(
@@ -665,6 +691,23 @@ pub fn snapshot_page(
     Ok(())
 }
 
+impl App {
+    /// Do `action` as a snapshot page's script; what it refuses is dropped, as the dock drops it.
+    fn script(&mut self, action: ViewerAction) {
+        let _ = self.send(Msg::new(Source::Script, Change::Action(action)));
+    }
+
+    /// A snapshot's timeline set playing where it is, its clock untouched.
+    fn play_from_snapshot(&mut self) {
+        let cursor = Change::SetTimelineCursor {
+            frame: self.model.timeline_frame(),
+            mode: self.model.timeline_mode(),
+            playing: true,
+        };
+        let _ = self.send(Msg::new(Source::Script, cursor));
+    }
+}
+
 /// The viewer offscreen playing its timeline from `options.start_frame`: held there while egui and the view's
 /// history settle, then played `frames` frames, one per render, as a playing viewer moves on; the last one as
 /// a PNG (`home --snapshot … --page viewer-timeline@<frame>[+<frames>]`).
@@ -672,15 +715,15 @@ pub fn snapshot_played(options: ViewerOptions, frames: u64, png: &std::path::Pat
     use crate::readback::{read_rgba, readback_buffer, write_png};
     anyhow::ensure!(options.timeline.is_some(), "no timeline to play");
     let (mut app, gpu, size) = offscreen_app(options, None)?;
-    app.playing = true;
+    app.play_from_snapshot();
     // The clock holds the frame while the view settles: it starts counting an hour from now.
     app.timeline_anchor = (
         Instant::now() + std::time::Duration::from_secs(3600),
-        app.timeline_frame,
+        app.model.timeline_frame(),
     );
     let buffer = readback_buffer(&gpu.device, size[0], size[1]);
     settle(&mut app, &buffer, 16)?;
-    let from = app.timeline_frame;
+    let from = app.model.timeline_frame();
     app.frame_by_frame = true;
     for _ in 0..frames {
         app.render(Some(&buffer))?;
@@ -694,14 +737,14 @@ pub fn snapshot_played(options: ViewerOptions, frames: u64, png: &std::path::Pat
     let beat = app
         .timeline
         .as_ref()
-        .map(|t| t.beat_at(app.timeline_frame).1.id.clone())
+        .map(|t| t.beat_at(app.model.timeline_frame()).1.id.clone())
         .unwrap_or_default();
     eprintln!(
         "viewer: {} ({}x{}, the timeline played from frame {from} to {} in {beat})",
         png.display(),
         size[0],
         size[1],
-        app.timeline_frame,
+        app.model.timeline_frame(),
     );
     Ok(())
 }
@@ -797,7 +840,7 @@ fn hold_key(
     }
     app.held.retain(|k| *k != code);
     app.render(Some(buffer))?;
-    Ok(app.state.camera)
+    Ok(app.model.shot().camera)
 }
 
 /// The viewer offscreen with its help card open (`home --snapshot … --page viewer-help[:<context>]`): in the
@@ -816,21 +859,25 @@ pub fn snapshot_help(
         },
         None,
     )?;
-    app.state = app.default_state(app.state.demo);
+    let defaults = app.default_state(app.model.shot().demo);
+    let _ = app.send(Msg::new(
+        Source::Script,
+        Change::ReplaceShot(Box::new(defaults)),
+    ));
     let buffer = readback_buffer(&gpu.device, size[0], size[1]);
     settle(&mut app, &buffer, 2)?;
     let context = context.unwrap_or("viewport");
     match context {
         "viewport" => {}
         "entity" => {
-            let entities = crate::entity::list(&app.state, &app.renderer().statics);
+            let entities = crate::entity::list(app.model.shot(), &app.renderer().statics);
             let chosen = pick_entity(&entities, None)?;
-            app.apply(ViewerAction::Select(Some(chosen.id.clone())));
+            app.script(ViewerAction::Select(Some(chosen.id.clone())));
         }
-        "graph" => app.apply(ViewerAction::SetPanel(crate::shot::PanelMode::Dag)),
+        "graph" => app.script(ViewerAction::SetPanel(crate::shot::PanelMode::Dag)),
         other => anyhow::bail!("viewer-help:{other}: the contexts are viewport, entity, graph"),
     }
-    app.apply(ViewerAction::ToggleHelp);
+    app.script(ViewerAction::ToggleHelp);
     settle(&mut app, &buffer, 4)?;
     write_png(
         png,
