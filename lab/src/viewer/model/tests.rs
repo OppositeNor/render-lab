@@ -6,6 +6,7 @@ use crate::camera::OrbitCamera;
 use crate::viewer::msg::{Change, Msg, Refusal, Source};
 use crate::viewer::{ViewerExit, ViewerOptions};
 
+mod clock;
 mod follow_ups;
 
 /// The parts of the viewer `update` reaches besides the model, owned by the test.
@@ -66,7 +67,17 @@ impl Parts {
     }
 
     fn send(&mut self, model: &mut Model, change: Change) -> Result<(), Refusal> {
-        update(model, &mut self.cx(), Msg::new(Source::Script, change)).map(|_| ())
+        self.outcome(model, Source::Script, change).map(|_| ())
+    }
+
+    /// `change` from `source` through `update`: what it did besides the model.
+    fn outcome(
+        &mut self,
+        model: &mut Model,
+        source: Source,
+        change: Change,
+    ) -> Result<crate::viewer::msg::Outcome, Refusal> {
+        update(model, &mut self.cx(), Msg::new(source, change))
     }
 
     fn check(&mut self, model: &Model, change: &Change) -> Result<(), Refusal> {
