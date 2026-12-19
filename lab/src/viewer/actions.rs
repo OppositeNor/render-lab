@@ -126,10 +126,12 @@ impl follow_ups::Viewer for App {
             features,
         };
         let selects = matches!(msg.change, Change::Select(_));
+        let source = msg.source.clone();
         let outcome = model::update(model, &mut cx, msg)?;
         if selects {
             input.selected();
         }
+        self.moved.note(&source, outcome.changed);
         for effect in &outcome.effects {
             self.run_effect(effect);
         }
@@ -146,6 +148,14 @@ impl follow_ups::Viewer for App {
 
     fn opened(&self) -> Option<DockTab> {
         self.options.tab
+    }
+
+    fn features_ran(&mut self, before: crate::camera::OrbitCamera) {
+        let changed = msg::Changed {
+            main_camera: self.model.shot().camera != before,
+            ..Default::default()
+        };
+        self.moved.note(&Source::Feature(""), changed);
     }
 }
 

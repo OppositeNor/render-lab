@@ -117,7 +117,8 @@ pub(super) fn values_animate_handler(
     let app = cx.host.app().map_err(session_error)?;
     // A playing timeline owns the shot's values: moving them would not show.
     refuse_while_playing(app.model(), Edit::Values).map_err(refusal_error)?;
-    let (instance, toggles) = (app.demo_instance(), app.timeline_toggles());
+    let instance = app.demo_instance();
+    let moved = app.take_moved();
     let shown_free = app.free_camera_shown();
     // Each channel moves from what the window shows now (a free camera's from the camera drawn, which the user's
     // drag may have moved); a whole number, flag, or choice jumps at the end.
@@ -139,7 +140,7 @@ pub(super) fn values_animate_handler(
             }
         })
         .collect();
-    cx.lab.animations.toggles_at_start(toggles);
+    cx.lab.animations.observe(&moved, &investigation, instance);
     let id = cx.lab.animations.start(
         investigation,
         instance,
@@ -178,7 +179,8 @@ pub(super) fn camera_animate_handler(
         // A playing timeline drops the main camera's edits: the motion is refused before it starts.
         refuse_while_playing(app.model(), Edit::MainCamera).map_err(refusal_error)?;
     }
-    let (instance, toggles) = (app.demo_instance(), app.timeline_toggles());
+    let instance = app.demo_instance();
+    let moved = app.take_moved();
     let (to_main, to_free) =
         viewer_session::camera_targets(app, main, free).map_err(session_error)?;
     // Each camera starts from what the window shows, and is let go if the user moves it before the first step.
@@ -191,10 +193,8 @@ pub(super) fn camera_animate_handler(
             )
         }),
         free: free.map(|_| (Pose::of_free(&shown_free), Pose::of_free(&to_free))),
-        left_main: app.model().shot().camera,
-        left_free: app.free_camera_placed(),
     };
-    cx.lab.animations.toggles_at_start(toggles);
+    cx.lab.animations.observe(&moved, &investigation, instance);
     let id = cx
         .lab
         .animations
@@ -330,9 +330,10 @@ pub(super) fn timeline_play_handler(
     // The one refusal of playing is that there is no timeline.
     app.play_timeline(source, from).map_err(refusal_error)?;
     let instance = app.demo_instance();
+    let moved = app.take_moved();
     // Playback now owns the values and the main camera: those tracks end instead of reporting a target they
     // cannot apply.
-    cx.lab.animations.playback_started(&investigation, instance);
+    cx.lab.animations.observe(&moved, &investigation, instance);
     Ok(Reply::Now(json!({"playing": true})))
 }
 

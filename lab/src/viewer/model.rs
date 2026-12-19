@@ -63,9 +63,6 @@ pub struct Model {
     /// whatever the state or a playing timeline says, until Reset or a
     /// change of mode.
     free_view: Option<FreeCamera>,
-    /// How many times timeline mode was entered or left (`Change::ToggleTimeline`, which gives the free
-    /// camera back to the shot): a camera animation tells that reset from the user's move by it.
-    timeline_toggles: u64,
     demo_time: f32,
     /// Demo time at which the camera sway of the playing animation started.
     drift_from: f32,
@@ -106,7 +103,6 @@ impl Model {
             state: opening.shot,
             demo_instance,
             free_view: None,
-            timeline_toggles: 0,
             demo_time: 0.0,
             drift_from: 0.0,
             playing: false,
@@ -147,10 +143,6 @@ impl Model {
     /// The free camera the user (or an agent) placed, if any.
     pub fn free_view(&self) -> Option<FreeCamera> {
         self.free_view
-    }
-
-    pub fn timeline_toggles(&self) -> u64 {
-        self.timeline_toggles
     }
 
     pub fn demo_time(&self) -> f32 {

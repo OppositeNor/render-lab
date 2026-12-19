@@ -207,6 +207,40 @@ pub(crate) enum Refusal {
 pub(crate) struct Outcome {
     pub effects: Vec<super::effect::Effect>,
     pub after: Vec<After>,
+    pub changed: Changed,
+}
+
+/// What a change moved that an agent's animation holds (src/rpc/animate.rs): the main camera, the free camera the
+/// user placed, and the timeline's playback, which takes the values and the main camera.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Changed {
+    pub main_camera: bool,
+    /// The placed free camera changed; a change of timeline mode giving it back to the shot does not count.
+    pub free_camera: bool,
+    /// The timeline started playing.
+    pub playback_started: bool,
+}
+
+/// Who moved what since it was last read: the sources of each camera's moves (each once), and whether the
+/// timeline's playback started.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Moved {
+    pub main: Vec<Source>,
+    pub free: Vec<Source>,
+    pub playback_started: bool,
+}
+
+impl Moved {
+    /// `source`'s change moved what `changed` says.
+    pub fn note(&mut self, source: &Source, changed: Changed) {
+        if changed.main_camera && !self.main.contains(source) {
+            self.main.push(source.clone());
+        }
+        if changed.free_camera && !self.free.contains(source) {
+            self.free.push(source.clone());
+        }
+        self.playback_started |= changed.playback_started;
+    }
 }
 
 /// A follow-up of a change, run by `App::send` once `update` returns.

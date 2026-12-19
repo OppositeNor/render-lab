@@ -8,7 +8,7 @@ use crate::renderer::Renderer;
 use crate::shot::{DemoId, ShotState, Timeline};
 use crate::view::ViewId;
 use crate::viewer::effect::Effect;
-use crate::viewer::msg::{After, CameraTarget, Change, Msg, Outcome, Refusal};
+use crate::viewer::msg::{After, CameraTarget, Change, Changed, Msg, Outcome, Refusal};
 use crate::viewer::{ViewerExit, ViewerOptions};
 
 mod layout;
@@ -41,16 +41,24 @@ pub(crate) fn update(
     msg: Msg,
 ) -> Result<Outcome, Refusal> {
     check(model, cx, &msg.change)?;
+    let (camera, played) = (model.state.camera, model.timeline_playing());
     let mut up = Updater {
+        free_left: model.free_view,
         m: model,
         cx,
         effects: Vec::new(),
         after: Vec::new(),
     };
     up.apply(msg.change);
+    let changed = Changed {
+        main_camera: up.m.state.camera != camera,
+        free_camera: up.m.free_view != up.free_left,
+        playback_started: !played && up.m.timeline_playing(),
+    };
     Ok(Outcome {
         effects: up.effects,
         after: up.after,
+        changed,
     })
 }
 
@@ -170,6 +178,9 @@ struct Updater<'u, 'a> {
     cx: &'u mut UpdateCtx<'a>,
     effects: Vec<Effect>,
     after: Vec<After>,
+    /// The free camera the user placed as the change found it, or as a change of timeline mode left it (giving
+    /// it back to the shot is not a move of it): what `Changed::free_camera` compares with.
+    free_left: Option<crate::camera::FreeCamera>,
 }
 
 impl Updater<'_, '_> {
@@ -365,8 +376,8 @@ impl Updater<'_, '_> {
             self.stop_audio();
             self.m.playing = false;
             self.m.timeline_mode = !self.m.timeline_mode;
-            self.m.free_view = crate::viewer::App::PLACED_AFTER_TOGGLE;
-            self.m.timeline_toggles += 1;
+            self.m.free_view = None;
+            self.free_left = None;
             if self.m.timeline_mode {
                 self.take_timeline_shot();
             }

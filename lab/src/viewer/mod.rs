@@ -78,7 +78,7 @@ pub use headless::run_headless;
 pub use model::Model;
 pub(crate) use model::{Edit, refuse_while_playing};
 pub use msg::{CameraTarget, Change, GestureId};
-pub(crate) use msg::{Msg, Refusal, Source};
+pub(crate) use msg::{Moved, Msg, Refusal, Source};
 pub use snapshot::*;
 
 /// How far Left and Right skip on a timeline, and how long the viewport says so.
@@ -174,6 +174,8 @@ pub struct App {
     /// and when (a success shows for a few seconds, a failure until fixed).
     shader_reload: Option<(String, bool, Instant)>,
     audio: Option<crate::audio::AudioPlayer>,
+    /// Who moved the cameras, or started the playback, since an agent's animations last looked (src/rpc/animate.rs).
+    moved: msg::Moved,
     /// What the keyboard and the pointer hold between events.
     input: InputController,
     pub ui_has_pointer: bool,
@@ -272,6 +274,7 @@ impl App {
             clock,
             shader_reload: None,
             audio,
+            moved: Default::default(),
             input: InputController::default(),
             ui_has_pointer: false,
             dock_widgets: Vec::new(),

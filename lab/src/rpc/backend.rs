@@ -165,12 +165,14 @@ impl Dispatch for Lab {
     }
 
     fn tick(&mut self, host: &mut dyn Host) {
-        if self.animations.is_empty() {
-            return;
-        }
         // An animation moves only the viewer of the investigation it was started on.
-        let Some(investigation) = host.investigation() else {
+        let Some(investigation) = host.investigation().filter(|_| !self.animations.is_empty())
+        else {
             self.animations.clear();
+            // What moved is read even with nothing to move, so that it does not pile up for a later start.
+            if let Ok(app) = host.app() {
+                app.take_moved();
+            }
             return;
         };
         let id = format!(
