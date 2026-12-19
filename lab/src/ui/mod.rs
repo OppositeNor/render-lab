@@ -13,6 +13,7 @@ use crate::palette::{self, field_colors};
 use crate::rich_text;
 use crate::shot::{DemoId, PanelMode, SceneType, ShotState, Timeline};
 use crate::sources;
+use crate::viewer::Change;
 use egui::{
     Align2, Color32, CornerRadius, FontFamily, Painter, Pos2, Rect, Stroke, StrokeKind, Vec2, pos2,
     vec2,
@@ -62,15 +63,16 @@ pub const MIN_PANEL: f32 = 320.0;
 pub const MIN_DOCK: f32 = 150.0;
 pub const MIN_VIEWPORT: Vec2 = vec2(480.0, 300.0);
 
-/// What a window's title bar, edge, chevron, or the Windows menu does to it (`ViewerAction::Window`).
+/// What a window's title bar, edge, chevron, or the Windows menu does to it (`Change::Window`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum WindowChange {
-    /// Moved by this many points (a docked one floats from where it is).
-    Move(Vec2),
+    /// Moved by this many points, x and y (a docked one floats from where it is).
+    Move([f32; 2]),
     /// Its title bar let go: docked to this edge, or (`Dock::Float`) left floating.
     Drop(windows::Dock),
-    /// Its edge or corner dragged to here (canvas points): a docked one's inner edge, a floating one's corner.
-    Resize(Pos2),
+    /// Its edge or corner dragged to here (canvas points, x and y): a docked one's inner edge, a floating one's
+    /// corner.
+    Resize([f32; 2]),
     Collapse(bool),
     Open(bool),
     /// Back to its default place.
@@ -403,62 +405,59 @@ pub struct InsetArea {
     pub click: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub enum ViewerAction {
-    SelectDemo(DemoId),
-    /// Play or pause; in a demonstration, play or stop its animation.
-    TogglePlay,
-    Step,
-    /// Everything back to the demonstration's start, camera included.
-    Reset,
-    ToggleTimeline,
-    SetParam(&'static str, f32),
-    SetCamera(crate::camera::OrbitCamera),
-    SetHighlight(Vec<String>),
-    SetPanel(PanelMode),
-    /// The dock's values back to the demonstration's defaults.
-    ResetParameters,
-    SelectTab(DockTab),
-    /// Move the timeline to this share of its length.
-    Seek(f32),
-    /// Close the viewer and return to the homepage.
-    Home,
-    /// The narration's volume; `true` when the change is finished (src/volume.rs).
-    SetNarration(crate::volume::Volume, bool),
-    /// The timeline's and the narration's speed (one of `SPEEDS`).
-    SetSpeed(f32),
-    /// A window moved, docked, resized, collapsed, opened or closed (src/ui/windows.rs).
-    Window(windows::WindowId, WindowChange),
-    /// A window's drag ended: the layout is written to the settings.
-    SaveLayout,
-    /// The whole layout back to its defaults (and written).
-    ResetLayout,
-    /// Look through the free camera, or the main camera again (src/camera.rs `FreeCamera`).
-    ToggleFreeCamera,
-    /// Select an entity in the Scene window (src/entity.rs `Entity::id`), or nothing.
-    Select(Option<String>),
-    /// What the selected entity's gizmo does (src/gizmo.rs).
-    SetGizmo(crate::gizmo::Mode),
-    /// The question the viewer asked before an action that discards what a feature holds unsaved (`Confirm`)
-    /// answered: true does the action, false drops it.
-    Confirm(bool),
-    /// Open or close the help card: what the viewer's context accepts (src/bindings.rs).
-    ToggleHelp,
-    /// A task's layout (src/ui/windows.rs `Preset`), or the user's own again (none).
-    LayoutPreset(Option<windows::Preset>),
+/// The changes the chrome asks of the viewer this frame, in order, each with the drag it belongs to (none: a
+/// one-off change, a click or a typed value).
+#[derive(Debug, Default)]
+pub struct Actions(Vec<(Change, Option<crate::viewer::GestureId>)>);
+
+impl Actions {
+    /// A one-off change.
+    pub fn push(&mut self, change: Change) {
+        self.0.push((change, None));
+    }
+
+    /// A change of the drag `gesture` (none: a one-off change).
+    pub fn push_in(&mut self, change: Change, gesture: Option<crate::viewer::GestureId>) {
+        self.0.push((change, gesture));
+    }
+}
+
+impl Extend<Change> for Actions {
+    fn extend<I: IntoIterator<Item = Change>>(&mut self, changes: I) {
+        self.0
+            .extend(changes.into_iter().map(|change| (change, None)));
+    }
+}
+
+impl Extend<(Change, Option<crate::viewer::GestureId>)> for Actions {
+    fn extend<I: IntoIterator<Item = (Change, Option<crate::viewer::GestureId>)>>(
+        &mut self,
+        changes: I,
+    ) {
+        self.0.extend(changes);
+    }
+}
+
+impl IntoIterator for Actions {
+    type Item = (Change, Option<crate::viewer::GestureId>);
+    type IntoIter = std::vec::IntoIter<Self::Item>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
 }
 
 /// An action held until the user confirms it: it would discard what a feature holds unsaved
 /// (`FeatureState::unsaved`), and the message asking whether to.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Confirm {
-    pub action: ViewerAction,
+    pub action: crate::viewer::Change,
     pub message: String,
 }
 
 /// `confirm`'s question in place of the button that asked it: the message, Discard, and Cancel, read left to
 /// right in a row laid out either way.
-pub fn confirm_row(ui: &mut egui::Ui, confirm: &Confirm, actions: &mut Vec<ViewerAction>) {
+pub fn confirm_row(ui: &mut egui::Ui, confirm: &Confirm, actions: &mut Actions) {
     let mut items = [None, Some(true), Some(false)];
     if ui.layout().main_dir() == egui::Direction::RightToLeft {
         items.reverse();
@@ -475,7 +474,7 @@ pub fn confirm_row(ui: &mut egui::Ui, confirm: &Confirm, actions: &mut Vec<Viewe
                     tr("ui-cancel")
                 };
                 if ui.button(label).clicked() {
-                    actions.push(ViewerAction::Confirm(yes));
+                    actions.push(Change::Confirm(yes));
                 }
             }
         }
@@ -546,7 +545,7 @@ pub struct ViewerChrome {
     pub skip: Option<(i64, f32)>,
     pub status: String,
     pub tab: DockTab,
-    pub actions: Vec<ViewerAction>,
+    pub actions: Actions,
     /// True while the pointer is over an egui widget (input belongs to egui).
     pub ui_has_pointer: bool,
     /// Canvas rectangle of each dock slider, by parameter (for the autotest).

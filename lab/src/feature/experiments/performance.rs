@@ -5,7 +5,7 @@ use crate::controls::Dock;
 use crate::i18n::{args, tr, tr_with};
 use crate::palette;
 use crate::shot::PanelMode;
-use crate::ui::ViewerAction;
+use crate::viewer::Change;
 use egui::{RichText, Ui, vec2};
 
 /// The performance group: the performance panel and the frame graph's tab, the frame's time and each pass's, and
@@ -24,7 +24,7 @@ pub(super) fn performance_group(d: &mut Dock, ui: &mut Ui, view: &ExperimentView
         .clicked()
     {
         let back = d.defaults.as_ref().map_or(PanelMode::Values, |s| s.panel);
-        d.actions.push(ViewerAction::SetPanel(if shown {
+        d.actions.push(Change::SetPanel(if shown {
             back
         } else {
             PanelMode::Performance
@@ -37,7 +37,7 @@ pub(super) fn performance_group(d: &mut Dock, ui: &mut Ui, view: &ExperimentView
         .clicked()
     {
         d.actions
-            .push(ViewerAction::SelectTab(crate::feature::graph::TAB));
+            .push(Change::SelectTab(crate::feature::graph::TAB));
     }
     // While the reference renders, the frame holds it too: the times count both views.
     if view.reference && !view.paused {

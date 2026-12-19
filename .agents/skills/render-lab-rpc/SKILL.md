@@ -174,6 +174,10 @@ and `lab/src/rpc/host/live.rs`, and the transport is `lab/src/rpc/server.rs` and
   on an existing code) goes into `describe`'s `errors` in `lab/src/rpc/methods.rs`, this skill's table, and
   `docs/usage.md`. `tools/rpc_check.py` and `tools/rpc_properties.py` fail on an error whose code and kind
   `describe` does not list.
+- **State changes:** a handler changes the viewer only by sending a `Msg` (`Source::Agent`) through `App::send`;
+  `update` (`lab/src/viewer/model/update.rs`) holds the rules, `refuse_while_playing` and the no-timeline rule, and
+  `refusal_error` (`lab/src/rpc/backend.rs`) turns its refusal into the method's error. A handler whose errors'
+  order needs a rule before its own checks asks `refuse_while_playing` at that point.
 - **Both hosts:** a method must behave the same on `headless` and `live`, or be listed as unavailable on one with a
   reason.
 - **Docs:** document a method in `docs/usage.md`.

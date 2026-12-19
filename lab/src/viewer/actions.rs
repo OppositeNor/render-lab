@@ -11,14 +11,14 @@ impl App {
     }
 
     /// Do `action`, as the user asked it; one that would discard what a feature holds unsaved (leaving, the values
-    /// reset) waits for the user's answer instead (`ViewerAction::Confirm`). What it refuses is dropped.
-    pub fn apply(&mut self, action: ViewerAction) {
-        let _ = self.send(Msg::user(Change::Action(action)));
+    /// reset) waits for the user's answer instead (`Change::Confirm`). What it refuses is dropped.
+    pub fn apply(&mut self, action: Change) {
+        let _ = self.send(Msg::user(action));
     }
 
     /// Do `action` as a script's (a `ViewerTest`'s, a snapshot page's): what it refuses is dropped.
-    pub fn apply_scripted(&mut self, action: ViewerAction) {
-        let _ = self.send(Msg::new(Source::Script, Change::Action(action)));
+    pub fn apply_scripted(&mut self, action: Change) {
+        let _ = self.send(Msg::new(Source::Script, action));
     }
 
     /// Tell the feature of `tab` (src/feature/) it was selected.
@@ -41,8 +41,7 @@ impl App {
         follow_ups::with_features(self, f);
     }
 
-    /// Set a value by key, as the dock's slider for it does: the same code path, so the RPC session's
-    /// `values.set` and the dock cannot set a value differently.
+    /// Set a value by key on the main view, as `values.set` does (`set_live_value`), whatever view is focused.
     pub(crate) fn set_value(&mut self, source: Source, name: &str, value: f32) {
         let key = name.to_string();
         let _ = self.send(Msg::new(source, Change::SetLiveValue { key, value }));
@@ -80,8 +79,8 @@ impl follow_ups::Viewer for App {
             leaving,
             popups,
             options,
-            gizmo_hover,
             features,
+            input,
             ..
         } = self;
         let mut cx = model::UpdateCtx {
@@ -96,17 +95,21 @@ impl follow_ups::Viewer for App {
             leaving,
             popups,
             options,
-            gizmo_hover,
             features,
         };
-        model::update(model, &mut cx, msg)
+        let selects = matches!(msg.change, Change::Select(_));
+        let outcome = model::update(model, &mut cx, msg)?;
+        if selects {
+            input.selected();
+        }
+        Ok(outcome)
     }
 
     fn features_mut(&mut self) -> &mut crate::feature::Features {
         &mut self.features
     }
 
-    fn take_feature_actions(&mut self) -> Vec<ViewerAction> {
+    fn take_feature_actions(&mut self) -> Vec<Change> {
         std::mem::take(&mut self.feature_actions)
     }
 
@@ -162,7 +165,7 @@ impl crate::feature::Host for App {
         self.renderer.as_mut()
     }
 
-    fn act(&mut self, action: ViewerAction) {
+    fn act(&mut self, action: Change) {
         self.feature_actions.push(action);
     }
 

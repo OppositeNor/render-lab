@@ -26,8 +26,9 @@ use crate::controls::Dock;
 use crate::investigation::Investigation;
 use crate::renderer::{CompareRequest, Renderer};
 use crate::shot::{DemoId, PanelMode, ShotState};
-use crate::ui::{DockTab, Ink, UiInput, UiReport, ViewerAction};
+use crate::ui::{DockTab, Ink, UiInput, UiReport};
 use crate::view::ViewId;
+use crate::viewer::Change;
 use anyhow::Result;
 
 /// A feature of the viewer: a tab of its dock (src/controls.rs), or panels only, and what it shows.
@@ -197,7 +198,7 @@ pub struct ShowTab<'a> {
     /// The feature's tab is the one shown.
     pub shown: bool,
     /// Actions for the viewer, applied at once.
-    pub actions: &'a mut Vec<ViewerAction>,
+    pub actions: &'a mut Vec<Change>,
 }
 
 /// A change of demonstration in the viewer.
@@ -231,7 +232,7 @@ pub struct StoryPanel<'a> {
     /// What the recorder checks of the frame (the code's lines).
     pub report: &'a mut UiReport,
     /// Actions for the viewer.
-    pub actions: Vec<ViewerAction>,
+    pub actions: Vec<Change>,
     /// The pointer is over it: the wheel and drags are its, not the camera's.
     pub pointer: bool,
 }
@@ -262,7 +263,7 @@ pub trait Host {
     /// While the timeline is shown: the caption at or last before its frame, and the one before that.
     fn captions(&self) -> (Option<String>, Option<String>);
     /// An action for the viewer, applied once the features are done.
-    fn act(&mut self, action: ViewerAction);
+    fn act(&mut self, action: Change);
     /// The pointer moved to `at` (the window's pixels) through the viewer's input, and the left button pressed
     /// (true) or released there: a snapshot page's drag.
     fn pointer(&mut self, at: [f32; 2], press: Option<bool>);

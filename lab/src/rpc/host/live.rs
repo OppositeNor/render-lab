@@ -412,8 +412,7 @@ impl Host for Live<'_> {
                     && !navigating
                     && same(crate::investigation::current(), investigation) =>
             {
-                // The open's caller is not at hand here.
-                app.select_demo(crate::viewer::Source::Agent(None), demo);
+                app.select_demo(request.source.clone(), demo);
                 Some(app.presented())
             }
             app => {

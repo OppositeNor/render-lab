@@ -7,7 +7,7 @@ use crate::i18n::{args, tr, tr_with};
 use crate::investigation;
 use crate::palette;
 use crate::shot::PanelMode;
-use crate::ui::ViewerAction;
+use crate::viewer::Change;
 use anyhow::{Result, anyhow};
 use egui::{RichText, Ui};
 
@@ -136,7 +136,7 @@ impl FeatureState for Code {
                     for tag in tags {
                         let lit = d.state.highlight.iter().any(|h| h == tag);
                         if ui.selectable_label(lit, tag).clicked() {
-                            d.actions.push(ViewerAction::SetHighlight(if lit {
+                            d.actions.push(Change::SetHighlight(if lit {
                                 Vec::new()
                             } else {
                                 vec![tag.to_string()]

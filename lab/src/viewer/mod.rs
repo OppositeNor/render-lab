@@ -39,7 +39,7 @@ use crate::loading::{self, Loading};
 use crate::record::beat_fade;
 use crate::renderer::{FrameRequest, Renderer};
 use crate::shot::{DemoId, SceneType, ShotState, Timeline};
-use crate::ui::{Chrome, DockTab, ViewerAction, ViewerChrome};
+use crate::ui::{Chrome, DockTab, ViewerChrome};
 use crate::view::ViewId;
 use crate::volume::Volume;
 use anyhow::Result;
@@ -57,6 +57,7 @@ use winit::platform::run_on_demand::EventLoopExtRunOnDemand;
 use winit::window::{Window, WindowId};
 
 mod actions;
+mod control;
 mod events;
 mod follow_ups;
 mod frame;
@@ -69,10 +70,13 @@ mod remote;
 /// The offscreen viewer the RPC session drives.
 pub mod session;
 mod snapshot;
+use control::input::InputController;
 use frame::*;
 pub use headless::run_headless;
 pub use model::Model;
-pub(crate) use msg::{CameraTarget, Change, Msg, Refusal, Source};
+pub(crate) use model::{Edit, refuse_while_playing};
+pub use msg::{CameraTarget, Change, GestureId};
+pub(crate) use msg::{Msg, Refusal, Source};
 pub use snapshot::*;
 
 /// How long FFplay takes from starting to sounding (measured on this lab's
@@ -86,13 +90,6 @@ const SKIP_NOTICE: std::time::Duration = std::time::Duration::from_millis(900);
 /// The next demonstration instance: one per viewer or demonstration opened, so an animation ends when its own is
 /// replaced or opened again.
 static NEXT_DEMO_INSTANCE: AtomicU64 = AtomicU64::new(1);
-
-/// The fly camera (the right button held; its keys are src/bindings.rs's): its speed in metres a second at
-/// first and its range (the wheel changes it while flying), and how much faster Shift moves it.
-const FLY_SPEED: f32 = 2.5;
-const FLY_SPEED_MIN: f32 = 0.1;
-const FLY_SPEED_MAX: f32 = 50.0;
-const FLY_SHIFT: f32 = 3.0;
 
 pub struct ViewerOptions {
     pub timeline: Option<PathBuf>,
@@ -153,18 +150,6 @@ pub struct Surface {
     blit_group: wgpu::BindGroup,
 }
 
-#[derive(Clone)]
-struct Drag {
-    button: MouseButton,
-    /// The view pressed on (src/view.rs): the drag moves its camera, the click goes to it.
-    view: ViewId,
-    last: Vec2,
-    moved: f32,
-    /// A press on an inset's picture with a click handler: the handler and
-    /// the picture (canvas points); the drag moves the picked point.
-    inset: Option<(String, egui::Rect)>,
-}
-
 /// The window while its scene loads (src/loading.rs): the surface, and
 /// the device the loading page draws with.
 struct Pending {
@@ -195,18 +180,9 @@ pub struct App {
     /// and when (a success shows for a few seconds, a failure until fixed).
     shader_reload: Option<(String, bool, Instant)>,
     audio: Option<crate::audio::AudioPlayer>,
-    cursor: Vec2,
-    drag: Option<Drag>,
-    /// The keys held down (the fly camera's movement).
-    held: Vec<KeyCode>,
-    /// The fly camera's speed in metres a second.
-    fly_speed: f32,
-    /// The gizmo's handle under the pointer, and the drag of one (src/gizmo.rs) with the entity it moves.
-    gizmo_hover: Option<crate::gizmo::Handle>,
-    gizmo_drag: Option<(crate::gizmo::Drag, crate::entity::Entity)>,
+    /// What the keyboard and the pointer hold between events.
+    input: InputController,
     pub ui_has_pointer: bool,
-    egui_events: Vec<egui::Event>,
-    modifiers: egui::Modifiers,
     /// The dock's slider rectangles from the last frame.
     pub dock_widgets: Vec<(String, egui::Rect)>,
     pub last_content: Option<FrameContent>,
@@ -252,7 +228,7 @@ pub struct App {
     /// The viewer's features (src/feature/): each one's state.
     pub features: crate::feature::Features,
     /// What the features asked of the viewer (`Host::act`), applied once they are updated.
-    feature_actions: Vec<ViewerAction>,
+    feature_actions: Vec<Change>,
     /// Opened on a tab (`ViewerOptions::tab`): its feature is told so once the scene can set up a view.
     tab_opening: bool,
     /// Recent frame times in milliseconds (the Experiments tab's readout).
@@ -309,15 +285,8 @@ impl App {
             skip: None,
             shader_reload: None,
             audio,
-            cursor: Vec2::ZERO,
-            drag: None,
-            held: Vec::new(),
-            fly_speed: FLY_SPEED,
-            gizmo_hover: None,
-            gizmo_drag: None,
+            input: InputController::default(),
             ui_has_pointer: false,
-            egui_events: Vec::new(),
-            modifiers: egui::Modifiers::default(),
             dock_widgets: Vec::new(),
             last_content: None,
             last_main_content: None,
@@ -428,22 +397,12 @@ impl App {
     /// Paused on a 2D scene of the timeline: the viewport keeps showing its
     /// page (a diagram or a sources card), not the 3D state behind it.
     pub fn paused_page(&self) -> bool {
-        match (
-            &self.timeline,
-            self.model.timeline_mode() && !self.model.playing(),
-        ) {
-            (Some(t), true) => t.beat_at(self.model.timeline_frame()).1.kind == SceneType::TwoD,
-            _ => false,
-        }
+        self.model.paused_page(self.timeline.as_ref())
     }
 
     /// Paused on a 2D scene that shows a diagram: the viewport is the diagram's panel, zoomed and panned.
     pub fn paused_diagram(&self) -> bool {
-        self.paused_page()
-            && self
-                .timeline
-                .as_ref()
-                .is_some_and(|t| t.beat_at(self.model.timeline_frame()).1.shows_diagram())
+        self.model.paused_diagram(self.timeline.as_ref())
     }
 
     /// The state that is rendered: the playing timeline's frame, or the
@@ -454,25 +413,12 @@ impl App {
             .render_state(self.timeline.as_ref(), self.inspecting.as_deref())
     }
 
-    /// Whether the viewport shows the free camera's view.
-    fn free_camera_on(&self) -> bool {
-        self.render_state().free_camera.on
-    }
-
     pub fn default_state(&mut self, demo: impl Into<DemoId>) -> ShotState {
         let demo = demo.into();
         self.renderer
             .as_mut()
             .map(|r| r.default_state(demo))
             .unwrap_or_else(|| ShotState::for_demo(demo))
-    }
-
-    /// Stop the intro where it is, keeping its camera, so the user's camera input carries on from what they see.
-    fn end_intro(&mut self) {
-        if let Some((intro, started)) = self.intro.take() {
-            let camera = intro.camera(self.model.shot().camera, started.elapsed().as_secs_f32());
-            let _ = self.send(Msg::user(Change::EndIntro { camera }));
-        }
     }
 
     /// The rendered state with the intro's camera on its way into the shot.

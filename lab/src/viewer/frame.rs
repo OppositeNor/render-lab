@@ -163,7 +163,7 @@ impl App {
         }
         let raw_input = egui::RawInput {
             time: Some(self.frames as f64 / 60.0),
-            events: std::mem::take(&mut self.egui_events),
+            events: self.input.take_egui_events(),
             ..Default::default()
         };
         // The focused view's state, when it is not the main view's (src/view.rs): the dock shows and sets it.
@@ -221,11 +221,20 @@ impl App {
             }
             self.last_insets = result.report.insets;
         }
-        for action in chrome.actions {
-            self.apply(action);
-        }
+        self.send_actions(chrome.actions);
         self.update_features();
         Ok(())
+    }
+
+    /// What the chrome asked this frame, sent through `update` in order as the user's, each with its drag.
+    fn send_actions(&mut self, actions: crate::ui::Actions) {
+        for (change, gesture) in actions {
+            let _ = self.send(Msg {
+                source: Source::User,
+                gesture,
+                change,
+            });
+        }
     }
 
     /// Live reload: about twice a second, the checkout's WGSL files changed since are read
@@ -305,7 +314,7 @@ impl App {
                 }),
             status: self.status(),
             tab: self.model.tab(),
-            actions: Vec::new(),
+            actions: Default::default(),
             ui_has_pointer: false,
             widgets: Vec::new(),
             popups: std::mem::take(&mut self.popups),
@@ -324,8 +333,8 @@ impl App {
             preset: self.model.preset(),
             gizmo: crate::ui::GizmoView {
                 mode: self.model.gizmo_mode(),
-                hover: self.gizmo_hover,
-                active: self.gizmo_drag.as_ref().map(|(d, _)| d.handle),
+                hover: self.input.gizmo_hover(),
+                active: self.input.gizmo_active(),
             },
             focus_rect: self
                 .renderer

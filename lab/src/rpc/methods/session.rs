@@ -5,12 +5,13 @@ use super::{
     Ctx, bounded_f32, bounded_u32, missing, optional_i64, optional_str, optional_u32,
     params_object, required_str, wrong_type,
 };
-use crate::rpc::backend::session_error;
+use crate::rpc::backend::{refusal_error, session_error};
 use crate::rpc::host::{OpenRequest, ReadRequest, Target};
 use crate::rpc::hub::Reply;
 use crate::rpc::image::{self, Format};
 use crate::rpc::protocol::{self, RpcError, code};
 use crate::viewer::session::{self as viewer_session, SessionError};
+use crate::viewer::{Change, Edit, Msg, refuse_while_playing};
 use serde_json::{Map, Value, json};
 
 pub(super) fn open_handler(cx: &mut Ctx, params: Option<&Value>) -> Result<Reply, RpcError> {
@@ -29,12 +30,14 @@ pub(super) fn open_handler(cx: &mut Ctx, params: Option<&Value>) -> Result<Reply
     let width = bounded_u32(map, "width", 64, 8192)?.unwrap_or(1600);
     let height = bounded_u32(map, "height", 64, 8192)?.unwrap_or(900);
     let ui_scale = bounded_f32(map, "uiScale", 0.4, 1.5)?.unwrap_or(crate::text::DEFAULT_UI_SCALE);
+    let source = super::demo::agent_source(cx);
     cx.host.open(OpenRequest {
         investigation,
         demo,
         width,
         height,
         ui_scale,
+        source,
     })
 }
 
@@ -105,7 +108,12 @@ pub(super) fn values_set_handler(cx: &mut Ctx, params: Option<&Value>) -> Result
     };
     let source = super::demo::agent_source(cx);
     let app = cx.host.app().map_err(session_error)?;
-    let read_back = viewer_session::apply_values(app, source, values).map_err(session_error)?;
+    // A playing timeline draws its own shot: a value set now would not show. Every key resolves before any is set.
+    refuse_while_playing(app.model(), Edit::Values).map_err(refusal_error)?;
+    let resolved = viewer_session::resolve_values(values).map_err(session_error)?;
+    app.send(Msg::new(source, Change::SetValues(resolved)))
+        .map_err(refusal_error)?;
+    let read_back = viewer_session::read_back(app.model().shot(), values);
     Ok(Reply::Now(json!({
         "set": values.keys().cloned().collect::<Vec<_>>(),
         "values": read_back,
@@ -124,8 +132,19 @@ pub(super) fn camera_set_handler(cx: &mut Ctx, params: Option<&Value>) -> Result
     let free = camera_object(map, "free")?;
     let source = super::demo::agent_source(cx);
     let app = cx.host.app().map_err(session_error)?;
-    let (main, free) =
-        viewer_session::set_camera(app, source, main, free).map_err(session_error)?;
+    if main.is_some() {
+        // A playing timeline drops the main camera's edits: it refuses both cameras, before either is read.
+        refuse_while_playing(app.model(), Edit::MainCamera).map_err(refusal_error)?;
+    }
+    // Both sides are validated before either is placed: a refused free camera must not move the main one.
+    let (to_main, to_free) =
+        viewer_session::camera_targets(app, main, free).map_err(session_error)?;
+    let cameras = Change::SetCameras {
+        main: main.map(|_| to_main),
+        free: free.map(|_| to_free),
+    };
+    app.send(Msg::new(source, cameras)).map_err(refusal_error)?;
+    let (main, free) = app.cameras();
     Ok(Reply::Now(camera_json(main, free)))
 }
 

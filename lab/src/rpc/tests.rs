@@ -728,3 +728,31 @@ fn a_listening_session_holds_consecutive_stdin_lines_once_in_all() {
     gone.store(true, Ordering::SeqCst);
     assert!(!wait_for_room(&waiting, &gone, false, &mut held));
 }
+
+#[test]
+fn a_refusal_answers_as_the_session_error_it_replaces() {
+    let same = |a: RpcError, b: RpcError| {
+        assert_eq!((a.code, a.message, a.data), (b.code, b.message, b.data));
+    };
+    let what = "the values";
+    let playing = super::backend::refusal_error(crate::viewer::Refusal::Playing { what });
+    assert_eq!(playing.code, code::APP_PLAYING);
+    assert_eq!(
+        playing.data.as_ref().map(|d| &d["kind"]),
+        Some(&json!("playing"))
+    );
+    same(
+        super::backend::refusal_error(crate::viewer::Refusal::Playing { what }),
+        super::backend::session_error(SessionError::Playing { what }),
+    );
+    let none = super::backend::refusal_error(crate::viewer::Refusal::NoTimeline);
+    same(
+        none,
+        RpcError::app(
+            code::APP_UNAVAILABLE,
+            "unavailable",
+            "no timeline is loaded (the window plays one when the homepage's Watch opened it)",
+            Value::Null,
+        ),
+    );
+}

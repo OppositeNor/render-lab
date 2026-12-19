@@ -12,7 +12,7 @@ use crate::volume::Volume;
 #[cfg(test)]
 mod tests;
 mod update;
-pub(crate) use update::{UpdateCtx, anchored_frame, update};
+pub(crate) use update::{Edit, UpdateCtx, anchored_frame, refuse_while_playing, update};
 
 /// What the model knows of the loaded timeline: that there is one, and its clock. The timeline itself is content
 /// the viewer holds beside the model.
@@ -52,7 +52,7 @@ pub struct Model {
     /// whatever the state or a playing timeline says, until Reset or a
     /// change of mode.
     free_view: Option<FreeCamera>,
-    /// How many times timeline mode was entered or left (`ViewerAction::ToggleTimeline`, which gives the free
+    /// How many times timeline mode was entered or left (`Change::ToggleTimeline`, which gives the free
     /// camera back to the shot): a camera animation tells that reset from the user's move by it.
     timeline_toggles: u64,
     demo_time: f32,
@@ -202,6 +202,23 @@ impl Model {
     /// Whether the timeline is playing (and owns the shot).
     pub fn timeline_playing(&self) -> bool {
         self.timeline_mode && self.playing && self.timeline.is_some()
+    }
+
+    /// Paused on a 2D scene of `timeline` (the loaded one): the viewport keeps showing its page (a diagram or a
+    /// sources card), not the 3D state behind it.
+    pub fn paused_page(&self, timeline: Option<&Timeline>) -> bool {
+        match (timeline, self.timeline_mode && !self.playing) {
+            (Some(t), true) => {
+                t.beat_at(self.timeline_frame).1.kind == crate::shot::SceneType::TwoD
+            }
+            _ => false,
+        }
+    }
+
+    /// Paused on a 2D scene of `timeline` that shows a diagram.
+    pub fn paused_diagram(&self, timeline: Option<&Timeline>) -> bool {
+        self.paused_page(timeline)
+            && timeline.is_some_and(|t| t.beat_at(self.timeline_frame).1.shows_diagram())
     }
 
     /// The state that is rendered: the playing timeline's frame (of `timeline`, the loaded one), or the

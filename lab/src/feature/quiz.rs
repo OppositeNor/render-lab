@@ -7,7 +7,7 @@ use crate::i18n::{args, tr, tr_with};
 use crate::investigation;
 use crate::palette;
 use crate::quiz::{Quiz, QuizView, ids, load};
-use crate::ui::ViewerAction;
+use crate::viewer::Change;
 use anyhow::{Result, anyhow, bail};
 use egui::{Color32, RichText, Ui, vec2};
 
@@ -287,7 +287,7 @@ fn draw(panel: &mut PanelUi, quiz: &QuizView) -> Option<Asked> {
                 });
         });
     if home {
-        panel.dock.actions.push(ViewerAction::Home);
+        panel.dock.actions.push(Change::Home);
     }
     panel.dock.widgets.extend(widgets);
     asked

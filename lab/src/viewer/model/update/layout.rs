@@ -4,25 +4,26 @@
 use super::Updater;
 use crate::popup::Popup;
 use crate::ui::windows::{Preset, WindowId};
-use crate::ui::{DockTab, ViewerAction, WindowChange};
+use crate::ui::{DockTab, WindowChange};
+use crate::viewer::Change;
 
 impl Updater<'_, '_> {
     /// `SaveLayout`, `ResetLayout`, and `LayoutPreset`.
-    pub(super) fn layout_action(&mut self, action: ViewerAction) {
+    pub(super) fn layout_action(&mut self, action: Change) {
         match action {
             // A window changed by hand: the layout is the user's own again, and written.
-            ViewerAction::SaveLayout => {
+            Change::SaveLayout => {
                 self.m.preset = None;
                 self.m.custom = None;
                 self.save_layout();
             }
-            ViewerAction::ResetLayout => {
+            Change::ResetLayout => {
                 self.m.preset = None;
                 self.m.custom = None;
                 self.m.layout = Default::default();
                 self.save_layout();
             }
-            ViewerAction::LayoutPreset(preset) => self.layout_preset(preset),
+            Change::LayoutPreset(preset) => self.layout_preset(preset),
             _ => {}
         }
     }
@@ -51,12 +52,13 @@ impl Updater<'_, '_> {
                     place.float = [drawn.frame.min.x, drawn.frame.min.y, size.x, size.y];
                     place.dock = Dock::Float;
                 }
-                place.float[0] += delta.x;
-                place.float[1] += delta.y;
+                place.float[0] += delta[0];
+                place.float[1] += delta[1];
             }
             WindowChange::Drop(dock) => place.dock = dock,
             WindowChange::Resize(to) => {
                 let Some(drawn) = drawn else { return };
+                let to = egui::pos2(to[0], to[1]);
                 // A docked window's edge sets its width (or height, at the bottom); a floating one's corner sets both.
                 let f = drawn.frame;
                 let size = match place.dock {
@@ -106,10 +108,10 @@ impl Updater<'_, '_> {
             Preset::Debug => crate::feature::graph::TAB,
         };
         if self.cx.features.feature(tab.0).is_some() || tab == DockTab::default() {
-            self.apply_now(ViewerAction::SelectTab(tab));
+            self.apply_now(Change::SelectTab(tab));
         }
         if preset == Preset::Debug && self.cx.features.feature(tab.0).is_some() {
-            self.apply_now(ViewerAction::SetPanel(crate::shot::PanelMode::Dag));
+            self.apply_now(Change::SetPanel(crate::shot::PanelMode::Dag));
         }
     }
 

@@ -3,6 +3,7 @@
 //! an edge, and resize it. Every window has this one frame, whatever its content.
 
 use super::*;
+use crate::viewer::Change;
 use windows::{Dock, WindowFrame, WindowId};
 
 /// The size of a floating window's resize corner, and the width of a docked window's resize edge.
@@ -111,11 +112,10 @@ pub(super) fn draw_window_titles(
                     tr("window-collapse")
                 };
                 if response.on_hover_text(hint).clicked() {
-                    viewer.actions.push(ViewerAction::Window(
-                        w.id,
-                        WindowChange::Collapse(!w.collapsed),
-                    ));
-                    viewer.actions.push(ViewerAction::SaveLayout);
+                    viewer
+                        .actions
+                        .push(Change::Window(w.id, WindowChange::Collapse(!w.collapsed)));
+                    viewer.actions.push(Change::SaveLayout);
                 }
             });
         if !w.collapsed {
@@ -145,11 +145,12 @@ fn title_drag(
                 ctx.set_cursor_icon(egui::CursorIcon::Grab);
             }
             let response = response.on_hover_text(tr("window-move_hint"));
+            let gesture = Some(crate::viewer::GestureId(response.id.value()));
             if response.double_clicked() {
                 viewer
                     .actions
-                    .push(ViewerAction::Window(w.id, WindowChange::Default));
-                viewer.actions.push(ViewerAction::SaveLayout);
+                    .push(Change::Window(w.id, WindowChange::Default));
+                viewer.actions.push(Change::SaveLayout);
                 return;
             }
             // On the frame it is let go, the pointer is no longer the drag's: where it was last seen.
@@ -160,9 +161,8 @@ fn title_drag(
             if response.dragged() {
                 let delta = response.drag_delta();
                 if delta != Vec2::ZERO {
-                    viewer
-                        .actions
-                        .push(ViewerAction::Window(w.id, WindowChange::Move(delta)));
+                    let change = Change::Window(w.id, WindowChange::Move([delta.x, delta.y]));
+                    viewer.actions.push_in(change, gesture);
                 }
                 // Where it would dock, lit while the drop would dock it there.
                 if let Some(dock) = dock {
@@ -181,11 +181,9 @@ fn title_drag(
                 }
             }
             if response.drag_stopped() {
-                viewer.actions.push(ViewerAction::Window(
-                    w.id,
-                    WindowChange::Drop(dock.unwrap_or(Dock::Float)),
-                ));
-                viewer.actions.push(ViewerAction::SaveLayout);
+                let change = Change::Window(w.id, WindowChange::Drop(dock.unwrap_or(Dock::Float)));
+                viewer.actions.push_in(change, gesture);
+                viewer.actions.push_in(Change::SaveLayout, gesture);
             }
         });
 }
@@ -263,15 +261,15 @@ fn resize_grip(ctx: &egui::Context, ink: &Ink, w: WindowFrame, viewer: &mut View
                 }
                 _ => {}
             }
+            let gesture = Some(crate::viewer::GestureId(response.id.value()));
             if response.dragged()
                 && let Some(p) = response.interact_pointer_pos()
             {
-                viewer
-                    .actions
-                    .push(ViewerAction::Window(w.id, WindowChange::Resize(p)));
+                let change = Change::Window(w.id, WindowChange::Resize([p.x, p.y]));
+                viewer.actions.push_in(change, gesture);
             }
             if response.drag_stopped() {
-                viewer.actions.push(ViewerAction::SaveLayout);
+                viewer.actions.push_in(Change::SaveLayout, gesture);
             }
         });
 }

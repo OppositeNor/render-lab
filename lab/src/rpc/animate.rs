@@ -325,7 +325,7 @@ impl Animations {
     }
 
     /// The viewer has changed timeline mode `toggles` times. A change since the last count gave the free camera
-    /// back to the shot (`ViewerAction::ToggleTimeline`), which is not the user's move: each camera track takes
+    /// back to the shot (`Change::ToggleTimeline`), which is not the user's move: each camera track takes
     /// what the change leaves (`App::PLACED_AFTER_TOGGLE`) as where it left the free camera, so a drag after the
     /// change, before this tick, is still the user's.
     fn toggles_seen(&mut self, toggles: u64) {

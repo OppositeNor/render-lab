@@ -5,7 +5,7 @@ use super::{Parts, model, with_test};
 use crate::feature::{DemoChange, Feature, FeatureState, Host, ShowTab};
 use crate::renderer::Renderer;
 use crate::shot::{DemoId, PanelMode, ShotState, Timeline};
-use crate::ui::{DockTab, ViewerAction};
+use crate::ui::DockTab;
 use crate::view::ViewId;
 use crate::viewer::ViewerExit;
 use crate::viewer::follow_ups::{self, Viewer};
@@ -20,9 +20,9 @@ thread_local! {
     /// What the test features' states were told, in order.
     static LOG: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
     /// The actions X's `show` returns, once.
-    static SHOW: RefCell<Option<Vec<ViewerAction>>> = const { RefCell::new(None) };
+    static SHOW: RefCell<Option<Vec<Change>>> = const { RefCell::new(None) };
     /// The action X's state asks of the viewer (`Host::act`) when the demonstration changes, once.
-    static ON_DEMO: RefCell<Option<ViewerAction>> = const { RefCell::new(None) };
+    static ON_DEMO: RefCell<Option<Change>> = const { RefCell::new(None) };
     /// X's state holds unsaved work.
     static UNSAVED: Cell<bool> = const { Cell::new(false) };
 }
@@ -101,7 +101,7 @@ static FEATURES: [&dyn Feature; 2] = [&TestFeature(X), &TestFeature(Y)];
 struct TestViewer {
     model: Model,
     parts: Parts,
-    actions: Vec<ViewerAction>,
+    actions: Vec<Change>,
     sent: Vec<Change>,
 }
 
@@ -126,8 +126,8 @@ impl TestViewer {
         follow_ups::send(self, Msg::new(source, change))
     }
 
-    fn act(&mut self, action: ViewerAction) -> Result<Outcome, Refusal> {
-        self.send(Source::Script, Change::Action(action))
+    fn act(&mut self, action: Change) -> Result<Outcome, Refusal> {
+        self.send(Source::Script, action)
     }
 }
 
@@ -141,7 +141,7 @@ impl Viewer for TestViewer {
         &mut self.parts.features
     }
 
-    fn take_feature_actions(&mut self) -> Vec<ViewerAction> {
+    fn take_feature_actions(&mut self) -> Vec<Change> {
         std::mem::take(&mut self.actions)
     }
 
@@ -200,7 +200,7 @@ impl Host for TestViewer {
         (None, None)
     }
 
-    fn act(&mut self, action: ViewerAction) {
+    fn act(&mut self, action: Change) {
         self.actions.push(action);
     }
 
@@ -254,9 +254,9 @@ fn a_tab_is_told_once_the_change_of_demonstration_it_asked_for_settled() {
     with_features(|| {
         let mut v = TestViewer::new(model(None), None);
         let demo = crate::investigation::current().demos()[0];
-        SHOW.set(Some(vec![ViewerAction::SelectDemo(demo)]));
-        ON_DEMO.set(Some(ViewerAction::SelectTab(Y)));
-        let outcome = v.act(ViewerAction::SelectTab(X)).unwrap();
+        SHOW.set(Some(vec![Change::SelectDemo(demo)]));
+        ON_DEMO.set(Some(Change::SelectTab(Y)));
+        let outcome = v.act(Change::SelectTab(X)).unwrap();
         assert!(matches!(
             outcome.after[..],
             [After::DemoSelected { .. }, After::SelectFeature]
@@ -273,8 +273,8 @@ fn a_shown_tabs_actions_apply_before_the_timeline_pauses() {
     with_features(|| {
         let mut v = playing();
         SHOW.set(Some(vec![
-            ViewerAction::SelectTab(Y),
-            ViewerAction::SetPanel(PanelMode::Knowledge),
+            Change::SelectTab(Y),
+            Change::SetPanel(PanelMode::Knowledge),
         ]));
         v.send(Source::Script, Change::PauseTimeline).unwrap();
         assert!(!v.model.playing());
@@ -291,14 +291,14 @@ fn a_task_layout_sets_its_panel_after_its_tab_is_told() {
     // follow-up, then goes through `update` as a message of its own.
     with_features(|| {
         let mut v = TestViewer::new(model(None), None);
-        let preset = ViewerAction::LayoutPreset(Some(crate::ui::windows::Preset::Debug));
+        let preset = Change::LayoutPreset(Some(crate::ui::windows::Preset::Debug));
         let outcome = v.act(preset.clone()).unwrap();
-        let dag = ViewerAction::SetPanel(PanelMode::Dag);
+        let dag = Change::SetPanel(PanelMode::Dag);
         assert_eq!(
             outcome.after,
-            [After::SelectFeature, After::Action(dag.clone())]
+            [After::SelectFeature, After::Then(dag.clone())]
         );
-        assert_eq!(v.sent, [Change::Action(preset), Change::Action(dag)]);
+        assert_eq!(v.sent, [preset, dag]);
         assert_eq!(v.model.tab(), crate::feature::graph::TAB);
         assert_eq!(v.model.shot().panel, PanelMode::Dag);
     });
@@ -311,7 +311,7 @@ fn a_view_a_feature_adds_takes_the_slider() {
         let before = v.model.shot().clone();
         v.send(Source::Script, Change::SetFocus(ViewId::REFERENCE))
             .unwrap();
-        v.act(ViewerAction::SetParam("exposure", 2.0)).unwrap();
+        v.act(Change::SetParam("exposure", 2.0)).unwrap();
         assert_eq!(logged(), ["value test-x ViewId(1) exposure 2"]);
         assert_eq!(v.model.shot(), &before);
     });
@@ -322,13 +322,13 @@ fn unsaved_work_holds_home_until_the_user_answers() {
     with_features(|| {
         let mut v = TestViewer::new(model(None), None);
         UNSAVED.set(true);
-        v.act(ViewerAction::Home).unwrap();
+        v.act(Change::Home).unwrap();
         assert_eq!(
             v.model.confirm().map(|c| c.message.as_str()),
             Some("unsaved")
         );
         assert!(!v.parts.leaving);
-        v.act(ViewerAction::Confirm(true)).unwrap();
+        v.act(Change::Confirm(true)).unwrap();
         assert_eq!(v.model.confirm(), None);
         assert_eq!((v.parts.exit, v.parts.leaving), (ViewerExit::Back, true));
     });
