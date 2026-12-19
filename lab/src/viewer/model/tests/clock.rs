@@ -5,10 +5,11 @@ use super::follow_ups::timeline;
 use super::{Parts, a_camera, model, with_test};
 use crate::animation::Intro;
 use crate::camera::FreeCamera;
+use crate::viewer::App;
 use crate::viewer::control::clock::ClockController;
 use crate::viewer::effect::Effect;
 use crate::viewer::model::{Model, Opening, TimelineFacts};
-use crate::viewer::msg::{Change, Changed, Source};
+use crate::viewer::msg::{Change, Changed, Moved, Msg, Source};
 use std::time::{Duration, Instant};
 
 /// Parts with the test timeline loaded, and a model of it in timeline mode at `frame`, playing or paused.
@@ -146,16 +147,31 @@ fn the_intro_glides_by_the_clock_and_cut_keeps_its_camera() {
             intro,
         };
         let mut m = Model::new(opening(Some(motion)), 1);
-        parts.send(&mut m, Change::IntroStep { t: 1.0 }).unwrap();
+        let created = Instant::now();
+        let loaded = created + Duration::from_secs(30);
+        let mut clock = ClockController::new(created, 0);
+        clock.start(loaded, 0);
+        let advance = |parts: &mut Parts, m: &mut Model, t: f32| {
+            let now = loaded + Duration::from_secs_f32(t);
+            let messages = clock.messages(m, 30.0, now, 0.0);
+            assert_eq!(messages.len(), 2);
+            assert!(matches!(messages[0].change, Change::Advance { .. }));
+            assert!(matches!(messages[1].change, Change::IntroStep { t: elapsed } if elapsed == t));
+            for msg in messages {
+                assert_eq!(msg.source, Source::Clock);
+                parts.outcome(m, msg.source, msg.change).unwrap();
+            }
+        };
+        advance(&mut parts, &mut m, 1.0);
         assert_eq!(m.intro_camera(), Some(motion.camera(shot.camera, 1.0)));
         parts.send(&mut m, Change::EndIntro).unwrap();
         assert_eq!(m.intro(), None);
         assert_eq!(m.shot().camera, motion.camera(shot.camera, 1.0));
         // At its end, the glide is over and the shot's camera is untouched.
         let mut m = Model::new(opening(Some(motion)), 1);
-        parts
-            .send(&mut m, Change::IntroStep { t: Intro::SECONDS })
-            .unwrap();
+        advance(&mut parts, &mut m, Intro::SECONDS);
+        let later = loaded + Duration::from_secs(60);
+        assert_eq!(clock.messages(&m, 30.0, later, 0.0).len(), 1);
         assert_eq!(m.intro(), None);
         assert_eq!(m.shot().camera, shot.camera);
     });
@@ -212,5 +228,87 @@ fn entering_the_timeline_is_not_a_move_and_playing_it_is_reported() {
             .outcome(&mut m, Source::User, Change::PlayTimeline { from: None })
             .unwrap();
         assert!(played.changed.playback_started);
+    });
+}
+
+impl App {
+    /// The real message and effect runners, with a test timeline and no window, renderer or audio process.
+    pub(crate) fn for_clock_test() -> Self {
+        let options = crate::viewer::ViewerOptions {
+            timeline: None,
+            audio: None,
+            manifest_dir: Default::default(),
+            ui_scale: 1.0,
+            autotest: None,
+            width: 320,
+            height: 180,
+            locale: None,
+            start_frame: 0,
+            fullscreen: false,
+            narration: crate::volume::Volume::new(100),
+            tab: None,
+            demo: None,
+            layout: Default::default(),
+            settings: None,
+        };
+        Self::with_timeline(options, Some(timeline()), |_| None, Default::default).unwrap()
+    }
+}
+
+#[test]
+fn starting_audio_holds_the_frame_for_a_tenth_of_a_second() {
+    let now = Instant::now();
+    let mut clock = ClockController::new(now, 0);
+    let at = |clock: &ClockController, ms| {
+        clock.anchored_frame(1000.0, 1.0, now + Duration::from_millis(ms))
+    };
+    clock.anchor_audio(true, 40, now);
+    assert_eq!(at(&clock, 100), 40);
+    assert_eq!(at(&clock, 101), 41);
+    clock.anchor_audio(false, 40, now);
+    assert_eq!(at(&clock, 1), 41);
+}
+
+#[test]
+fn the_viewer_restarts_at_the_current_frame_and_records_who_moved() {
+    with_test(|| {
+        let mut app = App::for_clock_test();
+        app.apply(Change::PlayTimeline { from: Some(2.0) });
+        assert!(app.take_moved().playback_started);
+        app.audio = Some(crate::audio::AudioPlayer::recording());
+        app.clock.hold(0);
+        let volume = crate::volume::Volume::new(50);
+        let before = Instant::now();
+        let outcome = app
+            .send(Msg::user(Change::SetNarration(volume, true)))
+            .unwrap();
+        assert_eq!(
+            outcome.effects,
+            [
+                Effect::SetGain(volume.gain()),
+                Effect::RestartAudio {
+                    frame: 60,
+                    speed: 1.0
+                },
+            ]
+        );
+        assert_eq!(
+            app.audio.as_ref().unwrap().starts.as_deref(),
+            Some([(2.0, volume.gain())].as_slice())
+        );
+        assert_eq!(app.anchored_frame(before + Duration::from_millis(100)), 60);
+        app.apply(Change::PauseTimeline);
+        app.apply(Change::PlaceMainCamera(a_camera()));
+        app.with_features(|_, host| host.state_mut().camera.yaw += 1.0);
+        app.apply_scripted(Change::PlaceFreeCamera(FreeCamera::default()));
+        assert_eq!(
+            app.take_moved(),
+            Moved {
+                main: vec![Source::User, Source::Feature("")],
+                free: vec![Source::Script],
+                playback_started: false,
+            }
+        );
+        assert_eq!(app.take_moved(), Moved::default());
     });
 }

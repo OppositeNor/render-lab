@@ -149,7 +149,11 @@ fn demos() -> &'static crate::demo::Demos {
 
 impl crate::investigation::Investigation for Test {
     fn engine(&self) -> &'static crate::investigation::Engine {
-        unimplemented!()
+        &crate::investigation::Engine {
+            id: "test",
+            name: "Test",
+            summary: "",
+        }
     }
     fn id(&self) -> &'static str {
         "test"

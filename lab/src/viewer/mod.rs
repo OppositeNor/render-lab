@@ -234,21 +234,38 @@ impl App {
                 .or(timeline.as_ref().map(|t| t.locale))
                 .unwrap_or_default(),
         );
+        // The autotest checks the camera, so it opens straight on the shot.
+        let glide = options.autotest.is_none();
+        Self::with_timeline(
+            options,
+            timeline,
+            |state| {
+                let scene = investigation::current().demo_scene(state.demo);
+                glide.then(|| Intro::random().fit(state.camera, |c| scene.camera_clear(c.eye())))
+            },
+            || crate::feature::Features::new(investigation::current()),
+        )
+    }
+
+    fn with_timeline(
+        options: ViewerOptions,
+        timeline: Option<Timeline>,
+        intro: impl FnOnce(&ShotState) -> Option<crate::animation::IntroMove>,
+        features: impl FnOnce() -> crate::feature::Features,
+    ) -> Result<App> {
         let autotest = Self::autotest_of(&options)?;
         let audio = Self::narration_player(&options);
         let narration = options.narration;
         // A timeline opens on its first frame, paused; the autotest starts in the free demonstrations.
         let start_in_timeline = timeline.is_some() && autotest.is_none();
-        let no_autotest = autotest.is_none();
         let (start_frame, state) = Self::opening(&options, timeline.as_ref(), start_in_timeline);
-        let camera = state.camera;
-        let scene = investigation::current().demo_scene(state.demo);
         let tab_opening = options.tab.is_some();
         // The autotest moves a playing timeline on one frame per redraw.
         let mut clock = ClockController::new(Instant::now(), start_frame);
         clock.set_frame_by_frame(autotest.is_some());
         let model = Model::new(
             model::Opening {
+                intro: intro(&state),
                 shot: state,
                 timeline: timeline.as_ref().map(model::TimelineFacts::of),
                 timeline_frame: start_frame,
@@ -256,9 +273,6 @@ impl App {
                 narration,
                 tab: options.tab.unwrap_or_default(),
                 layout: options.layout,
-                // The autotest checks the camera, so it opens straight on the shot.
-                intro: no_autotest
-                    .then(|| Intro::random().fit(camera, |c| scene.camera_clear(c.eye()))),
             },
             NEXT_DEMO_INSTANCE.fetch_add(1, Ordering::Relaxed),
         );
@@ -292,7 +306,7 @@ impl App {
             screenshot: false,
             popups: Popups::default(),
             error: None,
-            features: crate::feature::Features::new(investigation::current()),
+            features: features(),
             feature_actions: Vec::new(),
             tab_opening,
             cursor_icon: egui::CursorIcon::Default,

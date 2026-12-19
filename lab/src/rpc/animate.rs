@@ -815,6 +815,10 @@ mod tests {
         };
         animations.observe(&playback, "p/a", 1);
         assert_eq!(animations.outcome(id), None);
-        assert!(!animations.running[0].interrupted);
+        crate::investigation::scoped(crate::values::tests::test_investigation(), || {
+            let mut app = App::for_clock_test();
+            animations.tick(&mut app, "p/a", 1, Instant::now());
+            assert_eq!(animations.outcome(id), Some("moved"));
+        });
     }
 }
