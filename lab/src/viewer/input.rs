@@ -14,14 +14,14 @@ impl App {
             timeline: self.timeline.as_ref(),
             inspecting: self.inspecting.as_deref(),
             renderer,
-            last_content: self.last_content.as_ref(),
+            last_content: self.window.last_content.as_ref(),
             views: renderer.map_or(&[], |r| r.frame_views()),
             overs: renderer.map_or(&[], |r| &r.last_overs),
-            last_insets: &self.last_insets,
+            last_insets: &self.window.last_insets,
             scale: renderer.map_or(1.0, |r| r.layout().scale),
             viewport_height: renderer
                 .map_or(0.0, |r| r.frame_layout().viewport_size_px()[1] as f32),
-            ui_has_pointer: self.ui_has_pointer,
+            ui_has_pointer: self.window.ui_has_pointer,
             covered: self.features.covered(self.model.shot()),
             intro_camera: self.model.intro_camera(),
         }
@@ -120,7 +120,7 @@ impl App {
 
     /// Run an inset's click handler at `point` (canvas points), clamped to its picture.
     fn run_inset_click(&mut self, handler: &str, picture: egui::Rect, point: egui::Pos2) {
-        let Some(content) = &self.last_content else {
+        let Some(content) = &self.window.last_content else {
             return;
         };
         let shown = self.render_state();
@@ -161,11 +161,12 @@ impl App {
         };
         // The view's content: the free camera's frame on its view, else the main view's.
         let content = match view {
-            ViewId::FREE => self.last_content.as_ref(),
+            ViewId::FREE => self.window.last_content.as_ref(),
             _ => self
+                .window
                 .last_main_content
                 .as_ref()
-                .or(self.last_content.as_ref()),
+                .or(self.window.last_content.as_ref()),
         };
         let Some(content) = content else { return };
         // The pixel of the view's own frame (its picture may be shown smaller, as the main view in a corner).
@@ -180,6 +181,7 @@ impl App {
         // An inset covers the scene behind it; a click on the picture of one
         // with a click handler (`PictureInset::click`) runs the handler.
         if self
+            .window
             .last_insets
             .iter()
             .rev()

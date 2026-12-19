@@ -6,7 +6,7 @@ use super::*;
 impl App {
     /// Create the window and the GPU, and start loading the scene (once per run).
     pub(super) fn open(&mut self, event_loop: &ActiveEventLoop) {
-        if self.surface.is_some() || self.pending.is_some() || self.error.is_some() {
+        if self.window.surface.is_some() || self.window.pending.is_some() || self.error.is_some() {
             return;
         }
         let title = format!("Render Lab · {}", investigation::current().title());
@@ -34,7 +34,7 @@ impl App {
                 [size.width, size.height],
             );
             let screen = loading::Screen::new(&gpu.device, format);
-            self.pending = Some(Pending {
+            self.window.pending = Some(Pending {
                 window,
                 surface,
                 config,
@@ -52,7 +52,7 @@ impl App {
 
     /// Draws the loading page, and opens the scene once its renderer is ready.
     pub(super) fn loading_frame(&mut self) -> Result<()> {
-        let pending = self.pending.as_mut().expect("loading");
+        let pending = self.window.pending.as_mut().expect("loading");
         if let Some(renderer) = pending.loading.poll() {
             let mut renderer = renderer?;
             let Pending {
@@ -60,11 +60,11 @@ impl App {
                 surface,
                 config,
                 ..
-            } = self.pending.take().unwrap();
+            } = self.window.pending.take().unwrap();
             renderer.ui_scale = self.options.ui_scale;
             let blit = renderer.pipelines.blit(&renderer.gpu.device, config.format);
             let blit_group = blit_group(&renderer);
-            self.surface = Some(Surface {
+            self.window.surface = Some(Surface {
                 window,
                 surface,
                 config,
@@ -73,7 +73,7 @@ impl App {
             });
             self.renderer = Some(renderer);
             // The window may have changed size while it loaded; the clocks start now.
-            let size = self.surface.as_ref().unwrap().window.inner_size();
+            let size = self.window.surface.as_ref().unwrap().window.inner_size();
             self.configure(size);
             let now = Instant::now();
             self.clock.start(now, self.model.timeline_frame());
@@ -114,7 +114,7 @@ impl App {
                 event_loop.exit();
             }
             WindowEvent::Resized(size) => {
-                let pending = self.pending.as_mut().unwrap();
+                let pending = self.window.pending.as_mut().unwrap();
                 pending.config.width = size.width.max(1);
                 pending.config.height = size.height.max(1);
                 pending
@@ -150,7 +150,7 @@ impl ApplicationHandler for App {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
-        if self.pending.is_some() {
+        if self.window.pending.is_some() {
             self.loading_event(event_loop, event);
             return;
         }
@@ -213,7 +213,7 @@ impl ApplicationHandler for App {
                     && !event.repeat
                     && event.physical_key == PhysicalKey::Code(KeyCode::F11) =>
             {
-                self.screenshot = true;
+                self.window.screenshot = true;
             }
             WindowEvent::KeyboardInput { event, .. } => {
                 if let PhysicalKey::Code(code) = event.physical_key {
@@ -253,10 +253,10 @@ impl ApplicationHandler for App {
     }
 
     fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) {
-        if let Some(s) = &self.surface {
+        if let Some(s) = &self.window.surface {
             s.window.request_redraw();
         }
-        if let Some(p) = &self.pending {
+        if let Some(p) = &self.window.pending {
             p.window.request_redraw();
         }
     }

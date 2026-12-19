@@ -6,12 +6,12 @@ use super::*;
 impl App {
     /// The frames the window has drawn.
     pub fn frame_count(&self) -> u64 {
-        self.frames
+        self.window.frames
     }
 
     /// The frames the window has shown (the live host's `open`, `step`, `wait` and reads count these).
     pub fn presented(&self) -> u64 {
-        self.presented
+        self.window.presented
     }
 
     /// The demonstration instance on screen: an animation moves only the one it was started on.
