@@ -3,7 +3,7 @@
 //! own clock is answered later: `step` waits for the frames it draws, a `read` of the frame or a view for the next
 //! frame drawn with a readback, and `open` for the navigation and the scene's loading. An `open` that a later one
 //! replaced, or whose demonstration the window left for another, is refused rather than left waiting. A read of an
-//! inspected resource draws its two renders inside the poll, never presented.
+//! inspected resource renders the main view once inside the poll, never presented.
 
 use super::{Host, HostKind, OpenRequest, ReadRequest, Target, open_json, read_json};
 use crate::investigation::Investigation;

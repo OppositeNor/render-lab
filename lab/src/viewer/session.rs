@@ -365,20 +365,11 @@ impl Session {
             .as_ref()
             .map(|o| o.investigation)
             .ok_or(SessionError::NotOpen)?;
-        // The target is checked before the frame is saved; the frame's pixels and its views' places are put back
-        // together, so a later crop of it stays of the same frame.
+        // The target is checked first: a read refused for it counts no frame.
         inspect_key(investigation, node, resource)?;
-        let (app, buffer) = Session::parts(&mut self.app, &self.buffer)?;
-        let gpu = self.gpu.as_ref().expect("a GPU").clone();
-        let saved_frame =
-            crate::readback::read_buffer(&gpu.device, &gpu.queue, buffer, 0, buffer.size());
-        let saved_geometry = app.renderer().geometry();
+        let (app, _) = Session::parts(&mut self.app, &self.buffer)?;
         let image = inspect_image(app, investigation, node, resource);
-        gpu.queue.write_buffer(buffer, 0, &saved_frame);
-        if let Some(renderer) = app.renderer.as_mut() {
-            renderer.restore_geometry(saved_geometry);
-        }
-        // A read counts two frames in the session's answers, as when it drew the inspector and the frame again.
+        // The session's answers keep counting two frames a read (`INSPECT_FRAMES`), so they do not change.
         self.frames += INSPECT_FRAMES;
         image
     }

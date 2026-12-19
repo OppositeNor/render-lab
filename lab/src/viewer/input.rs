@@ -12,7 +12,6 @@ impl App {
         InputView {
             model: &self.model,
             timeline: self.timeline.as_ref(),
-            inspecting: self.inspecting.as_deref(),
             renderer,
             last_content: self.window.last_content.as_ref(),
             views: renderer.map_or(&[], |r| r.frame_views()),

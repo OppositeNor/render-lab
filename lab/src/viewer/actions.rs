@@ -123,7 +123,6 @@ impl follow_ups::Viewer for App {
             model,
             timeline,
             renderer,
-            inspecting,
             features,
             input,
             ..
@@ -134,7 +133,6 @@ impl follow_ups::Viewer for App {
             overs: renderer
                 .as_ref()
                 .map_or_else(Vec::new, |r| r.last_overs.clone()),
-            inspecting: inspecting.as_deref(),
             timeline_now,
             features,
         };
