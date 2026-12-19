@@ -180,9 +180,6 @@ pub struct App {
     moved: msg::Moved,
     /// What the keyboard and the pointer hold between events.
     input: InputController,
-    /// The inspector key an agent's read draws in this render (src/viewer/session.rs): a playing timeline's shot
-    /// shows it too, for that render alone.
-    inspecting: Option<String>,
     autotest: Option<Box<dyn ViewerTest>>,
     /// Measure the frame's GPU time per pass even when no panel asks for it (the RPC session's `perf`).
     measure_timing: bool,
@@ -254,7 +251,6 @@ impl App {
             audio,
             moved: Default::default(),
             input: InputController::default(),
-            inspecting: None,
             autotest,
             measure_timing: false,
             watcher: ShaderWatcher::new(),
@@ -357,8 +353,7 @@ impl App {
     /// interactive state (a paused timeline's shot, or a demonstration with
     /// its animation applied while it plays).
     pub fn render_state(&self) -> ShotState {
-        self.model
-            .render_state(self.timeline.as_ref(), self.inspecting.as_deref())
+        self.model.render_state(self.timeline.as_ref())
     }
 
     pub fn default_state(&mut self, demo: impl Into<DemoId>) -> ShotState {

@@ -11,9 +11,8 @@ use glam::Vec2;
 /// The viewer as input reads it.
 pub(crate) struct InputView<'a> {
     pub model: &'a Model,
-    /// The loaded timeline and the inspector key a read draws: what the rendered state is made from.
+    /// The loaded timeline: what the rendered state is made from.
     pub timeline: Option<&'a Timeline>,
-    pub inspecting: Option<&'a str>,
     /// The renderer, for the gizmo: the scene's entities and the viewport's pixels.
     pub renderer: Option<&'a Renderer>,
     /// The content of the frame last drawn (its camera projects the gizmo).
@@ -72,7 +71,7 @@ impl InputView<'_> {
 
     /// The state that is rendered (src/viewer/model.rs `Model::render_state`).
     pub fn render_state(&self) -> ShotState {
-        self.model.render_state(self.timeline, self.inspecting)
+        self.model.render_state(self.timeline)
     }
 
     /// Paused on a 2D scene of the timeline.

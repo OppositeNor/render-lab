@@ -357,31 +357,20 @@ impl Session {
         Ok(crop(&frame, size, rect))
     }
 
-    /// The inspector's image of `<node>.<resource>` right after `node`: the inspector draws it into its own
-    /// texture, so this renders once with it and reads it, then renders once without it to leave the session's
-    /// frame as it was (the readback buffer is put back byte for byte). The two renders advance the session's
-    /// history, and its frame count by two.
+    /// The inspector's image of `<node>.<resource>` right after `node` (`inspect_image`): one render of the main
+    /// view's scene, which advances the session's history; its frame count moves by two (`INSPECT_FRAMES`).
     pub fn read_resource(&mut self, node: &str, resource: &str) -> Result<Image, SessionError> {
         let investigation = self
             .open
             .as_ref()
             .map(|o| o.investigation)
             .ok_or(SessionError::NotOpen)?;
-        // The target is checked before the frame is saved; the frame's pixels and its views' places are put back
-        // together, so a later crop of it stays of the same frame.
+        // The target is checked first: a read refused for it counts no frame.
         inspect_key(investigation, node, resource)?;
-        let (app, buffer) = Session::parts(&mut self.app, &self.buffer)?;
-        let gpu = self.gpu.as_ref().expect("a GPU").clone();
-        let saved_frame =
-            crate::readback::read_buffer(&gpu.device, &gpu.queue, buffer, 0, buffer.size());
-        let saved_geometry = app.renderer().geometry();
-        let before = app.window.frames;
-        let image = inspect_image(app, Some(buffer), investigation, node, resource);
-        gpu.queue.write_buffer(buffer, 0, &saved_frame);
-        if let Some(renderer) = app.renderer.as_mut() {
-            renderer.restore_geometry(saved_geometry);
-        }
-        self.frames += app.window.frames - before;
+        let (app, _) = Session::parts(&mut self.app, &self.buffer)?;
+        let image = inspect_image(app, investigation, node, resource);
+        // The session's answers keep counting two frames a read (`INSPECT_FRAMES`), so they do not change.
+        self.frames += INSPECT_FRAMES;
         image
     }
 
@@ -698,32 +687,17 @@ fn inspect_key(
 }
 
 /// The inspector's image of `<node>.<resource>` right after `node`: the inspector draws it into its own texture,
-/// so `app` renders once with it (`App::render_state` adds it to whatever that render draws) and reads it, then
-/// once without it, so its next frame is as it was (`readback`, if given, is drawn into, and the caller puts it
-/// back). Two renders, never presented: they advance the
-/// viewer's history, and its frame count by two.
+/// in one more render of the main view's scene (`App::inspection`), never presented and leaving the window's frame
+/// as it was.
 pub fn inspect_image(
     app: &mut App,
-    readback: Option<&wgpu::Buffer>,
     investigation: &'static dyn Investigation,
     node: &str,
     resource: &str,
 ) -> Result<Image, SessionError> {
     let key = inspect_key(investigation, node, resource)?;
-    app.inspecting = Some(key);
-    let drawn = app.render(readback);
-    app.inspecting = None;
-    app.window.frames += 1;
-    let image = if drawn.is_ok() {
-        app.renderer()
-            .read_inspection(crate::feature::graph::INSPECTOR)
-    } else {
-        None
-    };
-    let _ = app.render(readback);
-    app.window.frames += 1;
-    drawn.map_err(|e| SessionError::Load(format!("drawing the inspector: {e:#}")))?;
-    let (rgba, size) = image
+    let (rgba, size) = app
+        .inspection(key)
         .ok_or_else(|| SessionError::Io("the inspector drew nothing for that resource".into()))?;
     Ok(Image {
         rgba,
@@ -874,6 +848,10 @@ pub fn camera_targets(
     }
     Ok((camera, free_camera))
 }
+
+/// The frames an inspector read counts in the session's answers (`frame`): the two viewer frames it once drew,
+/// kept so that the answers do not change.
+const INSPECT_FRAMES: u64 = 2;
 
 /// The camera fields an object may name.
 const CAMERA_FIELDS: &[&str] = &["target", "yaw", "pitch", "distance", "fov"];
