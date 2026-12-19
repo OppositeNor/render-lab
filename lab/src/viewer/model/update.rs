@@ -6,7 +6,6 @@ use crate::animation::IntroMove;
 use crate::popup::Popups;
 use crate::renderer::Renderer;
 use crate::shot::{DemoId, ShotState, Timeline};
-use crate::ui::ViewerAction;
 use crate::view::ViewId;
 use crate::viewer::msg::{After, CameraTarget, Change, Msg, Outcome, Refusal};
 use crate::viewer::{ViewerExit, ViewerOptions};
@@ -35,7 +34,6 @@ pub(crate) struct UpdateCtx<'a> {
     pub leaving: &'a mut bool,
     pub popups: &'a mut Popups,
     pub options: &'a ViewerOptions,
-    pub gizmo_hover: &'a mut Option<crate::gizmo::Handle>,
     pub features: &'a crate::feature::Features,
 }
 
@@ -52,40 +50,37 @@ pub(crate) fn update(
         cx,
         after: Vec::new(),
     };
-    up.change(msg.change)?;
+    up.apply(msg.change);
     Ok(Outcome { after: up.after })
 }
 
-/// Whether `update` would refuse `change`, and why: the same rules, without applying it.
+/// Whether `update` would refuse `change`, and why: the same rules, without applying it. The timeline playing
+/// refuses an edit it owns (`apply_edit`'s guards); nothing to toggle or play without a timeline.
 pub(super) fn check(model: &Model, cx: &UpdateCtx<'_>, change: &Change) -> Result<(), Refusal> {
-    match change {
-        Change::Action(action) => check_action(model, cx, action),
-        Change::PlayTimeline { .. } | Change::PauseTimeline if model.timeline.is_none() => {
-            Err(Refusal::NoTimeline)
-        }
-        _ => Ok(()),
-    }
-}
-
-/// An action's refusal: none for one a feature's unsaved work holds for the user's answer (it is held, not
-/// applied); the timeline playing for an edit it owns (`apply_edit`'s guards); nothing to toggle without a timeline.
-fn check_action(model: &Model, cx: &UpdateCtx<'_>, action: &ViewerAction) -> Result<(), Refusal> {
-    if matches!(action, ViewerAction::Confirm(_)) || holds(cx, action).is_some() {
+    // None for a change a feature's unsaved work holds for the user's answer: it is held, not applied.
+    if matches!(change, Change::Confirm(_)) || holds(cx, change).is_some() {
         return Ok(());
     }
     let playing = model.timeline_playing();
-    let what = match action {
-        ViewerAction::ToggleTimeline if cx.timeline.is_none() => return Err(Refusal::Ignored),
-        ViewerAction::SetParam(..) | ViewerAction::ResetParameters => "the values",
-        ViewerAction::SetHighlight(_) => "the highlight",
-        ViewerAction::SetPanel(_) => "the panel and the inspector",
-        // A playing timeline holds the main camera, not the free one's view or a view's own camera.
-        ViewerAction::SetCamera(_)
+    let what = match change {
+        Change::ToggleTimeline if cx.timeline.is_none() => return Err(Refusal::Ignored),
+        Change::PlayTimeline { .. } | Change::PauseTimeline if model.timeline.is_none() => {
+            return Err(Refusal::NoTimeline);
+        }
+        Change::SetParam(..) | Change::ResetParameters => "the values",
+        Change::SetHighlight(_) => "the highlight",
+        Change::SetPanel(_) => "the panel and the inspector",
+        // The dock's camera sliders: a playing timeline holds the main camera, not the free one's view or a
+        // view's own camera (`apply_edit`'s guards).
+        Change::SetCamera(_)
             if !(model.focus == ViewId::FREE && free_camera_on(model, cx))
                 && over_camera(cx, model.focus).is_none() =>
         {
             "the main camera"
         }
+        // The pointer's moves (a drag, the wheel, the fly keys): a playing timeline holds every camera but the
+        // free one, a view's own too (`SetCamera` lets a view's own move).
+        Change::MoveCamera { target, .. } if *target != CameraTarget::Free => "the main camera",
         _ => return Ok(()),
     };
     if playing {
@@ -94,9 +89,9 @@ fn check_action(model: &Model, cx: &UpdateCtx<'_>, action: &ViewerAction) -> Res
     Ok(())
 }
 
-/// The message a feature's unsaved work holds `action` with (leaving, the values reset), if it does.
-fn holds(cx: &UpdateCtx<'_>, action: &ViewerAction) -> Option<String> {
-    if !matches!(action, ViewerAction::Home | ViewerAction::ResetParameters) {
+/// The message a feature's unsaved work holds `change` with (leaving, the values reset), if it does.
+fn holds(cx: &UpdateCtx<'_>, change: &Change) -> Option<String> {
+    if !matches!(change, Change::Home | Change::ResetParameters) {
         return None;
     }
     cx.features.states().find_map(|s| s.unsaved())
@@ -137,13 +132,13 @@ struct Updater<'u, 'a> {
 }
 
 impl Updater<'_, '_> {
-    fn change(&mut self, change: Change) -> Result<(), Refusal> {
+    /// The changes the clock, a script, an agent, a feature, or the pointer sends; the edits go on to `apply_edit`.
+    fn apply_message(&mut self, change: Change, interactive: bool) {
         match change {
-            Change::Action(action) => self.apply(action),
             Change::SettleDemo => self.settle_demo(),
             Change::Skip(seconds) => self.skip(seconds),
             Change::Advance { to, dt } => self.advance(to, dt),
-            Change::EndIntro { camera } => self.m.state.camera = camera,
+            Change::EndIntro => self.end_intro(),
             Change::SetFocus(view) => self.m.focus = view,
             Change::PlayTimeline { from } => self.play_timeline(from),
             Change::PauseTimeline => self.pause_timeline(),
@@ -163,9 +158,22 @@ impl Updater<'_, '_> {
             Change::SetDiagramPreset(preset) => self.m.diagram_preset = preset,
             Change::Inspect(key) => crate::feature::graph::inspect(&mut self.m.state, key),
             Change::SetLiveValue { key, value } => self.set_live_value(&key, value),
+            Change::SetChangedValues(values) => {
+                for (key, value) in values {
+                    // A value set before (its links, an animation stopped and baked) may have changed this one.
+                    if self
+                        .m
+                        .state
+                        .try_get(&key)
+                        .is_none_or(|old| old.f32() != value)
+                    {
+                        self.set_live_value(&key, value);
+                    }
+                }
+            }
             Change::PlaceMainCamera(camera) => {
                 self.m.focus = ViewId::MAIN;
-                self.apply(ViewerAction::SetCamera(camera));
+                self.apply(Change::SetCamera(camera));
             }
             Change::PlaceFreeCamera(free) => {
                 self.m.free_view = Some(free);
@@ -192,18 +200,18 @@ impl Updater<'_, '_> {
                 self.m.drift_from = 0.0;
                 self.show_tab();
             }
+            edit => self.apply_edit(edit, interactive),
         }
-        Ok(())
     }
 
     /// Do `action`; one that would discard what a feature holds unsaved (leaving, the values reset) waits for
-    /// the user's answer instead (`ViewerAction::Confirm`). Asked while a follow-up waits, it runs after that.
-    fn apply(&mut self, action: ViewerAction) {
+    /// the user's answer instead (`Change::Confirm`). Asked while a follow-up waits, it runs after that.
+    fn apply(&mut self, action: Change) {
         if !self.after.is_empty() {
-            self.after.push(After::Action(action));
+            self.after.push(After::Then(action));
             return;
         }
-        if let ViewerAction::Confirm(yes) = action {
+        if let Change::Confirm(yes) = action {
             // The held action is done on yes, dropped on no.
             if let Some(confirm) = self.m.confirm.take()
                 && yes
@@ -219,23 +227,23 @@ impl Updater<'_, '_> {
         self.apply_now(action);
     }
 
-    fn apply_now(&mut self, action: ViewerAction) {
+    fn apply_now(&mut self, action: Change) {
         if !self.after.is_empty() {
-            self.after.push(After::Action(action));
+            self.after.push(After::Then(action));
             return;
         }
         let interactive = !self.m.timeline_playing();
         match action {
-            ViewerAction::SelectDemo(d) => self.select_demo(d),
-            ViewerAction::TogglePlay => {
+            Change::SelectDemo(d) => self.select_demo(d),
+            Change::TogglePlay => {
                 if self.m.playing {
                     self.stop();
                 } else {
                     self.play();
                 }
             }
-            ViewerAction::Step => self.step(),
-            ViewerAction::ToggleFreeCamera => {
+            Change::Step => self.step(),
+            Change::ToggleFreeCamera => {
                 let shown = self.m.render_state(self.cx.timeline, self.cx.inspecting);
                 let mut free = shown.free_camera;
                 free.on = !free.on;
@@ -245,33 +253,30 @@ impl Updater<'_, '_> {
                 }
                 self.m.free_view = Some(free);
             }
-            ViewerAction::Reset => self.reset(),
-            ViewerAction::ToggleTimeline => self.toggle_timeline(),
-            ViewerAction::Seek(fraction) => {
+            Change::Reset => self.reset(),
+            Change::ToggleTimeline => self.toggle_timeline(),
+            Change::Seek(fraction) => {
                 let total = self.cx.timeline.map_or(0, |t| t.total_frames);
                 self.seek((fraction.clamp(0.0, 1.0) as f64 * total as f64) as u64);
             }
-            ViewerAction::SelectTab(tab) => {
+            Change::SelectTab(tab) => {
                 self.m.tab = tab;
                 self.show_tab();
                 self.after.push(After::SelectFeature);
             }
-            ViewerAction::Home => {
+            Change::Home => {
                 self.stop_audio();
                 *self.cx.exit = ViewerExit::Back;
                 *self.cx.leaving = true;
             }
-            ViewerAction::Window(id, change) => self.change_window(id, change),
-            ViewerAction::ToggleHelp => self.m.help = !self.m.help,
-            ViewerAction::Select(id) => {
-                self.m.selected = id;
-                *self.cx.gizmo_hover = None;
+            Change::Window(id, change) => self.change_window(id, change),
+            Change::ToggleHelp => self.m.help = !self.m.help,
+            Change::Select(id) => self.m.selected = id,
+            Change::SetGizmo(mode) => self.m.gizmo_mode = mode,
+            Change::SaveLayout | Change::ResetLayout | Change::LayoutPreset(_) => {
+                self.layout_action(action)
             }
-            ViewerAction::SetGizmo(mode) => self.m.gizmo_mode = mode,
-            ViewerAction::SaveLayout
-            | ViewerAction::ResetLayout
-            | ViewerAction::LayoutPreset(_) => self.layout_action(action),
-            ViewerAction::SetNarration(volume, finished) => {
+            Change::SetNarration(volume, finished) => {
                 self.m.narration = volume;
                 if let Some(a) = self.cx.audio.as_deref_mut() {
                     a.set_gain(volume.gain());
@@ -281,8 +286,8 @@ impl Updater<'_, '_> {
                     self.start_audio();
                 }
             }
-            ViewerAction::SetSpeed(speed) => self.set_speed(speed),
-            action => self.apply_edit(action, interactive),
+            Change::SetSpeed(speed) => self.set_speed(speed),
+            other => self.apply_message(other, interactive),
         }
     }
 
@@ -347,10 +352,10 @@ impl Updater<'_, '_> {
     /// one), a camera (the main one's, the free one's, or a view's), the record, the highlight, the panel, and the
     /// demonstration's defaults; only while no timeline plays (`interactive`), but the free camera's and a view's.
     /// `check` has refused what a playing timeline holds.
-    fn apply_edit(&mut self, action: ViewerAction, interactive: bool) {
+    fn apply_edit(&mut self, action: Change, interactive: bool) {
         match action {
             // A view a feature adds focused (the experiment's reference): the slider sets that view's value.
-            ViewerAction::SetParam(key, value)
+            Change::SetParam(key, value)
                 if interactive
                     && self.m.focus != ViewId::MAIN
                     && self
@@ -363,7 +368,7 @@ impl Updater<'_, '_> {
                 self.after.push(After::FeatureValue { view, key, value });
             }
             // A view stacked over the main one focused: the slider sets that view's value (src/view.rs).
-            ViewerAction::SetParam(name, value)
+            Change::SetParam(name, value)
                 if interactive && over_camera(self.cx, self.m.focus).is_some() =>
             {
                 let (view, _) =
@@ -373,27 +378,27 @@ impl Updater<'_, '_> {
                     self.m.state.set(&format!("view.{view}.{k}"), v);
                 }
             }
-            ViewerAction::SetParam(name, value) if interactive => self.set_live_value(name, value),
+            Change::SetParam(name, value) if interactive => self.set_live_value(name, value),
             // The free camera's view focused: the camera sliders move the free camera.
-            ViewerAction::SetCamera(camera)
+            Change::SetCamera(camera)
                 if self.m.focus == ViewId::FREE && free_camera_on(self.m, self.cx) =>
             {
                 self.free_view().place(&camera);
             }
-            ViewerAction::SetCamera(camera) if over_camera(self.cx, self.m.focus).is_some() => {
+            Change::SetCamera(camera) if over_camera(self.cx, self.m.focus).is_some() => {
                 let (view, _) =
                     over_camera(self.cx, self.m.focus).expect("a view over the main one");
                 self.m.state.set_own_camera(view, &camera);
             }
-            ViewerAction::SetCamera(camera) if interactive => {
+            Change::SetCamera(camera) if interactive => {
                 // The camera sliders show the swayed view; hold it before changing it.
                 self.end_intro();
                 self.stop();
                 self.m.state.camera = camera;
             }
-            ViewerAction::SetHighlight(fields) if interactive => self.m.state.highlight = fields,
-            ViewerAction::SetPanel(mode) if interactive => self.m.state.panel = mode,
-            ViewerAction::ResetParameters if interactive => self.reset_parameters(),
+            Change::SetHighlight(fields) if interactive => self.m.state.highlight = fields,
+            Change::SetPanel(mode) if interactive => self.m.state.panel = mode,
+            Change::ResetParameters if interactive => self.reset_parameters(),
             _ => {}
         }
     }

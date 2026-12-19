@@ -3,7 +3,7 @@
 
 use super::msg::{After, Change, GestureId, Msg, Outcome, Refusal, Source};
 use crate::feature::{DemoChange, Features, Host};
-use crate::ui::{DockTab, ViewerAction};
+use crate::ui::DockTab;
 
 /// A viewer that follow-ups run on: the features' host, with `update` over its parts and its features.
 pub(super) trait Viewer: Host {
@@ -12,7 +12,7 @@ pub(super) trait Viewer: Host {
     /// The features; taken out while a hook runs with the viewer as its host.
     fn features_mut(&mut self) -> &mut Features;
     /// What the features asked of the viewer (`Host::act`) since it was last taken.
-    fn take_feature_actions(&mut self) -> Vec<ViewerAction>;
+    fn take_feature_actions(&mut self) -> Vec<Change>;
     /// The tab the viewer opened on.
     fn opened(&self) -> Option<DockTab>;
 }
@@ -65,8 +65,8 @@ fn run_after(viewer: &mut impl Viewer, after: After, source: &Source, gesture: O
             });
             let _ = send(viewer, again(Change::SettleDemo));
         }
-        After::Action(action) => {
-            let _ = send(viewer, again(Change::Action(action)));
+        After::Then(action) => {
+            let _ = send(viewer, again(action));
         }
     }
 }
@@ -89,6 +89,6 @@ pub(super) fn with_features<V: Viewer>(
     f(&mut features, viewer);
     *viewer.features_mut() = features;
     for action in viewer.take_feature_actions() {
-        let _ = send(viewer, Msg::user(Change::Action(action)));
+        let _ = send(viewer, Msg::user(action));
     }
 }

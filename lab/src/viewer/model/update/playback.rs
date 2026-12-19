@@ -3,7 +3,8 @@
 
 use super::Updater;
 use crate::shot::{self, DemoId};
-use crate::ui::{DockTab, ViewerAction};
+use crate::ui::DockTab;
+use crate::viewer::Change;
 use crate::viewer::msg::After;
 use crate::viewer::{AUDIO_START_DELAY, SKIP_NOTICE, drift};
 use std::sync::atomic::Ordering;
@@ -227,7 +228,7 @@ impl Updater<'_, '_> {
             return;
         };
         if !self.m.timeline_mode {
-            self.apply(ViewerAction::ToggleTimeline);
+            self.apply(Change::ToggleTimeline);
         }
         if let Some(seconds) = from {
             self.seek((seconds.max(0.0) * fps as f32) as u64);

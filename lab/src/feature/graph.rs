@@ -10,7 +10,8 @@ use crate::investigation;
 use crate::palette;
 use crate::shot::{PanelMode, SceneType, ShotState};
 use crate::ui::layout::{self, Size};
-use crate::ui::{DockTab, GraphNodeView, GraphPanel, GraphPick, GraphView, Ink, ViewerAction};
+use crate::ui::{DockTab, GraphNodeView, GraphPanel, GraphPick, GraphView, Ink};
+use crate::viewer::Change;
 use anyhow::{Result, anyhow, bail};
 use egui::{CornerRadius, Pos2, Rect, RichText, Ui, Vec2, pos2, vec2};
 
@@ -217,13 +218,13 @@ struct Graph {
 
 impl Graph {
     /// A pick in a graph panel: a click on what is inspected hides the inspector.
-    fn pick(&mut self, pick: GraphPick, view: &GraphView, actions: &mut Vec<ViewerAction>) {
+    fn pick(&mut self, pick: GraphPick, view: &GraphView, actions: &mut Vec<Change>) {
         match pick {
             GraphPick::Inspect(key) => {
                 let same = view.inspected.as_deref() == Some(key.as_str());
                 self.inspect = Some((!same).then_some(key));
             }
-            GraphPick::Panel(mode) => actions.push(ViewerAction::SetPanel(mode)),
+            GraphPick::Panel(mode) => actions.push(Change::SetPanel(mode)),
             GraphPick::Overlay(on) => self.full_screen = on,
             // A view's own: its panel asks it (`graph_view::ask_reset`) and never returns it.
             GraphPick::Reset => unreachable!("a panel resets its own view"),

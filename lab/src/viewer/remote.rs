@@ -86,10 +86,7 @@ impl App {
         seconds: Option<f32>,
     ) -> Result<(), Refusal> {
         if !self.model.timeline_mode() {
-            let _ = self.send(Msg::new(
-                source.clone(),
-                Change::Action(ViewerAction::ToggleTimeline),
-            ));
+            let _ = self.send(Msg::new(source.clone(), Change::ToggleTimeline));
         }
         self.send(Msg::new(source, Change::PlayTimeline { from: seconds }))
             .map(|_| ())

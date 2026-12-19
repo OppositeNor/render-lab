@@ -9,7 +9,6 @@ use crate::rpc::backend::session_error;
 use crate::rpc::hub::{Pending, Reply};
 use crate::rpc::protocol::{RpcError, code};
 use crate::shot::PanelMode;
-use crate::ui::ViewerAction;
 use crate::viewer::session::{self as viewer_session, SessionError};
 use crate::viewer::{Change, Msg};
 use serde_json::{Map, Value, json};
@@ -301,14 +300,11 @@ pub(super) fn ui_open_handler(cx: &mut Ctx, params: Option<&Value>) -> Result<Re
         })?;
     }
     if let Some(tab) = tab {
-        let select = Change::Action(ViewerAction::SelectTab(crate::ui::DockTab(tab)));
+        let select = Change::SelectTab(crate::ui::DockTab(tab));
         let _ = app.send(Msg::new(source.clone(), select));
     }
     if let Some(mode) = panel {
-        let _ = app.send(Msg::new(
-            source.clone(),
-            Change::Action(ViewerAction::SetPanel(mode)),
-        ));
+        let _ = app.send(Msg::new(source.clone(), Change::SetPanel(mode)));
     }
     if inspect.is_some() {
         let _ = app.send(Msg::new(source, Change::Inspect(inspect.clone())));

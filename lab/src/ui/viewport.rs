@@ -3,6 +3,7 @@
 //! comparison's wipe, a pane's title, and a source's callout.
 
 use super::*;
+use crate::viewer::Change;
 
 /// The engine's version and commit, then its package's copyright and license line (`credit-text`): the
 /// viewer's header's right end, a recording's watermark.
@@ -255,9 +256,9 @@ fn scene_tabs(ctx: &egui::Context, after: f32, input: &UiInput, viewer: &mut Vie
                             .clicked()
                             && scene != shown
                         {
-                            viewer.actions.push(ViewerAction::SelectDemo(
-                                investigation.scene_demos(scene)[0],
-                            ));
+                            viewer
+                                .actions
+                                .push(Change::SelectDemo(investigation.scene_demos(scene)[0]));
                         }
                     }
                 });
@@ -280,20 +281,20 @@ fn viewer_controls(ui: &mut egui::Ui, input: &UiInput, viewer: &mut ViewerChrome
         .on_hover_text(tr("controls-play_animation_hint"))
         .clicked()
     {
-        viewer.actions.push(ViewerAction::TogglePlay);
+        viewer.actions.push(Change::TogglePlay);
     }
     if ui.button(tr("ui-step")).clicked() {
-        viewer.actions.push(ViewerAction::Step);
+        viewer.actions.push(Change::Step);
     }
     if ui.button(tr("ui-reset")).clicked() {
-        viewer.actions.push(ViewerAction::Reset);
+        viewer.actions.push(Change::Reset);
     }
     if viewer.timeline.is_some()
         && ui
             .selectable_label(viewer.timeline_mode, tr("ui-timeline"))
             .clicked()
     {
-        viewer.actions.push(ViewerAction::ToggleTimeline);
+        viewer.actions.push(Change::ToggleTimeline);
     }
     ui.separator();
     windows_menu(ui, l, viewer);
@@ -302,21 +303,17 @@ fn viewer_controls(ui: &mut egui::Ui, input: &UiInput, viewer: &mut ViewerChrome
         .on_hover_text(tr("help-button_hint"))
         .clicked()
     {
-        viewer.actions.push(ViewerAction::ToggleHelp);
+        viewer.actions.push(Change::ToggleHelp);
     }
     // Leaving would discard unsaved work: the question stands where Home was.
-    if let Some(confirm) = viewer
-        .confirm
-        .clone()
-        .filter(|c| c.action == ViewerAction::Home)
-    {
+    if let Some(confirm) = viewer.confirm.clone().filter(|c| c.action == Change::Home) {
         super::confirm_row(ui, &confirm, &mut viewer.actions);
     } else if ui
         .button(tr("ui-home"))
         .on_hover_text(tr("ui-home_hint"))
         .clicked()
     {
-        viewer.actions.push(ViewerAction::Home);
+        viewer.actions.push(Change::Home);
     }
 }
 
@@ -352,7 +349,7 @@ fn demo_menu(ui: &mut egui::Ui, input: &UiInput, viewer: &mut ViewerChrome) {
                 // In the timeline's mode none is chosen: a click leaves it for that demonstration.
                 let selected = current == Some(i) && !viewer.timeline_mode;
                 if ui.selectable_label(selected, label).clicked() {
-                    viewer.actions.push(ViewerAction::SelectDemo(*demo));
+                    viewer.actions.push(Change::SelectDemo(*demo));
                 }
             }
         });
@@ -375,8 +372,8 @@ fn windows_menu(ui: &mut egui::Ui, l: &Layout, viewer: &mut ViewerChrome) {
             if ui.checkbox(&mut open, label).changed() {
                 viewer
                     .actions
-                    .push(ViewerAction::Window(id, WindowChange::Open(open)));
-                viewer.actions.push(ViewerAction::SaveLayout);
+                    .push(Change::Window(id, WindowChange::Open(open)));
+                viewer.actions.push(Change::SaveLayout);
             }
         }
         ui.separator();
@@ -386,9 +383,7 @@ fn windows_menu(ui: &mut egui::Ui, l: &Layout, viewer: &mut ViewerChrome) {
                 .radio(viewer.preset == Some(preset), preset.label())
                 .clicked()
             {
-                viewer
-                    .actions
-                    .push(ViewerAction::LayoutPreset(Some(preset)));
+                viewer.actions.push(Change::LayoutPreset(Some(preset)));
                 ui.close();
             }
         }
@@ -397,7 +392,7 @@ fn windows_menu(ui: &mut egui::Ui, l: &Layout, viewer: &mut ViewerChrome) {
             .on_hover_text(tr("window-preset_custom_hint"))
             .clicked()
         {
-            viewer.actions.push(ViewerAction::LayoutPreset(None));
+            viewer.actions.push(Change::LayoutPreset(None));
             ui.close();
         }
         ui.separator();
@@ -407,7 +402,7 @@ fn windows_menu(ui: &mut egui::Ui, l: &Layout, viewer: &mut ViewerChrome) {
             .on_hover_text(tr("controls-reset_layout_hint"))
             .clicked()
         {
-            viewer.actions.push(ViewerAction::ResetLayout);
+            viewer.actions.push(Change::ResetLayout);
             ui.close();
         }
     });

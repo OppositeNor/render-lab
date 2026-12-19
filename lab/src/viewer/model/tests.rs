@@ -3,7 +3,6 @@
 
 use super::*;
 use crate::camera::OrbitCamera;
-use crate::ui::ViewerAction;
 use crate::viewer::msg::{Change, Msg, Refusal, Source};
 use crate::viewer::{ViewerExit, ViewerOptions};
 use std::time::Instant;
@@ -21,7 +20,6 @@ struct Parts {
     leaving: bool,
     popups: crate::popup::Popups,
     options: ViewerOptions,
-    gizmo_hover: Option<crate::gizmo::Handle>,
     features: crate::feature::Features,
 }
 
@@ -52,7 +50,6 @@ impl Parts {
                 layout: Default::default(),
                 settings: None,
             },
-            gizmo_hover: None,
             // No feature: none holds unsaved work, none adds a view.
             features: crate::feature::Features::default(),
         }
@@ -71,7 +68,6 @@ impl Parts {
             leaving: &mut self.leaving,
             popups: &mut self.popups,
             options: &self.options,
-            gizmo_hover: &mut self.gizmo_hover,
             features: &self.features,
         }
     }
@@ -125,7 +121,7 @@ fn with_test(f: impl FnOnce()) {
 }
 
 fn set_param() -> Change {
-    Change::Action(ViewerAction::SetParam("exposure", 2.0))
+    Change::SetParam("exposure", 2.0)
 }
 
 fn a_camera() -> OrbitCamera {
@@ -155,7 +151,7 @@ fn a_playing_timeline_refuses_the_main_camera_not_the_free_one() {
         let mut parts = Parts::new();
         let mut m = playing();
         let before = m.clone();
-        let camera = Change::Action(ViewerAction::SetCamera(a_camera()));
+        let camera = Change::SetCamera(a_camera());
         assert_eq!(
             parts.send(&mut m, camera.clone()),
             Err(Refusal::Playing {
@@ -180,7 +176,7 @@ fn without_a_timeline_toggling_it_is_ignored() {
         let mut parts = Parts::new();
         let mut m = model(None);
         let before = m.clone();
-        let toggle = Change::Action(ViewerAction::ToggleTimeline);
+        let toggle = Change::ToggleTimeline;
         assert_eq!(parts.send(&mut m, toggle), Err(Refusal::Ignored));
         assert_eq!(m, before);
         assert_eq!(
@@ -198,9 +194,7 @@ fn home_leaves_when_nothing_is_unsaved() {
     with_test(|| {
         let mut parts = Parts::new();
         let mut m = model(None);
-        parts
-            .send(&mut m, Change::Action(ViewerAction::Home))
-            .unwrap();
+        parts.send(&mut m, Change::Home).unwrap();
         assert_eq!((parts.exit, parts.leaving), (ViewerExit::Back, true));
         assert_eq!(m.confirm(), None);
     });
@@ -226,16 +220,41 @@ fn check_refuses_what_update_refuses() {
         let mut parts = Parts::new();
         let cases = [
             (playing(), set_param()),
-            (
-                playing(),
-                Change::Action(ViewerAction::SetCamera(a_camera())),
-            ),
-            (model(None), Change::Action(ViewerAction::ToggleTimeline)),
+            (playing(), Change::SetCamera(a_camera())),
+            (model(None), Change::ToggleTimeline),
             (model(None), set_param()),
         ];
         for (mut m, change) in cases {
             let checked = parts.check(&m, &change);
             assert_eq!(checked, parts.send(&mut m, change));
         }
+    });
+}
+
+#[test]
+fn a_playing_timeline_refuses_the_pointers_main_camera_not_the_free_one() {
+    with_test(|| {
+        let mut parts = Parts::new();
+        let mut m = playing();
+        let before = m.clone();
+        let camera = a_camera();
+        let main = Change::MoveCamera {
+            target: crate::viewer::CameraTarget::Main,
+            camera,
+        };
+        assert_eq!(
+            parts.send(&mut m, main),
+            Err(Refusal::Playing {
+                what: "the main camera"
+            })
+        );
+        assert_eq!(m, before);
+        let free = Change::MoveCamera {
+            target: crate::viewer::CameraTarget::Free,
+            camera,
+        };
+        parts.send(&mut m, free).expect("the free camera moves");
+        assert_eq!(m.free_view().map(|f| f.orbit().yaw), Some(33.0));
+        assert_eq!(m.shot().camera, before.shot().camera);
     });
 }

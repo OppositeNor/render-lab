@@ -2,6 +2,7 @@
 //! timeline's bar with its speed menu and preview, and the footer.
 
 use super::*;
+use crate::viewer::Change;
 
 /// A recording's caption: a subtitle over the bottom of the picture (`Layout::for_video`), each line on a
 /// dark card, the last line's foot at the band's foot. Returns where it is.
@@ -329,7 +330,7 @@ pub(super) fn draw_timeline_bar(
                 }),
             );
             if play.clicked() {
-                viewer.actions.push(ViewerAction::TogglePlay);
+                viewer.actions.push(Change::TogglePlay);
             }
             let hit = ui.allocate_rect(bar.expand2(vec2(0.0, 10.0)), egui::Sense::click_and_drag());
             if (hit.clicked() || hit.dragged())
@@ -337,7 +338,7 @@ pub(super) fn draw_timeline_bar(
             {
                 viewer
                     .actions
-                    .push(ViewerAction::Seek((p.x - bar.min.x) / bar.width()));
+                    .push(Change::Seek((p.x - bar.min.x) / bar.width()));
             }
             ui.scope_builder(
                 egui::UiBuilder::new()
@@ -348,7 +349,7 @@ pub(super) fn draw_timeline_bar(
                         speed_menu(ui, "bar:speed", viewer.speed, BAR_SPEED - 16.0);
                     viewer.widgets.push(("bar:speed".into(), rect));
                     if let Some(s) = picked {
-                        viewer.actions.push(ViewerAction::SetSpeed(s));
+                        viewer.actions.push(Change::SetSpeed(s));
                     }
                 },
             );
@@ -394,7 +395,7 @@ fn bar_volume(ui: &mut egui::Ui, volume: Rect, viewer: &mut ViewerChrome) {
             if r.changed || r.committed {
                 viewer
                     .actions
-                    .push(ViewerAction::SetNarration(narration, r.committed));
+                    .push(Change::SetNarration(narration, r.committed));
             }
         },
     );

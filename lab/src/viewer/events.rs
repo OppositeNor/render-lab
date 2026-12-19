@@ -187,9 +187,9 @@ impl ApplicationHandler for App {
             WindowEvent::CursorMoved { position, .. } => {
                 self.cursor_moved(Vec2::new(position.x as f32, position.y as f32))
             }
-            WindowEvent::CursorLeft { .. } => self.egui_events.push(egui::Event::PointerGone),
+            WindowEvent::CursorLeft { .. } => self.input.push_egui(egui::Event::PointerGone),
             // Keys released while the window was not focused would stay held.
-            WindowEvent::Focused(false) => self.held.clear(),
+            WindowEvent::Focused(false) => self.input.focus_lost(),
             WindowEvent::MouseInput { state, button, .. } => {
                 self.mouse_button(button, state == ElementState::Pressed)
             }
@@ -197,20 +197,20 @@ impl ApplicationHandler for App {
                 let (wheel, steps) = crate::window::wheel_event(
                     delta,
                     self.renderer().layout().scale,
-                    self.modifiers,
+                    self.input.modifiers(),
                 );
-                self.egui_events.push(wheel);
+                self.input.push_egui(wheel);
                 self.wheel(steps);
             }
             WindowEvent::ModifiersChanged(modifiers) => {
                 let m = modifiers.state();
-                self.modifiers = egui::Modifiers {
+                self.input.set_modifiers(egui::Modifiers {
                     alt: m.alt_key(),
                     ctrl: m.control_key(),
                     shift: m.shift_key(),
                     mac_cmd: false,
                     command: m.control_key(),
-                };
+                });
             }
             WindowEvent::KeyboardInput { event, .. }
                 if event.state == ElementState::Pressed
@@ -221,10 +221,8 @@ impl ApplicationHandler for App {
             }
             WindowEvent::KeyboardInput { event, .. } => {
                 if let PhysicalKey::Code(code) = event.physical_key {
-                    self.held.retain(|k| *k != code);
-                    if event.state == ElementState::Pressed {
-                        self.held.push(code);
-                    }
+                    self.input
+                        .key_state(code, event.state == ElementState::Pressed);
                 }
                 if self.renderer().egui_ctx.egui_wants_keyboard_input() {
                     // A slider's value is being typed: the keys belong to it.

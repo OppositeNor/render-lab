@@ -176,7 +176,7 @@ pub fn snapshot_free(
         Source::Script,
         Change::ReplaceShot(Box::new(defaults)),
     ));
-    app.script(ViewerAction::ToggleFreeCamera);
+    app.script(Change::ToggleFreeCamera);
     let buffer = readback_buffer(&gpu.device, size[0], size[1]);
     settle(&mut app, &buffer, 8)?;
     write_png(
@@ -310,7 +310,7 @@ fn layout_presets(
     let dragged = app.model.layout();
     let mut report = Vec::new();
     for preset in crate::ui::windows::Preset::ALL {
-        app.script(ViewerAction::LayoutPreset(Some(preset)));
+        app.script(Change::LayoutPreset(Some(preset)));
         settle(app, buffer, 4)?;
         let path = png.with_file_name(format!(
             "{}-{}.png",
@@ -333,7 +333,7 @@ fn layout_presets(
         ));
     }
     let kept = std::fs::read_to_string(settings).unwrap_or_default() == written;
-    app.script(ViewerAction::LayoutPreset(None));
+    app.script(Change::LayoutPreset(None));
     let back = app.model.layout() == dragged;
     report.push(format!(
         "settings file {}; Custom {}",
@@ -394,14 +394,14 @@ pub fn snapshot_camera(options: ViewerOptions, png: &std::path::Path) -> Result<
             before.yaw, orbit.yaw
         ),
     )?;
-    app.modifiers.shift = true;
+    app.input.set_modifiers(egui::Modifiers::SHIFT);
     camera_drag(
         &mut app,
         (&buffer, center),
         MouseButton::Left,
         Vec2::new(120.0, 60.0),
     )?;
-    app.modifiers.shift = false;
+    app.input.set_modifiers(egui::Modifiers::NONE);
     let pan = app.model.shot().camera;
     let moved = (glam::Vec3::from(pan.target) - glam::Vec3::from(orbit.target)).length();
     check(
@@ -481,21 +481,21 @@ fn check_flying(
         down.y < -1e-3 && down.x.abs() < 1e-5 && down.z.abs() < 1e-5,
         format!("Q flies down the world's Y: {:.3} m", down.y),
     )?;
-    let speed = app.fly_speed;
+    let speed = app.input.fly_speed();
     app.wheel(3.0);
     check(
         checks,
-        app.fly_speed > speed && app.model.shot().camera.distance == q.distance,
+        app.input.fly_speed() > speed && app.model.shot().camera.distance == q.distance,
         format!(
             "the wheel while flying sets the speed: {speed:.2} → {:.2} m/s, distance kept",
-            app.fly_speed
+            app.input.fly_speed()
         ),
     )?;
     app.mouse_button(MouseButton::Right, false);
     // Released, the keys and the wheel are the viewer's again.
-    app.held.push(KeyCode::KeyW);
+    app.input.key_state(KeyCode::KeyW, true);
     app.render(Some(buffer))?;
-    app.held.clear();
+    app.input.focus_lost();
     check(
         checks,
         app.model.shot().camera.eye().distance(q.eye()) < 1e-4,
@@ -536,8 +536,8 @@ pub fn snapshot_scene(
     settle(&mut app, &buffer, 2)?;
     let entities = crate::entity::list(app.model.shot(), &app.renderer().statics);
     let chosen = pick_entity(&entities, entity)?;
-    app.script(ViewerAction::Select(Some(chosen.id.clone())));
-    app.script(ViewerAction::SetGizmo(mode));
+    app.script(Change::Select(Some(chosen.id.clone())));
+    app.script(Change::SetGizmo(mode));
     settle(&mut app, &buffer, 2)?;
     // The handle's place on screen, in window pixels.
     let vp = app.renderer().frame_layout().viewport_px();
@@ -578,7 +578,7 @@ pub fn snapshot_scene(
         let (grab, to) = (origin + grab, origin + to);
         app.cursor_moved(grab);
         app.render(Some(&buffer))?;
-        let hovered = app.gizmo_hover;
+        let hovered = app.input.gizmo_hover();
         app.mouse_button(MouseButton::Left, true);
         for k in 1..=8 {
             app.cursor_moved(grab + (to - grab) * (k as f32 / 8.0));
@@ -693,8 +693,8 @@ pub fn snapshot_page(
 
 impl App {
     /// Do `action` as a snapshot page's script; what it refuses is dropped, as the dock drops it.
-    fn script(&mut self, action: ViewerAction) {
-        let _ = self.send(Msg::new(Source::Script, Change::Action(action)));
+    fn script(&mut self, action: Change) {
+        let _ = self.send(Msg::new(Source::Script, action));
     }
 
     /// A snapshot's timeline set playing where it is, its clock untouched.
@@ -751,7 +751,7 @@ pub fn snapshot_played(options: ViewerOptions, frames: u64, png: &std::path::Pat
 
 /// The left button pressed (or let go) at `at`, as egui sees it.
 fn press(app: &mut App, at: egui::Pos2, pressed: bool) {
-    app.egui_events.push(egui::Event::PointerButton {
+    app.input.push_egui(egui::Event::PointerButton {
         pos: at,
         button: egui::PointerButton::Primary,
         pressed,
@@ -761,12 +761,12 @@ fn press(app: &mut App, at: egui::Pos2, pressed: bool) {
 
 /// A drag from `from` to `to` in steps, a frame each (read back into `buffer`), as egui sees a pointer.
 fn drag(app: &mut App, buffer: &wgpu::Buffer, from: egui::Pos2, to: egui::Pos2) -> Result<()> {
-    app.egui_events.push(egui::Event::PointerMoved(from));
+    app.input.push_egui(egui::Event::PointerMoved(from));
     app.render(Some(buffer))?;
     press(app, from, true);
     app.render(Some(buffer))?;
     for k in 1..=6 {
-        app.egui_events.push(egui::Event::PointerMoved(
+        app.input.push_egui(egui::Event::PointerMoved(
             from + (to - from) * (k as f32 / 6.0),
         ));
         app.render(Some(buffer))?;
@@ -832,13 +832,13 @@ fn hold_key(
     buffer: &wgpu::Buffer,
     code: KeyCode,
 ) -> Result<crate::camera::OrbitCamera> {
-    app.held.push(code);
+    app.input.key_state(code, true);
     app.key(code, None);
     for _ in 0..6 {
         std::thread::sleep(std::time::Duration::from_millis(15));
         app.render(Some(buffer))?;
     }
-    app.held.retain(|k| *k != code);
+    app.input.key_state(code, false);
     app.render(Some(buffer))?;
     Ok(app.model.shot().camera)
 }
@@ -872,12 +872,12 @@ pub fn snapshot_help(
         "entity" => {
             let entities = crate::entity::list(app.model.shot(), &app.renderer().statics);
             let chosen = pick_entity(&entities, None)?;
-            app.script(ViewerAction::Select(Some(chosen.id.clone())));
+            app.script(Change::Select(Some(chosen.id.clone())));
         }
-        "graph" => app.script(ViewerAction::SetPanel(crate::shot::PanelMode::Dag)),
+        "graph" => app.script(Change::SetPanel(crate::shot::PanelMode::Dag)),
         other => anyhow::bail!("viewer-help:{other}: the contexts are viewport, entity, graph"),
     }
-    app.script(ViewerAction::ToggleHelp);
+    app.script(Change::ToggleHelp);
     settle(&mut app, &buffer, 4)?;
     write_png(
         png,
