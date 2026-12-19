@@ -72,6 +72,7 @@ mod snapshot;
 mod view;
 use control::clock::ClockController;
 use control::input::InputController;
+use control::watcher::ShaderWatcher;
 use effect::Effect;
 use frame::*;
 pub use headless::run_headless;
@@ -185,9 +186,8 @@ pub struct App {
     autotest: Option<Box<dyn ViewerTest>>,
     /// Measure the frame's GPU time per pass even when no panel asks for it (the RPC session's `perf`).
     measure_timing: bool,
-    /// Whether the viewer watches the checkout's shaders and reloads them by itself (the desktop's): an RPC
-    /// session reloads only when its client asks.
-    auto_reload: bool,
+    /// The checkout's shaders watched for live reload (the desktop's; an RPC session reloads when asked).
+    watcher: ShaderWatcher,
     pub exit: ViewerExit,
     /// The Home button was pressed: the event loop exits after this frame.
     pub leaving: bool,
@@ -257,7 +257,7 @@ impl App {
             inspecting: None,
             autotest,
             measure_timing: false,
-            auto_reload: true,
+            watcher: ShaderWatcher::new(),
             exit: ViewerExit::Closed,
             leaving: false,
             popups: Popups::default(),
@@ -334,7 +334,7 @@ impl App {
     /// Watches the shaders and reloads them live, as the desktop viewer does, or (the RPC session) waits for its
     /// client's `reload`.
     pub fn set_auto_reload(&mut self, on: bool) {
-        self.auto_reload = on;
+        self.watcher.set_attached(on);
     }
 
     /// Whether the timeline is playing (and owns the shot).

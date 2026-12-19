@@ -232,37 +232,24 @@ impl App {
         }
     }
 
-    /// Live reload: about twice a second, the checkout's WGSL files changed since are read
-    /// again and every pipeline made from them (a broken edit keeps the last good ones).
+    /// Live reload: the shader watcher's changed WGSL files are read again and every pipeline made from them
+    /// (a broken edit keeps the last good ones).
     fn reload_shaders(&mut self, now: Instant) {
-        if self.auto_reload
-            && self.window.frames.is_multiple_of(30)
-            && let Some(renderer) = self.renderer.as_mut()
-        {
-            let changed = crate::resources::reload_changed();
-            if !changed.is_empty() {
-                use crate::i18n::{args, tr_with};
-                let files: Vec<String> = changed
-                    .iter()
-                    .map(|id| {
-                        crate::resources::get(id)
-                            .source()
-                            .rsplit('/')
-                            .next()
-                            .unwrap_or_default()
-                            .to_string()
-                    })
-                    .collect();
-                self.shader_reload = Some(match renderer.reload_shaders() {
-                    Ok(()) => (
-                        tr_with("graph-reloaded", args!(files = files.join(", "))),
-                        false,
-                        now,
-                    ),
-                    Err(e) => (tr_with("graph-reload_failed", args!(error = e)), true, now),
-                });
-            }
-        }
+        let Some(renderer) = self.renderer.as_mut() else {
+            return;
+        };
+        let Some(files) = self.watcher.poll(self.window.frames) else {
+            return;
+        };
+        use crate::i18n::{args, tr_with};
+        self.shader_reload = Some(match renderer.reload_shaders() {
+            Ok(()) => (
+                tr_with("graph-reloaded", args!(files = files.join(", "))),
+                false,
+                now,
+            ),
+            Err(e) => (tr_with("graph-reload_failed", args!(error = e)), true, now),
+        });
     }
 
     /// The clock moved on by `dt`: its messages (a playing timeline's frame, the demonstration's time) sent.
