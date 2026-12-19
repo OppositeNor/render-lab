@@ -180,9 +180,9 @@ pub(super) fn camera_animate_handler(
         refuse_while_playing(app.model(), Edit::MainCamera).map_err(refusal_error)?;
     }
     let instance = app.demo_instance();
-    let moved = app.take_moved();
     let (to_main, to_free) =
         viewer_session::camera_targets(app, main, free).map_err(session_error)?;
+    let moved = app.take_moved();
     // Each camera starts from what the window shows, and is let go if the user moves it before the first step.
     let shown_free = app.free_camera_shown();
     let track = Track::Camera {

@@ -283,7 +283,8 @@ impl Animations {
 
     /// The timeline's playback took the shot on `investigation` and demonstration `instance`: their value tracks end
     /// interrupted, and their camera tracks let go of their main camera (the playback owns it), ending if their free
-    /// camera was all they had. An animation of another investigation or demonstration ends stopped instead.
+    /// camera was all they had (one that let go of both before ends moved at its step). An animation of another
+    /// investigation or demonstration ends stopped instead.
     pub fn playback_started(&mut self, investigation: &str, instance: u64) {
         let mut ended = Vec::new();
         self.running.retain_mut(|animation| {
@@ -297,6 +298,10 @@ impl Animations {
                     false
                 }
                 Track::Camera { main, free, .. } => {
+                    // Let go of both cameras already, it ends moved at its next step.
+                    if main.is_none() && free.is_none() {
+                        return true;
+                    }
                     if main.is_some() {
                         *main = None;
                         animation.interrupted = true;
@@ -785,5 +790,31 @@ mod tests {
         assert!(matches!(track(0), Track::Camera { free: None, .. }));
         assert!(matches!(track(1), Track::Camera { main: Some(_), .. }));
         assert!(animations.cancel(first));
+    }
+
+    #[test]
+    fn a_track_let_go_before_the_playback_ends_moved_not_interrupted() {
+        let mut animations = Animations::default();
+        let id = animations.start(
+            "p/a".into(),
+            1,
+            1.0,
+            Easing::Linear,
+            camera_track(false, true),
+        );
+        animations.wait_for(id);
+        // The user moved its free camera, then the playback started: it let go of everything before.
+        let moved = Moved {
+            free: vec![Source::User],
+            ..Moved::default()
+        };
+        animations.observe(&moved, "p/a", 1);
+        let playback = Moved {
+            playback_started: true,
+            ..Moved::default()
+        };
+        animations.observe(&playback, "p/a", 1);
+        assert_eq!(animations.outcome(id), None);
+        assert!(!animations.running[0].interrupted);
     }
 }
