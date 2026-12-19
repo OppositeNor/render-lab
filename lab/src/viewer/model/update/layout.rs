@@ -32,12 +32,8 @@ impl Updater<'_, '_> {
     /// frame drew it.
     pub(super) fn change_window(&mut self, id: WindowId, change: WindowChange) {
         use crate::ui::windows::{Dock, MIN_FLOAT};
-        let drawn = self
-            .cx
-            .renderer
-            .as_deref()
-            .and_then(|r| r.frame_layout().window(id));
-        let area = self.cx.renderer.as_deref().map(|r| r.frame_layout().area);
+        let drawn = self.cx.drawn.and_then(|l| l.window(id));
+        let area = self.cx.drawn.map(|l| l.area);
         let place = self.m.layout.window_mut(id);
         match change {
             WindowChange::Move(delta) => {
@@ -117,8 +113,7 @@ impl Updater<'_, '_> {
 
     /// The windows' places kept as drawn (docked sizes within the window), then written to the settings file.
     fn save_layout(&mut self) {
-        if let Some(r) = self.cx.renderer.as_deref() {
-            let l = r.frame_layout();
+        if let Some(l) = self.cx.drawn {
             for w in l.windows.iter().flatten().filter(|w| !w.collapsed) {
                 // Each docked window keeps the size it was drawn at; floating ones keep their own.
                 let place = self.m.layout.window_mut(w.id);

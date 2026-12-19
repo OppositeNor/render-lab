@@ -135,7 +135,12 @@ impl TestViewer {
 impl Viewer for TestViewer {
     fn update_model(&mut self, msg: Msg) -> Result<Outcome, Refusal> {
         self.sent.push(msg.change.clone());
-        let outcome = crate::viewer::model::update(&mut self.model, &mut self.parts.cx(), msg)?;
+        let outcome = crate::viewer::model::update(
+            &mut self.model,
+            &self.parts.cx(),
+            &mut crate::viewer::model::NoScenes,
+            msg,
+        )?;
         self.parts.effects.extend(outcome.effects.iter().cloned());
         Ok(outcome)
     }

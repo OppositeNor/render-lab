@@ -128,16 +128,23 @@ impl follow_ups::Viewer for App {
             input,
             ..
         } = self;
-        let mut cx = model::UpdateCtx {
+        let content = model::Content {
             timeline: timeline.as_ref(),
-            renderer: renderer.as_mut(),
+            drawn: renderer.as_ref().map(|r| r.frame_layout()),
+            overs: renderer
+                .as_ref()
+                .map_or_else(Vec::new, |r| r.last_overs.clone()),
             inspecting: inspecting.as_deref(),
             timeline_now,
             features,
         };
+        let scenes: &mut dyn model::Scenes = match renderer.as_mut() {
+            Some(r) => r,
+            None => &mut model::NoScenes,
+        };
         let selects = matches!(msg.change, Change::Select(_));
         let source = msg.source.clone();
-        let outcome = model::update(model, &mut cx, msg)?;
+        let outcome = model::update(model, &content, scenes, msg)?;
         if selects {
             input.selected();
         }

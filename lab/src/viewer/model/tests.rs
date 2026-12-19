@@ -32,10 +32,11 @@ impl Parts {
         }
     }
 
-    fn cx(&mut self) -> UpdateCtx<'_> {
-        UpdateCtx {
+    fn cx(&self) -> Content<'_> {
+        Content {
             timeline: self.timeline.as_ref(),
-            renderer: None,
+            drawn: None,
+            overs: Vec::new(),
             inspecting: None,
             timeline_now: self.timeline_now,
             features: &self.features,
@@ -53,7 +54,7 @@ impl Parts {
         source: Source,
         change: Change,
     ) -> Result<crate::viewer::msg::Outcome, Refusal> {
-        let outcome = update(model, &mut self.cx(), Msg::new(source, change))?;
+        let outcome = update(model, &self.cx(), &mut NoScenes, Msg::new(source, change))?;
         self.effects.extend(outcome.effects.iter().cloned());
         Ok(outcome)
     }
