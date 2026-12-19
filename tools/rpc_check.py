@@ -664,17 +664,21 @@ def check_read_leaves_the_window(client: Client, target: str) -> bool:
     placed = client.request("read", {"target": "viewport"})
     second = read_image(placed)
     client.request("read", {"target": target})
+    after = client.request("read", {"target": "viewport"})
     if (client.request("values.list"), client.request("camera.get")) != state:
         fail(f"{target}: an inspector read changed the values or the cameras")
-    if client.request("read", {"target": "viewport"}).get("rect") != placed.get("rect"):
+    if after.get("rect") != placed.get("rect"):
         fail(f"{target}: an inspector read moved the viewport")
     note(f"{target}: an inspector read leaves the values, the cameras, and the viewport's place as they were")
     if first.shape != second.shape or np.any(first != second):
         # Frames that build on the ones before (accumulation, temporal reuse) take the read's render as one of theirs.
         note(f"{target}: the demonstration's frames build on each other; the next frame is not compared")
         return False
-    client.request("step", {"frames": 1})
-    same(read_image(client.request("read", {"target": "viewport"})), second, f"{target}: the frame after a read")
+    if client.transport != "attach":
+        # The live viewport read waits for a new frame. A session returns the last one until stepped.
+        client.request("step", {"frames": 1})
+        after = client.request("read", {"target": "viewport"})
+    same(read_image(after), second, f"{target}: the frame after a read")
     note(f"{target}: the frame after an inspector read is the one without it")
     return True
 

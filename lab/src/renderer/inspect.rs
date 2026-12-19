@@ -554,7 +554,11 @@ impl Renderer {
         self.fetches.collect(&self.gpu.device, false);
         self.targets_at(viewport_size);
         // A split scene area draws the main view from its own pane's state (`Investigation::panes`).
-        let pane = investigation::current().panes(state).pop();
+        let pane = if shown.scene_type == SceneType::ThreeD {
+            investigation::current().panes(state).pop()
+        } else {
+            None
+        };
         let scene_state = pane.as_ref().map_or(state, |m| &m.state);
         self.select_data(scene_state, false);
         self.plan_program(scene_state, true, viewport_size);
