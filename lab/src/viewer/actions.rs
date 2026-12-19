@@ -21,6 +21,17 @@ impl App {
         let _ = self.send(Msg::new(Source::Script, action));
     }
 
+    /// Open `demo` at its defaults, paused, as its key does (`source` asking).
+    pub(crate) fn select_demo(&mut self, source: Source, demo: impl Into<DemoId>) {
+        let _ = self.send(Msg::new(source, Change::SelectDemo(demo.into())));
+    }
+
+    pub fn stop_audio(&mut self) {
+        if let Some(a) = self.audio.as_mut() {
+            a.stop();
+        }
+    }
+
     /// Tell the feature of `tab` (src/feature/) it was selected.
     pub(super) fn select_feature(&mut self, tab: DockTab) {
         follow_ups::select_feature(self, tab);
@@ -64,17 +75,37 @@ impl App {
     }
 }
 
+impl App {
+    /// Do what a change asked beyond the model: the narration's player, and the clock's anchor and notices.
+    fn run_effect(&mut self, effect: &Effect) {
+        match *effect {
+            Effect::RestartAudio { frame, speed } => {
+                let fps = self.timeline_fps();
+                let started = self.audio.as_mut().is_some_and(|a| {
+                    a.set_speed(speed);
+                    a.play_from(frame as f64 / fps)
+                });
+                self.clock.anchor_audio(started, frame, Instant::now());
+            }
+            Effect::StopAudio => self.stop_audio(),
+            Effect::SetGain(gain) => {
+                if let Some(a) = self.audio.as_mut() {
+                    a.set_gain(gain);
+                }
+            }
+            Effect::Skipped(seconds) => self.clock.skipped(seconds, Instant::now()),
+        }
+    }
+}
+
 impl follow_ups::Viewer for App {
     fn update_model(&mut self, msg: Msg) -> Result<msg::Outcome, Refusal> {
+        let timeline_now = self.anchored_frame(Instant::now());
         let App {
             model,
             timeline,
             renderer,
             inspecting,
-            audio,
-            timeline_anchor,
-            skip,
-            intro,
             exit,
             leaving,
             popups,
@@ -87,10 +118,7 @@ impl follow_ups::Viewer for App {
             timeline: timeline.as_ref(),
             renderer: renderer.as_mut(),
             inspecting: inspecting.as_deref(),
-            audio: audio.as_mut(),
-            timeline_anchor,
-            skip,
-            intro,
+            timeline_now,
             exit,
             leaving,
             popups,
@@ -98,9 +126,14 @@ impl follow_ups::Viewer for App {
             features,
         };
         let selects = matches!(msg.change, Change::Select(_));
+        let source = msg.source.clone();
         let outcome = model::update(model, &mut cx, msg)?;
         if selects {
             input.selected();
+        }
+        self.moved.note(&source, outcome.changed);
+        for effect in &outcome.effects {
+            self.run_effect(effect);
         }
         Ok(outcome)
     }
@@ -115,6 +148,14 @@ impl follow_ups::Viewer for App {
 
     fn opened(&self) -> Option<DockTab> {
         self.options.tab
+    }
+
+    fn features_ran(&mut self, before: crate::camera::OrbitCamera) {
+        let changed = msg::Changed {
+            main_camera: self.model.shot().camera != before,
+            ..Default::default()
+        };
+        self.moved.note(&Source::Feature(""), changed);
     }
 }
 

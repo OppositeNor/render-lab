@@ -148,6 +148,8 @@ impl Viewer for TestViewer {
     fn opened(&self) -> Option<DockTab> {
         None
     }
+
+    fn features_ran(&mut self, _before: crate::camera::OrbitCamera) {}
 }
 
 impl Host for TestViewer {
@@ -218,7 +220,7 @@ fn with_features(f: impl FnOnce()) {
 }
 
 /// A timeline of 300 frames at 30 a second with no keys: its shot the first demonstration's.
-fn timeline() -> Timeline {
+pub(super) fn timeline() -> Timeline {
     Timeline {
         fps: 30,
         width: 320,

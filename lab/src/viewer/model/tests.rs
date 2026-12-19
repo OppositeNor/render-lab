@@ -5,17 +5,16 @@ use super::*;
 use crate::camera::OrbitCamera;
 use crate::viewer::msg::{Change, Msg, Refusal, Source};
 use crate::viewer::{ViewerExit, ViewerOptions};
-use std::time::Instant;
 
+mod clock;
 mod follow_ups;
 
 /// The parts of the viewer `update` reaches besides the model, owned by the test.
 struct Parts {
     /// The loaded timeline, if any (its clock in the model's `TimelineFacts`).
     timeline: Option<crate::shot::Timeline>,
-    anchor: (Instant, u64),
-    skip: Option<(i64, Instant)>,
-    intro: Option<(crate::animation::IntroMove, Instant)>,
+    /// The frame the playing timeline's clock reads now.
+    timeline_now: u64,
     exit: ViewerExit,
     leaving: bool,
     popups: crate::popup::Popups,
@@ -27,9 +26,7 @@ impl Parts {
     fn new() -> Parts {
         Parts {
             timeline: None,
-            anchor: (Instant::now(), 0),
-            skip: None,
-            intro: None,
+            timeline_now: 0,
             exit: ViewerExit::Closed,
             leaving: false,
             popups: Default::default(),
@@ -60,10 +57,7 @@ impl Parts {
             timeline: self.timeline.as_ref(),
             renderer: None,
             inspecting: None,
-            audio: None,
-            timeline_anchor: &mut self.anchor,
-            skip: &mut self.skip,
-            intro: &mut self.intro,
+            timeline_now: self.timeline_now,
             exit: &mut self.exit,
             leaving: &mut self.leaving,
             popups: &mut self.popups,
@@ -73,7 +67,17 @@ impl Parts {
     }
 
     fn send(&mut self, model: &mut Model, change: Change) -> Result<(), Refusal> {
-        update(model, &mut self.cx(), Msg::new(Source::Script, change)).map(|_| ())
+        self.outcome(model, Source::Script, change).map(|_| ())
+    }
+
+    /// `change` from `source` through `update`: what it did besides the model.
+    fn outcome(
+        &mut self,
+        model: &mut Model,
+        source: Source,
+        change: Change,
+    ) -> Result<crate::viewer::msg::Outcome, Refusal> {
+        update(model, &mut self.cx(), Msg::new(source, change))
     }
 
     fn check(&mut self, model: &Model, change: &Change) -> Result<(), Refusal> {
@@ -93,6 +97,7 @@ fn model(facts: Option<TimelineFacts>) -> Model {
             narration: crate::volume::Volume::new(100),
             tab: DockTab::default(),
             layout: Default::default(),
+            intro: None,
         },
         1,
     )

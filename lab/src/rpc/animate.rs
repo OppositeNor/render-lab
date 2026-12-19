@@ -1,11 +1,11 @@
 //! Animations an agent starts (`values.animate`, `camera.animate`): values and cameras moved from where they
 //! are to where it asks over some seconds of the wall clock, a step on each poll of the hub (`Lab::tick`). A
-//! whole number, a flag, or a choice jumps at the end; a yaw turns the short way round. The user's own drag of
-//! the camera stops a camera animation.
+//! whole number, a flag, or a choice jumps at the end; a yaw turns the short way round. A camera another source
+//! moves (the user's drag, another agent's `camera.set`) is let go: the viewer says who moved what (`Moved`).
 
 use crate::camera::{FreeCamera, OrbitCamera};
 use crate::viewer::App;
-use crate::viewer::Source;
+use crate::viewer::{Moved, Source};
 use std::time::Instant;
 
 /// How an animation moves between its ends.
@@ -136,15 +136,21 @@ impl Channel {
 /// What an animation moves.
 pub enum Track {
     Values(Vec<Channel>),
-    /// The main and/or free camera between their ends, and each camera as the request found it or the last
-    /// step left it (one found elsewhere was moved by the user, and the animation lets go of it). The free camera
-    /// compared is the one placed by the user or a step (`App::free_camera_placed`), never a playing timeline's.
+    /// The main and/or free camera between their ends; a camera another source moves is let go (none).
     Camera {
         main: Option<(Pose, Pose)>,
         free: Option<(Pose, Pose)>,
-        left_main: OrbitCamera,
-        left_free: Option<FreeCamera>,
     },
+}
+
+impl Track {
+    /// Whether it still moves something.
+    fn moves(&self) -> bool {
+        match self {
+            Track::Values(channels) => !channels.is_empty(),
+            Track::Camera { main, free } => main.is_some() || free.is_some(),
+        }
+    }
 }
 
 /// One running animation.
@@ -170,8 +176,6 @@ pub struct Animations {
     running: Vec<Animation>,
     waited: std::collections::BTreeSet<u64>,
     ended: std::collections::BTreeMap<u64, &'static str>,
-    /// The viewer's count of timeline mode changes at the last tick or the last start (`toggles_seen`).
-    toggles: Option<u64>,
 }
 
 impl Animations {
@@ -219,20 +223,18 @@ impl Animations {
         track: Track,
     ) -> u64 {
         self.next += 1;
+        // A track this one takes the last of what it moved from was replaced; one already let go ends on its tick.
+        let mut replaced = Vec::new();
         for running in &mut self.running {
             if running.investigation != investigation || running.instance != instance {
                 continue;
             }
+            let moved = running.track.moves();
             match (&mut running.track, &track) {
                 (Track::Values(old), Track::Values(new)) => {
                     old.retain(|c| new.iter().all(|n| n.key != c.key));
                 }
-                (
-                    Track::Camera { main, free, .. },
-                    Track::Camera {
-                        main: m, free: f, ..
-                    },
-                ) => {
+                (Track::Camera { main, free }, Track::Camera { main: m, free: f }) => {
                     if m.is_some() {
                         *main = None;
                     }
@@ -242,7 +244,12 @@ impl Animations {
                 }
                 _ => {}
             }
+            if moved && !running.track.moves() {
+                replaced.push((running.id, "replaced"));
+            }
         }
+        self.running
+            .retain(|a| replaced.iter().all(|(id, _)| *id != a.id));
         self.running.push(Animation {
             id: self.next,
             investigation,
@@ -252,18 +259,6 @@ impl Animations {
             easing,
             track,
             interrupted: false,
-        });
-        // An animation left with nothing to move was replaced.
-        let mut replaced = Vec::new();
-        self.running.retain(|a| {
-            let moves = match &a.track {
-                Track::Values(channels) => !channels.is_empty(),
-                Track::Camera { main, free, .. } => main.is_some() || free.is_some(),
-            };
-            if !moves {
-                replaced.push((a.id, "replaced"));
-            }
-            moves
         });
         self.end(replaced);
         self.next
@@ -288,7 +283,8 @@ impl Animations {
 
     /// The timeline's playback took the shot on `investigation` and demonstration `instance`: their value tracks end
     /// interrupted, and their camera tracks let go of their main camera (the playback owns it), ending if their free
-    /// camera was all they had. An animation of another investigation or demonstration ends stopped instead.
+    /// camera was all they had (one that let go of both before ends moved at its step). An animation of another
+    /// investigation or demonstration ends stopped instead.
     pub fn playback_started(&mut self, investigation: &str, instance: u64) {
         let mut ended = Vec::new();
         self.running.retain_mut(|animation| {
@@ -302,6 +298,10 @@ impl Animations {
                     false
                 }
                 Track::Camera { main, free, .. } => {
+                    // Let go of both cameras already, it ends moved at its next step.
+                    if main.is_none() && free.is_none() {
+                        return true;
+                    }
                     if main.is_some() {
                         *main = None;
                         animation.interrupted = true;
@@ -317,117 +317,109 @@ impl Animations {
         self.end(ended);
     }
 
-    /// An animation starts after the viewer's `toggles`-th change of timeline mode. A change no tick has counted yet
-    /// resets the tracks already running now, before the new one joins them: the count now is the one the new
-    /// track's ends were taken at, and only a later change gives its free camera back to the shot.
-    pub fn toggles_at_start(&mut self, toggles: u64) {
-        self.toggles_seen(toggles);
+    /// What the viewer says moved since it was last asked (`App::take_moved`), on `investigation`'s demonstration
+    /// `instance`: playback started first (it takes the values and the main camera, as `playback_started`), then
+    /// every camera track lets go of a camera another source moved. Read before a start, so that moves made
+    /// before it do not end the new track.
+    pub fn observe(&mut self, moved: &Moved, investigation: &str, instance: u64) {
+        if moved.playback_started {
+            self.playback_started(investigation, instance);
+        }
+        self.let_go(moved);
     }
 
-    /// The viewer has changed timeline mode `toggles` times. A change since the last count gave the free camera
-    /// back to the shot (`Change::ToggleTimeline`), which is not the user's move: each camera track takes
-    /// what the change leaves (`App::PLACED_AFTER_TOGGLE`) as where it left the free camera, so a drag after the
-    /// change, before this tick, is still the user's.
-    fn toggles_seen(&mut self, toggles: u64) {
-        if self.toggles == Some(toggles) {
-            return;
-        }
-        self.toggles = Some(toggles);
+    /// Each camera track lets go of a camera a source other than itself moved.
+    fn let_go(&mut self, moved: &Moved) {
         for animation in &mut self.running {
-            if let Track::Camera { left_free, .. } = &mut animation.track {
-                *left_free = App::PLACED_AFTER_TOGGLE;
+            let own = Source::Animation(animation.id);
+            if let Track::Camera { main, free } = &mut animation.track {
+                if moved.main.iter().any(|source| *source != own) {
+                    *main = None;
+                }
+                if moved.free.iter().any(|source| *source != own) {
+                    *free = None;
+                }
             }
         }
     }
 
     /// Moves each animation of `investigation` and demonstration `instance` to where it is at `now` on `app`;
-    /// the others, and the finished, end.
+    /// the others, and the finished, end. What moved since the last tick is observed first, and what each
+    /// animation's steps moved before the next one steps (a later track lets go of a camera an earlier one moved).
     pub fn tick(&mut self, app: &mut App, investigation: &str, instance: u64, now: Instant) {
-        self.toggles_seen(app.timeline_toggles());
-        if app.timeline_playing() {
-            // Playback owns the values and the main camera from when it starts, whichever started it.
-            self.playback_started(investigation, instance);
-        }
+        self.observe(&app.take_moved(), investigation, instance);
         let mut ended = Vec::new();
-        self.running.retain_mut(|animation| {
-            if animation.investigation != investigation || animation.instance != instance {
-                ended.push((animation.id, "stopped"));
-                return false;
-            }
-            let elapsed = now
-                .saturating_duration_since(animation.started)
-                .as_secs_f32();
-            let t = if animation.seconds > 0.0 {
-                (elapsed / animation.seconds).min(1.0)
+        let mut index = 0;
+        while index < self.running.len() {
+            let animation = &mut self.running[index];
+            let id = animation.id;
+            let how = if animation.investigation != investigation || animation.instance != instance
+            {
+                Some("stopped")
             } else {
-                1.0
+                animation.step(app, now)
             };
-            let eased = animation.easing.at(t);
-            match &mut animation.track {
-                Track::Values(channels) => {
-                    for channel in channels.iter() {
-                        let value = if t >= 1.0 {
-                            channel.at(1.0)
-                        } else {
-                            channel.at(eased)
-                        };
-                        app.set_value(Source::Animation(animation.id), &channel.key, value);
-                    }
+            self.let_go(&app.take_moved());
+            match how {
+                Some(how) => {
+                    self.running.remove(index);
+                    ended.push((id, how));
                 }
-                Track::Camera {
-                    main,
-                    free,
-                    left_main,
-                    left_free,
-                } => {
-                    // A camera the user moved since the last step (or the request) is let go; only its own count.
-                    if app.model().shot().camera != *left_main {
-                        *main = None;
-                    }
-                    if app.free_camera_placed() != *left_free {
-                        *free = None;
-                    }
-                    if main.is_none() && free.is_none() {
-                        ended.push((
-                            animation.id,
-                            if animation.interrupted {
-                                "interrupted"
-                            } else {
-                                "moved"
-                            },
-                        ));
-                        return false;
-                    }
-                    if let Some((from, to)) = main {
-                        app.place_camera(
-                            Source::Animation(animation.id),
-                            from.toward(to, eased).onto_main(app.model().shot().camera),
-                        );
-                    }
-                    if let Some((from, to)) = free {
-                        let shown = app.free_camera_shown();
-                        app.place_free_camera(
-                            Source::Animation(animation.id),
-                            from.toward(to, eased).onto_free(shown),
-                        );
-                    }
-                    *left_main = app.model().shot().camera;
-                    *left_free = app.free_camera_placed();
+                None => index += 1,
+            }
+        }
+        self.end(ended);
+    }
+}
+
+impl Animation {
+    /// Moves this animation to where it is at `now` on `app`: how it ended, if it has (finished, or moved: the
+    /// cameras it moved were all let go; interrupted, when the playback took its main camera).
+    fn step(&mut self, app: &mut App, now: Instant) -> Option<&'static str> {
+        let elapsed = now.saturating_duration_since(self.started).as_secs_f32();
+        let t = if self.seconds > 0.0 {
+            (elapsed / self.seconds).min(1.0)
+        } else {
+            1.0
+        };
+        let eased = self.easing.at(t);
+        let source = Source::Animation(self.id);
+        let ended = if self.interrupted {
+            "interrupted"
+        } else {
+            "finished"
+        };
+        match &mut self.track {
+            Track::Values(channels) => {
+                for channel in channels.iter() {
+                    let value = if t >= 1.0 {
+                        channel.at(1.0)
+                    } else {
+                        channel.at(eased)
+                    };
+                    app.set_value(source.clone(), &channel.key, value);
                 }
             }
-            if t >= 1.0 {
-                ended.push((
-                    animation.id,
-                    if animation.interrupted {
+            Track::Camera { main, free } => {
+                // Both cameras let go (moved by another source, or the main one taken by the playback): it ends.
+                if main.is_none() && free.is_none() {
+                    return Some(if self.interrupted {
                         "interrupted"
                     } else {
-                        "finished"
-                    },
-                ));
+                        "moved"
+                    });
+                }
+                if let Some((from, to)) = main {
+                    let camera = from.toward(to, eased).onto_main(app.model().shot().camera);
+                    app.place_camera(source.clone(), camera);
+                }
+                if let Some((from, to)) = free {
+                    let shown = app.free_camera_shown();
+                    app.place_free_camera(source, from.toward(to, eased).onto_free(shown));
+                }
             }
-            t < 1.0
-        });
-        self.end(ended);
+        }
+        (t >= 1.0).then_some(ended)
     }
 }
 
@@ -572,8 +564,6 @@ mod tests {
                     Pose::of_main(&OrbitCamera::default()),
                 )),
                 free: None,
-                left_main: OrbitCamera::default(),
-                left_free: None,
             },
         );
         animations.wait_for(main);
@@ -588,8 +578,6 @@ mod tests {
                     Pose::of_free(&FreeCamera::default()),
                     Pose::of_free(&FreeCamera::default()),
                 )),
-                left_main: OrbitCamera::default(),
-                left_free: None,
             },
         );
         animations.wait_for(free);
@@ -639,8 +627,6 @@ mod tests {
                     Pose::of_free(&FreeCamera::default()),
                     Pose::of_free(&FreeCamera::default()),
                 )),
-                left_main: OrbitCamera::default(),
-                left_free: None,
             },
         );
         animations.wait_for(both);
@@ -676,92 +662,159 @@ mod tests {
         assert_eq!(channel.at(1.0), b);
     }
 
+    /// A camera track moving `main` and/or `free`, from and to the default poses.
+    fn camera_track(main: bool, free: bool) -> Track {
+        Track::Camera {
+            main: main.then(|| {
+                let pose = Pose::of_main(&OrbitCamera::default());
+                (pose, pose)
+            }),
+            free: free.then(|| {
+                let pose = Pose::of_free(&FreeCamera::default());
+                (pose, pose)
+            }),
+        }
+    }
+
     #[test]
-    fn a_first_animation_takes_the_mode_it_starts_in() {
+    fn a_camera_another_source_moved_is_let_go_and_its_own_steps_are_not() {
         let mut animations = Animations::default();
-        // An earlier animation ended after one change of mode; this one starts after a second.
-        animations.toggles_seen(1);
-        animations.toggles_at_start(2);
-        let placed = FreeCamera::default();
+        let both = animations.start(
+            "p/a".into(),
+            1,
+            1.0,
+            Easing::Linear,
+            camera_track(true, true),
+        );
+        // Its own steps moved both cameras: it keeps them.
+        let own = Moved {
+            main: vec![Source::Animation(both)],
+            free: vec![Source::Animation(both)],
+            playback_started: false,
+        };
+        animations.observe(&own, "p/a", 1);
+        assert!(matches!(
+            animations.running[0].track,
+            Track::Camera {
+                main: Some(_),
+                free: Some(_)
+            }
+        ));
+        // The user moved the main camera: only that one is let go.
+        let user = Moved {
+            main: vec![Source::User],
+            ..Moved::default()
+        };
+        animations.observe(&user, "p/a", 1);
+        assert!(matches!(
+            animations.running[0].track,
+            Track::Camera {
+                main: None,
+                free: Some(_)
+            }
+        ));
+        // An agent's `camera.set` of the free one lets go of the last.
+        let agent = Moved {
+            free: vec![Source::Agent(Some("probe".into()))],
+            ..Moved::default()
+        };
+        animations.observe(&agent, "p/a", 1);
+        assert!(matches!(
+            animations.running[0].track,
+            Track::Camera {
+                main: None,
+                free: None
+            }
+        ));
+    }
+
+    #[test]
+    fn playback_seen_before_a_move_interrupts_the_track() {
+        let mut animations = Animations::default();
+        let both = animations.start(
+            "p/a".into(),
+            1,
+            1.0,
+            Easing::Linear,
+            camera_track(true, true),
+        );
+        animations.wait_for(both);
+        let values = animations.start(
+            "p/a".into(),
+            1,
+            1.0,
+            Easing::Linear,
+            Track::Values(vec![Channel {
+                key: "x".into(),
+                from: 0.0,
+                to: 1.0,
+                snaps: false,
+            }]),
+        );
+        animations.wait_for(values);
+        // The user moved the main camera and the playback started since the last look: the playback took it.
+        let moved = Moved {
+            main: vec![Source::User],
+            free: Vec::new(),
+            playback_started: true,
+        };
+        animations.observe(&moved, "p/a", 1);
+        assert_eq!(animations.outcome(values), Some("interrupted"));
+        assert!(animations.running[0].interrupted);
+    }
+
+    #[test]
+    fn moves_before_a_start_are_read_before_it() {
+        let mut animations = Animations::default();
+        let first = animations.start(
+            "p/a".into(),
+            1,
+            1.0,
+            Easing::Linear,
+            camera_track(false, true),
+        );
+        // The user's move before the second start ends the first one's hold, not the second's.
+        let moved = Moved {
+            free: vec![Source::User],
+            ..Moved::default()
+        };
+        animations.observe(&moved, "p/a", 1);
         animations.start(
             "p/a".into(),
             1,
             1.0,
             Easing::Linear,
-            Track::Camera {
-                main: None,
-                free: Some((Pose::of_free(&placed), Pose::of_free(&placed))),
-                left_main: OrbitCamera::default(),
-                left_free: Some(placed),
-            },
+            camera_track(true, false),
         );
-        // The user's drag before the first tick is still theirs: the same count does not reset the track.
-        animations.toggles_seen(2);
-        let Track::Camera { left_free, .. } = &animations.running[0].track else {
-            panic!("a camera track");
-        };
-        assert_eq!(*left_free, Some(placed));
+        let track = |index: usize| &animations.running[index].track;
+        assert!(matches!(track(0), Track::Camera { free: None, .. }));
+        assert!(matches!(track(1), Track::Camera { main: Some(_), .. }));
+        assert!(animations.cancel(first));
     }
 
     #[test]
-    fn entering_timeline_mode_is_not_a_move_of_the_free_camera() {
+    fn a_track_let_go_before_the_playback_ends_moved_not_interrupted() {
         let mut animations = Animations::default();
-        let placed = FreeCamera {
-            yaw: 30.0,
-            ..FreeCamera::default()
-        };
-        animations.toggles_seen(0);
-        let free = animations.start(
+        let id = animations.start(
             "p/a".into(),
             1,
             1.0,
             Easing::Linear,
-            Track::Camera {
-                main: None,
-                free: Some((Pose::of_free(&placed), Pose::of_free(&placed))),
-                left_main: OrbitCamera::default(),
-                left_free: Some(placed),
-            },
+            camera_track(false, true),
         );
-        // A change of mode clears the placed free camera: the track takes that as where it left it, whatever the
-        // user placed after the change (for `tick` to see as their move).
-        animations.toggles_seen(1);
-        let left = |animations: &Animations| match &animations.running[0].track {
-            Track::Camera { left_free, .. } => *left_free,
-            Track::Values(_) => panic!("a camera track"),
+        animations.wait_for(id);
+        // The user moved its free camera, then the playback started: it let go of everything before.
+        let moved = Moved {
+            free: vec![Source::User],
+            ..Moved::default()
         };
-        assert_eq!(left(&animations), App::PLACED_AFTER_TOGGLE);
-        // Entering and leaving between ticks counts as a change too.
-        animations.toggles_seen(3);
-        assert_eq!(left(&animations), App::PLACED_AFTER_TOGGLE);
-        assert!(animations.cancel(free));
-    }
-
-    #[test]
-    fn a_change_before_a_new_animation_resets_only_the_ones_already_running() {
-        let mut animations = Animations::default();
-        let placed = FreeCamera {
-            yaw: 30.0,
-            ..FreeCamera::default()
+        animations.observe(&moved, "p/a", 1);
+        let playback = Moved {
+            playback_started: true,
+            ..Moved::default()
         };
-        let orbit = OrbitCamera::default();
-        let track = |main: bool| Track::Camera {
-            main: main.then(|| (Pose::of_main(&orbit), Pose::of_main(&orbit))),
-            free: Some((Pose::of_free(&placed), Pose::of_free(&placed))),
-            left_main: orbit,
-            left_free: Some(placed),
-        };
-        // The first moves both cameras; the second, started after a change of mode no tick has counted, the free one.
-        animations.toggles_at_start(0);
-        animations.start("p/a".into(), 1, 1.0, Easing::Linear, track(true));
-        animations.toggles_at_start(1);
-        animations.start("p/a".into(), 1, 1.0, Easing::Linear, track(false));
-        animations.toggles_seen(1);
-        let left = |index: usize| match &animations.running[index].track {
-            Track::Camera { left_free, .. } => *left_free,
-            Track::Values(_) => panic!("a camera track"),
-        };
-        assert_eq!(left(0), App::PLACED_AFTER_TOGGLE);
-        assert_eq!(left(1), Some(placed));
+        animations.observe(&playback, "p/a", 1);
+        assert_eq!(animations.outcome(id), None);
+        assert!(!animations.running[0].interrupted);
     }
 }

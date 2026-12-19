@@ -15,6 +15,9 @@ pub(super) trait Viewer: Host {
     fn take_feature_actions(&mut self) -> Vec<Change>;
     /// The tab the viewer opened on.
     fn opened(&self) -> Option<DockTab>;
+    /// The features ran with the viewer as their host, the main camera `before` them: one that wrote it directly
+    /// (`Host::state_mut`) moved it.
+    fn features_ran(&mut self, before: crate::camera::OrbitCamera);
 }
 
 /// Send `msg` through `update`, then run what it left for the features, in order; the outcome lists the
@@ -85,9 +88,11 @@ pub(super) fn with_features<V: Viewer>(
     viewer: &mut V,
     f: impl FnOnce(&mut Features, &mut dyn Host),
 ) {
+    let camera = viewer.state().camera;
     let mut features = std::mem::take(viewer.features_mut());
     f(&mut features, viewer);
     *viewer.features_mut() = features;
+    viewer.features_ran(camera);
     for action in viewer.take_feature_actions() {
         let _ = send(viewer, Msg::user(action));
     }
