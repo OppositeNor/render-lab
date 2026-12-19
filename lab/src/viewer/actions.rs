@@ -94,6 +94,24 @@ impl App {
                 }
             }
             Effect::Skipped(seconds) => self.clock.skipped(seconds, Instant::now()),
+            Effect::SaveLayout(layout) => self.save_layout(layout),
+            Effect::Exit(how) => {
+                self.exit = how;
+                self.leaving = true;
+            }
+        }
+    }
+
+    /// Write `layout` to the settings file, the other settings as it has them; a popup says so if it fails.
+    fn save_layout(&mut self, layout: crate::config::ViewerLayout) {
+        let Some(path) = self.options.settings.clone() else {
+            return;
+        };
+        if let Err(e) = crate::config::Config::save_layout(&path, layout) {
+            self.popups.push(
+                Popup::new(crate::i18n::tr("ui-layout_not_saved"), format!("{e:#}"))
+                    .closing_after(8.0),
+            );
         }
     }
 }
@@ -106,10 +124,6 @@ impl follow_ups::Viewer for App {
             timeline,
             renderer,
             inspecting,
-            exit,
-            leaving,
-            popups,
-            options,
             features,
             input,
             ..
@@ -119,10 +133,6 @@ impl follow_ups::Viewer for App {
             renderer: renderer.as_mut(),
             inspecting: inspecting.as_deref(),
             timeline_now,
-            exit,
-            leaving,
-            popups,
-            options,
             features,
         };
         let selects = matches!(msg.change, Change::Select(_));

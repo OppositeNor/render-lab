@@ -3,13 +3,12 @@
 
 use super::Model;
 use crate::animation::Intro;
-use crate::popup::Popups;
 use crate::renderer::Renderer;
 use crate::shot::{DemoId, ShotState, Timeline};
 use crate::view::ViewId;
+use crate::viewer::ViewerExit;
 use crate::viewer::effect::Effect;
 use crate::viewer::msg::{After, CameraTarget, Change, Changed, Msg, Outcome, Refusal};
-use crate::viewer::{ViewerExit, ViewerOptions};
 
 mod layout;
 mod playback;
@@ -26,10 +25,6 @@ pub(crate) struct UpdateCtx<'a> {
     pub inspecting: Option<&'a str>,
     /// The frame the playing timeline's clock reads now (from its anchor, which the viewer keeps).
     pub timeline_now: u64,
-    pub exit: &'a mut ViewerExit,
-    pub leaving: &'a mut bool,
-    pub popups: &'a mut Popups,
-    pub options: &'a ViewerOptions,
     pub features: &'a crate::feature::Features,
 }
 
@@ -320,8 +315,7 @@ impl Updater<'_, '_> {
             }
             Change::Home => {
                 self.stop_audio();
-                *self.cx.exit = ViewerExit::Back;
-                *self.cx.leaving = true;
+                self.effects.push(Effect::Exit(ViewerExit::Back));
             }
             Change::Window(id, change) => self.change_window(id, change),
             Change::ToggleHelp => self.m.help = !self.m.help,

@@ -2,10 +2,10 @@
 //! written to the settings.
 
 use super::Updater;
-use crate::popup::Popup;
 use crate::ui::windows::{Preset, WindowId};
 use crate::ui::{DockTab, WindowChange};
 use crate::viewer::Change;
+use crate::viewer::effect::Effect;
 
 impl Updater<'_, '_> {
     /// `SaveLayout`, `ResetLayout`, and `LayoutPreset`.
@@ -115,8 +115,7 @@ impl Updater<'_, '_> {
         }
     }
 
-    /// Write the windows' places to the settings file, the other settings as it has them; docked sizes as
-    /// the layout kept them (within the window).
+    /// The windows' places kept as drawn (docked sizes within the window), then written to the settings file.
     fn save_layout(&mut self) {
         if let Some(r) = self.cx.renderer.as_deref() {
             let l = r.frame_layout();
@@ -138,14 +137,6 @@ impl Updater<'_, '_> {
                 place.float = place.float.map(f32::round);
             }
         }
-        let Some(path) = self.cx.options.settings.clone() else {
-            return;
-        };
-        if let Err(e) = crate::config::Config::save_layout(&path, self.m.layout) {
-            self.cx.popups.push(
-                Popup::new(crate::i18n::tr("ui-layout_not_saved"), format!("{e:#}"))
-                    .closing_after(8.0),
-            );
-        }
+        self.effects.push(Effect::SaveLayout(self.m.layout));
     }
 }
