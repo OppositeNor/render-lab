@@ -475,6 +475,28 @@ impl App {
         }
     }
 
+    /// The inspector's image of `key` (`<node>.<resource>`, checked): the shot on screen drawn once more on the
+    /// main view with the inspection added (`Renderer::render_inspect`), read back. Neither the model nor the
+    /// window's frame changes; the view's history takes the render. None without a scene, or where the frame shows
+    /// none.
+    pub(super) fn inspection(&mut self, key: String) -> Option<(Vec<u8>, [u32; 2])> {
+        let mut state = self.model.with_intro(self.render_state());
+        crate::feature::graph::inspect(&mut state, Some(key));
+        let shown = self.beat_shown();
+        let time = self.clock();
+        let renderer = self.renderer.as_mut()?;
+        let drawn = renderer.render_inspect(
+            crate::renderer::SceneShown {
+                state: &state,
+                scene_type: shown.kind,
+                diagram: shown.diagram.as_ref().map(OwnedDiagram::borrowed),
+                math: shown.math.as_deref(),
+            },
+            time,
+        );
+        drawn.then(|| renderer.read_inspection(crate::feature::graph::INSPECTOR))?
+    }
+
     /// Renders the frame (into `readback` too, if given) and presents it; headless (no window), the rendered
     /// frame is the one shown.
     pub(super) fn redraw(&mut self, readback: Option<&wgpu::Buffer>) -> Result<()> {

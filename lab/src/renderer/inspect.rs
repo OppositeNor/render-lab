@@ -535,6 +535,55 @@ impl Renderer {
             .collect()
     }
 
+    /// The main view's scene drawn once more, for the graph images `shown`'s state shows (a read's inspection), at
+    /// the last frame's viewport size and at `time`: its data selected, its program planned and its stillness
+    /// counted with history, as the window's next frame would, but no layout, chrome, other view, fetch, or frame
+    /// composited. The window's geometry (`last_layout`, its views) and frame are left as they were; its history
+    /// takes this frame, and the inspection's texture stays until the next frame lets it go. False, drawing
+    /// nothing, where a frame would not render the scene (a 2D beat without lit boxes or math, a paused math scene).
+    pub fn render_inspect(&mut self, shown: SceneShown, time: f32) -> bool {
+        let boxes = one_frame::lit_boxes(shown);
+        if one_frame::scene_paused(shown) || !one_frame::renders_scene(shown, &boxes) {
+            return false;
+        }
+        let state = shown.state;
+        let layout = self.last_layout;
+        let viewport_size = layout.render_size_px();
+        self.enter(ViewId::MAIN);
+        self.view_scene(investigation::current().scene(state));
+        self.fetches.collect(&self.gpu.device, false);
+        self.targets_at(viewport_size);
+        // A split scene area draws the main view from its own pane's state (`Investigation::panes`).
+        let pane = investigation::current().panes(state).pop();
+        let scene_state = pane.as_ref().map_or(state, |m| &m.state);
+        self.select_data(scene_state, false);
+        self.plan_program(scene_state, true, viewport_size);
+        let size = [viewport_size[0] as f32, viewport_size[1] as f32];
+        let mut content =
+            crate::shader_data::build_frame(scene_state, &self.statics, size, layout.scale, time);
+        self.hold_still(&mut content, viewport_size, true);
+        self.upload(&content);
+        self.upload_draws(&content);
+        self.prepare_views(state);
+        self.prepare_inspections(state, &boxes);
+        let mut encoder = self
+            .gpu
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("inspect"),
+            });
+        // Timed as the main view, which is what lets the inspector capture after its node.
+        self.encode_scene(&mut encoder, &content, true);
+        if let Some(t) = self.timing.as_mut() {
+            t.resolve(&mut encoder);
+        }
+        self.gpu.queue.submit([encoder.finish()]);
+        if let Some(t) = self.timing.as_mut() {
+            t.submitted(&self.gpu.device);
+        }
+        true
+    }
+
     /// A graph image's texture read back (RGBA8, its size).
     pub fn read_inspection(&self, name: &str) -> Option<(Vec<u8>, [u32; 2])> {
         let x = self.inspections.get(name)?;

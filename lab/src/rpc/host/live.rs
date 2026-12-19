@@ -465,20 +465,15 @@ impl Host for Live<'_> {
 
     fn read(&mut self, request: ReadRequest) -> Result<Reply, RpcError> {
         let app = self.loaded().map_err(session_error)?;
-        // What is not the frame is read now: an inspector's two renders inside the poll, or an image.
+        // What is not the frame is read now: an inspector's render inside the poll, or an image.
         let investigation = crate::investigation::current();
         let now = match &request.target {
-            Target::Inspect { node, resource } => Some(session::inspect_image(
-                app,
-                None,
-                investigation,
-                node,
-                resource,
-            )),
+            Target::Inspect { node, resource } => {
+                Some(session::inspect_image(app, investigation, node, resource))
+            }
             Target::Resource(resource) => Some(
-                session::last_writer(investigation, resource).and_then(|node| {
-                    session::inspect_image(app, None, investigation, &node, resource)
-                }),
+                session::last_writer(investigation, resource)
+                    .and_then(|node| session::inspect_image(app, investigation, &node, resource)),
             ),
             Target::Image(key) => Some(session::published_image(app, investigation, key)),
             Target::Frame | Target::Viewport | Target::View(_) => None,

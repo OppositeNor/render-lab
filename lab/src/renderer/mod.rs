@@ -24,6 +24,7 @@ pub use crate::readback::{padded_row_bytes, read_buffer, readback_buffer, unpad_
 mod encode;
 mod inspect;
 mod one_frame;
+pub use one_frame::SceneShown;
 mod reads;
 mod shading;
 mod targets;
