@@ -9,14 +9,6 @@ use crate::viewer::drift;
 use crate::viewer::effect::Effect;
 use crate::viewer::msg::After;
 use std::sync::atomic::Ordering;
-use std::time::Instant;
-
-/// The playing timeline's frame at `now`, from the wall clock since its anchor (`anchor`: the instant it was, or
-/// will be, at a frame), at `fps` frames a second times `speed`.
-pub(crate) fn anchored_frame(anchor: (Instant, u64), fps: f64, speed: f32, now: Instant) -> u64 {
-    let (at, from) = anchor;
-    from + (now.saturating_duration_since(at).as_secs_f64() * fps * speed as f64) as u64
-}
 
 impl Updater<'_, '_> {
     /// The first half of a change of demonstration: a new instance, its defaults. The features see the change

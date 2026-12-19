@@ -76,8 +76,7 @@ impl App {
             let size = self.surface.as_ref().unwrap().window.inner_size();
             self.configure(size);
             let now = Instant::now();
-            self.last_tick = now;
-            self.timeline_anchor = (now, self.model.timeline_frame());
+            self.clock.start(now, self.model.timeline_frame());
             if let Some((_, started)) = self.intro.as_mut() {
                 *started = now;
             }

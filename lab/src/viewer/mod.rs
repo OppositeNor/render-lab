@@ -66,11 +66,11 @@ mod headless;
 mod input;
 mod model;
 mod msg;
-mod playback;
 mod remote;
 /// The offscreen viewer the RPC session drives.
 pub mod session;
 mod snapshot;
+use control::clock::ClockController;
 use control::input::InputController;
 use effect::Effect;
 use frame::*;
@@ -80,10 +80,6 @@ pub(crate) use model::{Edit, refuse_while_playing};
 pub use msg::{CameraTarget, Change, GestureId};
 pub(crate) use msg::{Msg, Refusal, Source};
 pub use snapshot::*;
-
-/// How long FFplay takes from starting to sounding (measured on this lab's
-/// machine: 0.11–0.17 s of overhead for one second of audio, start and end together).
-const AUDIO_START_DELAY: std::time::Duration = std::time::Duration::from_millis(100);
 
 /// How far Left and Right skip on a timeline, and how long the viewport says so.
 const SKIP_SECONDS: i64 = 10;
@@ -172,12 +168,8 @@ pub struct App {
     pending: Option<Pending>,
     /// The loaded timeline: content, set once when the viewer opens (the model's `TimelineFacts` are its).
     timeline: Option<Timeline>,
-    /// While the timeline plays: the instant it was (or will be) at a frame.
-    /// Its position is read from the wall clock against this anchor, so a slow
-    /// or skipped redraw drops frames instead of falling behind the narration.
-    timeline_anchor: (Instant, u64),
-    /// The last skip: the seconds skipped by presses in a row, and when the last one was.
-    skip: Option<(i64, Instant)>,
+    /// The wall clock: the frame's step, the playing timeline's anchor, the skip notice, the frame times.
+    clock: ClockController,
     /// The last live reload of the shaders: what it says, whether it failed,
     /// and when (a success shows for a few seconds, a failure until fixed).
     shader_reload: Option<(String, bool, Instant)>,
@@ -196,11 +188,6 @@ pub struct App {
     bar_sections: Vec<crate::ui::BarSection>,
     /// The bar's hover preview drawn last frame (for the autotest).
     pub bar_hover: Option<String>,
-    last_tick: Instant,
-    /// The seconds every frame advances the clocks by, instead of the wall clock's (offscreen snapshots,
-    /// `snapshot::offscreen_app`), so a snapshot draws the same frame on every run; the frame-time readout
-    /// still measures the wall clock.
-    fixed_dt: Option<f32>,
     frames: u64,
     /// The frames shown: presented to the window (or, without one, drawn as it would be). The inspector's
     /// renders count in `frames`, not here.
@@ -209,9 +196,6 @@ pub struct App {
     /// shows it too, for that render alone.
     inspecting: Option<String>,
     autotest: Option<Box<dyn ViewerTest>>,
-    /// A playing timeline moves on one frame per render, not by the wall clock (the autotest's, and a
-    /// snapshot's that plays it, `snapshot_played`).
-    frame_by_frame: bool,
     /// Measure the frame's GPU time per pass even when no panel asks for it (the RPC session's `perf`).
     measure_timing: bool,
     /// Whether the viewer watches the checkout's shaders and reloads them by itself (the desktop's): an RPC
@@ -233,8 +217,6 @@ pub struct App {
     feature_actions: Vec<Change>,
     /// Opened on a tab (`ViewerOptions::tab`): its feature is told so once the scene can set up a view.
     tab_opening: bool,
-    /// Recent frame times in milliseconds (the Experiments tab's readout).
-    frame_times: std::collections::VecDeque<f64>,
     /// The window's cursor as last set (egui's request, src/renderer/ `cursor`).
     cursor_icon: egui::CursorIcon,
 }
@@ -262,6 +244,9 @@ impl App {
         let camera = state.camera;
         let scene = investigation::current().demo_scene(state.demo);
         let tab_opening = options.tab.is_some();
+        // The autotest moves a playing timeline on one frame per redraw.
+        let mut clock = ClockController::new(Instant::now(), start_frame);
+        clock.set_frame_by_frame(autotest.is_some());
         let model = Model::new(
             model::Opening {
                 shot: state,
@@ -283,8 +268,7 @@ impl App {
             bar_sections: timeline.as_ref().map(bar_sections).unwrap_or_default(),
             bar_hover: None,
             timeline,
-            timeline_anchor: (Instant::now(), start_frame),
-            skip: None,
+            clock,
             shader_reload: None,
             audio,
             input: InputController::default(),
@@ -293,13 +277,10 @@ impl App {
             last_content: None,
             last_main_content: None,
             last_insets: Vec::new(),
-            last_tick: Instant::now(),
-            fixed_dt: None,
             frames: 0,
             presented: 0,
             inspecting: None,
             autotest,
-            frame_by_frame: false,
             measure_timing: false,
             auto_reload: true,
             exit: ViewerExit::Closed,
@@ -317,7 +298,6 @@ impl App {
             features: crate::feature::Features::new(investigation::current()),
             feature_actions: Vec::new(),
             tab_opening,
-            frame_times: std::collections::VecDeque::new(),
             cursor_icon: egui::CursorIcon::Default,
         })
     }

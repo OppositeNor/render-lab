@@ -15,8 +15,6 @@ use std::time::Instant;
 mod layout;
 mod playback;
 
-pub(crate) use playback::anchored_frame;
-
 /// The parts of the viewer besides the model that `update` reads or writes: the loaded timeline, the renderer (a
 /// demonstration's defaults, the frame's layout), the clock's reading, the intro, how the viewer is left.
 ///

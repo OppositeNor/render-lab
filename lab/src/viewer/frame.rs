@@ -121,10 +121,8 @@ impl App {
     /// renderer's target (and `readback`), applying what its controls did.
     pub(super) fn render(&mut self, readback: Option<&wgpu::Buffer>) -> Result<()> {
         let now = Instant::now();
-        // The frame time is measured whole; the clocks advance by it (at most 0.1 s), or by a snapshot's fixed step.
-        let elapsed = (now - self.last_tick).as_secs_f32();
-        let dt = self.fixed_dt.unwrap_or(elapsed.min(0.1));
-        self.last_tick = now;
+        // The frame's step: the wall clock's since the last (at most 0.1 s), or a snapshot's fixed step.
+        let dt = self.clock.frame(now);
         self.fly_step(dt);
         self.reload_shaders(now);
         self.advance(now, dt);
@@ -148,10 +146,6 @@ impl App {
                     .map(|c| c.text.clone())
             });
         let mut chrome = self.chrome(now, caption);
-        self.frame_times.push_back(elapsed as f64 * 1000.0);
-        if self.frame_times.len() > 120 {
-            self.frame_times.pop_front();
-        }
         self.ask_features(&mut chrome, &state);
         // The frame a screenshot is taken of shows no popup.
         chrome.popups.hidden = self.screenshot;
@@ -270,15 +264,23 @@ impl App {
         }
     }
 
-    /// The clock moved on by `dt`: a playing timeline's frame (the wall clock since its anchor, so the
-    /// narration stays in step; the autotest advances one frame per redraw), or the demonstration's time.
+    /// The clock moved on by `dt`: its messages (a playing timeline's frame, the demonstration's time) sent.
     fn advance(&mut self, now: Instant, dt: f32) {
-        let to = if self.autotest.is_some() || self.frame_by_frame {
-            self.model.timeline_frame() + 1
-        } else {
-            self.anchored_frame(now)
-        };
-        let _ = self.send(Msg::new(Source::Clock, Change::Advance { to, dt }));
+        let fps = self.timeline_fps();
+        for msg in self.clock.messages(&self.model, fps, now, dt) {
+            let _ = self.send(msg);
+        }
+    }
+
+    /// The loaded timeline's frames a second (30 without one).
+    pub(super) fn timeline_fps(&self) -> f64 {
+        self.timeline.as_ref().map_or(30.0, |t| t.fps as f64)
+    }
+
+    /// The playing timeline's frame at `now`, from the wall clock since its anchor.
+    pub(super) fn anchored_frame(&self, now: Instant) -> u64 {
+        self.clock
+            .anchored_frame(self.timeline_fps(), self.model.speed(), now)
     }
 
     /// The viewer's chrome for this frame: the timeline's place and its chapters, the caption on screen, the
@@ -306,12 +308,9 @@ impl App {
             hover: None,
             caption,
             skip: self
-                .skip
-                .filter(|_| self.model.timeline_mode())
-                .and_then(|(s, at)| {
-                    let left = 1.0 - (now - at).as_secs_f32() / SKIP_NOTICE.as_secs_f32();
-                    (left > 0.0).then(|| (s, (left * 3.0).min(1.0)))
-                }),
+                .clock
+                .skip_notice(now)
+                .filter(|_| self.model.timeline_mode()),
             status: self.status(),
             tab: self.model.tab(),
             actions: Default::default(),
@@ -355,7 +354,7 @@ impl App {
         let Some(renderer) = self.renderer.as_mut() else {
             return;
         };
-        let times: Vec<f64> = self.frame_times.iter().copied().collect();
+        let times: Vec<f64> = self.clock.frame_times().collect();
         let (mean, _, p95) = crate::metrics::summary(&times);
         // What the features ask of the frame (src/feature/): the experiment's reference drawn with the live
         // state, and timings while its tab is in use; then what they read of the renderer.
