@@ -195,10 +195,11 @@ pub(crate) enum Refusal {
     Ignored,
 }
 
-/// What `update` did, besides the model: the features' hooks it could not run itself (they need the viewer as
-/// their host), which `App::send` runs after it, in order.
+/// What `update` did, besides the model: the I/O it asks for (run first, in order), and the features' hooks it
+/// could not run itself (they need the viewer as their host), which `App::send` runs after it, in order.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Outcome {
+    pub effects: Vec<super::effect::Effect>,
     pub after: Vec<After>,
 }
 

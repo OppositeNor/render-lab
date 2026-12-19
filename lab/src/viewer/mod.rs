@@ -58,6 +58,7 @@ use winit::window::{Window, WindowId};
 
 mod actions;
 mod control;
+mod effect;
 mod events;
 mod follow_ups;
 mod frame;
@@ -71,6 +72,7 @@ mod remote;
 pub mod session;
 mod snapshot;
 use control::input::InputController;
+use effect::Effect;
 use frame::*;
 pub use headless::run_headless;
 pub use model::Model;

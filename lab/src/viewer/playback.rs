@@ -1,5 +1,5 @@
-//! The viewer's clock and narration as the rest of the viewer reads them; what changes them is `update`'s
-//! (src/viewer/model/update/playback.rs).
+//! The viewer's clock and narration as the rest of the viewer reads them; `update` asks for their changes as
+//! effects (src/viewer/effect.rs), which the viewer runs (src/viewer/actions.rs).
 
 use super::*;
 

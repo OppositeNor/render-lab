@@ -7,6 +7,7 @@ use crate::popup::Popups;
 use crate::renderer::Renderer;
 use crate::shot::{DemoId, ShotState, Timeline};
 use crate::view::ViewId;
+use crate::viewer::effect::Effect;
 use crate::viewer::msg::{After, CameraTarget, Change, Msg, Outcome, Refusal};
 use crate::viewer::{ViewerExit, ViewerOptions};
 use std::time::Instant;
@@ -17,7 +18,7 @@ mod playback;
 pub(crate) use playback::anchored_frame;
 
 /// The parts of the viewer besides the model that `update` reads or writes: the loaded timeline, the renderer (a
-/// demonstration's defaults, the frame's layout), the narration, the clock, the intro, how the viewer is left.
+/// demonstration's defaults, the frame's layout), the clock's reading, the intro, how the viewer is left.
 ///
 /// A temporary bridge while the viewer becomes model, controllers, and views (#62): each later stage moves a part
 /// out of it (the input's, the clock's), and effects replace the rest, until it is gone.
@@ -26,9 +27,8 @@ pub(crate) struct UpdateCtx<'a> {
     pub renderer: Option<&'a mut Renderer>,
     /// The inspector key a read draws in this render (the rendered state shows it).
     pub inspecting: Option<&'a str>,
-    pub audio: Option<&'a mut crate::audio::AudioPlayer>,
-    pub timeline_anchor: &'a mut (Instant, u64),
-    pub skip: &'a mut Option<(i64, Instant)>,
+    /// The frame the playing timeline's clock reads now (from its anchor, which the viewer keeps).
+    pub timeline_now: u64,
     pub intro: &'a mut Option<(IntroMove, Instant)>,
     pub exit: &'a mut ViewerExit,
     pub leaving: &'a mut bool,
@@ -48,10 +48,14 @@ pub(crate) fn update(
     let mut up = Updater {
         m: model,
         cx,
+        effects: Vec::new(),
         after: Vec::new(),
     };
     up.apply(msg.change);
-    Ok(Outcome { after: up.after })
+    Ok(Outcome {
+        effects: up.effects,
+        after: up.after,
+    })
 }
 
 /// Whether `update` would refuse `change`, and why: the same rules, without applying it. The timeline playing
@@ -164,10 +168,11 @@ fn over_camera(
         .map(|(_, name, camera)| (*name, *camera))
 }
 
-/// One `update`: the model, the viewer's other parts, and the follow-ups collected so far.
+/// One `update`: the model, the viewer's other parts, and the effects and follow-ups collected so far.
 struct Updater<'u, 'a> {
     m: &'u mut Model,
     cx: &'u mut UpdateCtx<'a>,
+    effects: Vec<Effect>,
     after: Vec<After>,
 }
 
@@ -318,9 +323,7 @@ impl Updater<'_, '_> {
             }
             Change::SetNarration(volume, finished) => {
                 self.m.narration = volume;
-                if let Some(a) = self.cx.audio.as_deref_mut() {
-                    a.set_gain(volume.gain());
-                }
+                self.effects.push(Effect::SetGain(volume.gain()));
                 // FFplay takes a volume when it starts: a playing narration restarts where it is.
                 if finished && self.m.timeline_playing() {
                     self.start_audio();
@@ -378,9 +381,7 @@ impl Updater<'_, '_> {
         // Playing, the timeline goes on from where it is at the new speed, the narration with it.
         if self.m.timeline_playing() {
             let total = self.cx.timeline.map_or(0, |t| t.total_frames);
-            self.m.timeline_frame = self
-                .anchored_frame(Instant::now())
-                .min(total.saturating_sub(1));
+            self.m.timeline_frame = self.cx.timeline_now.min(total.saturating_sub(1));
             self.m.speed = speed;
             self.start_audio();
         } else {

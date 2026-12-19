@@ -64,16 +64,53 @@ impl App {
     }
 }
 
+impl App {
+    /// Do what a change asked beyond the model: the narration's player, and the clock's anchor and notices.
+    fn run_effect(&mut self, effect: &Effect) {
+        match *effect {
+            Effect::RestartAudio { frame, speed } => {
+                let fps = self.timeline.as_ref().map_or(30.0, |t| t.fps as f64);
+                let started = self.audio.as_mut().is_some_and(|a| {
+                    a.set_speed(speed);
+                    a.play_from(frame as f64 / fps)
+                });
+                let delay = if started {
+                    // FFplay takes about a tenth of a second to start sounding: the picture holds the frame.
+                    AUDIO_START_DELAY
+                } else {
+                    std::time::Duration::ZERO
+                };
+                self.timeline_anchor = (Instant::now() + delay, frame);
+            }
+            Effect::StopAudio => self.stop_audio(),
+            Effect::SetGain(gain) => {
+                if let Some(a) = self.audio.as_mut() {
+                    a.set_gain(gain);
+                }
+            }
+            Effect::Skipped(seconds) => {
+                // Presses in the same direction while the notice shows add up in it.
+                let now = Instant::now();
+                let total = match self.skip {
+                    Some((s, at)) if now - at < SKIP_NOTICE && s.signum() == seconds.signum() => {
+                        s + seconds
+                    }
+                    _ => seconds,
+                };
+                self.skip = Some((total, now));
+            }
+        }
+    }
+}
+
 impl follow_ups::Viewer for App {
     fn update_model(&mut self, msg: Msg) -> Result<msg::Outcome, Refusal> {
+        let timeline_now = self.anchored_frame(Instant::now());
         let App {
             model,
             timeline,
             renderer,
             inspecting,
-            audio,
-            timeline_anchor,
-            skip,
             intro,
             exit,
             leaving,
@@ -87,9 +124,7 @@ impl follow_ups::Viewer for App {
             timeline: timeline.as_ref(),
             renderer: renderer.as_mut(),
             inspecting: inspecting.as_deref(),
-            audio: audio.as_mut(),
-            timeline_anchor,
-            skip,
+            timeline_now,
             intro,
             exit,
             leaving,
@@ -101,6 +136,9 @@ impl follow_ups::Viewer for App {
         let outcome = model::update(model, &mut cx, msg)?;
         if selects {
             input.selected();
+        }
+        for effect in &outcome.effects {
+            self.run_effect(effect);
         }
         Ok(outcome)
     }

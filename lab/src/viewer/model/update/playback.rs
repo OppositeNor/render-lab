@@ -5,8 +5,9 @@ use super::Updater;
 use crate::shot::{self, DemoId};
 use crate::ui::DockTab;
 use crate::viewer::Change;
+use crate::viewer::drift;
+use crate::viewer::effect::Effect;
 use crate::viewer::msg::After;
-use crate::viewer::{AUDIO_START_DELAY, SKIP_NOTICE, drift};
 use std::sync::atomic::Ordering;
 use std::time::Instant;
 
@@ -137,37 +138,17 @@ impl Updater<'_, '_> {
         }
     }
 
-    /// The playing timeline's frame at `now`, from the wall clock since its anchor.
-    pub(super) fn anchored_frame(&self, now: Instant) -> u64 {
-        anchored_frame(*self.cx.timeline_anchor, self.fps(), self.m.speed, now)
-    }
-
-    fn fps(&self) -> f64 {
-        self.cx.timeline.map_or(30.0, |t| t.fps as f64)
-    }
-
-    /// Start the narration at the current frame, and anchor the timeline's
-    /// clock there. FFplay takes about a tenth of a second to start sounding,
-    /// so the picture holds this frame that long.
+    /// Start the narration at the current frame, and anchor the timeline's clock there (the effect's runner holds
+    /// the frame while FFplay starts sounding).
     pub(super) fn start_audio(&mut self) {
-        let seconds = self.m.timeline_frame as f64 / self.fps();
-        let speed = self.m.speed;
-        let started = self.cx.audio.as_deref_mut().is_some_and(|a| {
-            a.set_speed(speed);
-            a.play_from(seconds)
+        self.effects.push(Effect::RestartAudio {
+            frame: self.m.timeline_frame,
+            speed: self.m.speed,
         });
-        let delay = if started {
-            AUDIO_START_DELAY
-        } else {
-            std::time::Duration::ZERO
-        };
-        *self.cx.timeline_anchor = (Instant::now() + delay, self.m.timeline_frame);
     }
 
     pub(super) fn stop_audio(&mut self) {
-        if let Some(a) = self.cx.audio.as_deref_mut() {
-            a.stop();
-        }
+        self.effects.push(Effect::StopAudio);
     }
 
     /// Move the timeline to `frame`: playing, the narration follows; paused,
@@ -184,21 +165,13 @@ impl Updater<'_, '_> {
         }
     }
 
-    /// Skip the timeline `seconds` back or forward; presses in the same
-    /// direction while the notice shows add up in it.
+    /// Skip the timeline `seconds` back or forward; the notice shows it.
     pub(super) fn skip(&mut self, seconds: i64) {
         let Some(fps) = self.cx.timeline.map(|t| t.fps as i64) else {
             return;
         };
         self.seek((self.m.timeline_frame as i64 + seconds * fps).max(0) as u64);
-        let now = Instant::now();
-        let total = match *self.cx.skip {
-            Some((s, at)) if now - at < SKIP_NOTICE && s.signum() == seconds.signum() => {
-                s + seconds
-            }
-            _ => seconds,
-        };
-        *self.cx.skip = Some((total, now));
+        self.effects.push(Effect::Skipped(seconds));
     }
 
     /// The clock moved on: a playing timeline to frame `to` (pausing on its last), or a playing demonstration's

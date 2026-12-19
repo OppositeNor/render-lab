@@ -13,8 +13,8 @@ mod follow_ups;
 struct Parts {
     /// The loaded timeline, if any (its clock in the model's `TimelineFacts`).
     timeline: Option<crate::shot::Timeline>,
-    anchor: (Instant, u64),
-    skip: Option<(i64, Instant)>,
+    /// The frame the playing timeline's clock reads now.
+    timeline_now: u64,
     intro: Option<(crate::animation::IntroMove, Instant)>,
     exit: ViewerExit,
     leaving: bool,
@@ -27,8 +27,7 @@ impl Parts {
     fn new() -> Parts {
         Parts {
             timeline: None,
-            anchor: (Instant::now(), 0),
-            skip: None,
+            timeline_now: 0,
             intro: None,
             exit: ViewerExit::Closed,
             leaving: false,
@@ -60,9 +59,7 @@ impl Parts {
             timeline: self.timeline.as_ref(),
             renderer: None,
             inspecting: None,
-            audio: None,
-            timeline_anchor: &mut self.anchor,
-            skip: &mut self.skip,
+            timeline_now: self.timeline_now,
             intro: &mut self.intro,
             exit: &mut self.exit,
             leaving: &mut self.leaving,
