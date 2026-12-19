@@ -653,6 +653,50 @@ def inspect_a_resource(client: Client, graph: Json) -> str:
     fail("no inspector image of the frame's edges has a picture")
 
 
+def check_read_leaves_the_window(client: Client, target: str) -> bool:
+    """An inspector read of `target` leaves the model and where the frame put its viewport as they were, and, on a
+    demonstration whose frames do not build on the ones before, the next frame too: the read renders the main view
+    once on its own, not through the window's frame. Whether the next frame was compared."""
+    client.request("step", {"frames": 1})
+    first = read_image(client.request("read", {"target": "viewport"}))
+    client.request("step", {"frames": 1})
+    state = (client.request("values.list"), client.request("camera.get"))
+    placed = client.request("read", {"target": "viewport"})
+    second = read_image(placed)
+    client.request("read", {"target": target})
+    if (client.request("values.list"), client.request("camera.get")) != state:
+        fail(f"{target}: an inspector read changed the values or the cameras")
+    if client.request("read", {"target": "viewport"}).get("rect") != placed.get("rect"):
+        fail(f"{target}: an inspector read moved the viewport")
+    note(f"{target}: an inspector read leaves the values, the cameras, and the viewport's place as they were")
+    if first.shape != second.shape or np.any(first != second):
+        # Frames that build on the ones before (accumulation, temporal reuse) take the read's render as one of theirs.
+        note(f"{target}: the demonstration's frames build on each other; the next frame is not compared")
+        return False
+    client.request("step", {"frames": 1})
+    same(read_image(client.request("read", {"target": "viewport"})), second, f"{target}: the frame after a read")
+    note(f"{target}: the frame after an inspector read is the one without it")
+    return True
+
+
+def check_read_on_still_frames(client: Client, skip: str) -> None:
+    """The next frame after an inspector read compared on the first investigation (other than `skip`) whose
+    frames do not build on each other."""
+    for investigation in [i for i in client.request("investigations") if i.get("available")]:
+        if investigation["package"] == skip:
+            continue
+        if not investigation["demos"]:
+            continue
+        client.request("open", {"package": package_arg(investigation), "demo": investigation["demos"][0]})
+        try:
+            target = inspect_a_resource(client, client.request("graph"))
+        except CheckError:
+            continue
+        if check_read_leaves_the_window(client, target):
+            return
+    note("no investigation's frames hold still: the frame after an inspector read is not compared")
+
+
 def check_inspect(client: Client, out: Path, package: str | None) -> None:
     investigation, _ = open_first(client, package)
     graph = client.request("graph")
@@ -680,6 +724,9 @@ def check_inspect(client: Client, out: Path, package: str | None) -> None:
     after = read_image(client.request("read", {"target": "frame"}))
     same(after, before, "the frame after an inspector read")
     note(f"{target}: the inspector image is stable and the frame is unchanged")
+    if not check_read_leaves_the_window(client, target) and package is None:
+        check_read_on_still_frames(client, investigation["package"])
+        client.request("open", {"package": package_arg(investigation), "demo": investigation["demos"][0]})
     small = client.request("read", {"target": "viewport", "maxSide": 100})
     if max(small["width"], small["height"]) > 100:
         fail(f"maxSide left a {small['width']}x{small['height']} image")
@@ -1192,6 +1239,9 @@ def check_attach(client: Client, package: str | None) -> None:
         check_instance(client, opened, demo)
         client.request("wait", {"frames": 1, "instance": opened["instance"]})
         note(f"{demo}: a wait for frames takes its instance")
+    target = inspect_a_resource(client, client.request("graph"))
+    if not check_read_leaves_the_window(client, target) and package is None:
+        check_read_on_still_frames(client, investigation["package"])
     answer = client.call("experiment", {"file": "none.toml"})
     if answer.get("error", {}).get("code") != -32012:
         fail(f"experiment on the window answered {answer}, not -32012")
