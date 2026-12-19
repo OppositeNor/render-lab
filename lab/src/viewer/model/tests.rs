@@ -8,6 +8,7 @@ use crate::viewer::effect::Effect;
 use crate::viewer::msg::{Change, Msg, Refusal, Source};
 
 mod clock;
+mod effects;
 mod follow_ups;
 
 /// The parts of the viewer `update` reaches besides the model, owned by the test.
@@ -16,6 +17,8 @@ struct Parts {
     timeline: Option<crate::shot::Timeline>,
     /// The frame the playing timeline's clock reads now.
     timeline_now: u64,
+    /// The windows the last frame drew, if any.
+    drawn: Option<crate::ui::Layout>,
     /// The effects every change sent so far asked for, in order.
     effects: Vec<crate::viewer::effect::Effect>,
     features: crate::feature::Features,
@@ -26,6 +29,7 @@ impl Parts {
         Parts {
             timeline: None,
             timeline_now: 0,
+            drawn: None,
             effects: Vec::new(),
             // No feature: none holds unsaved work, none adds a view.
             features: crate::feature::Features::default(),
@@ -35,7 +39,7 @@ impl Parts {
     fn cx(&self) -> Content<'_> {
         Content {
             timeline: self.timeline.as_ref(),
-            drawn: None,
+            drawn: self.drawn,
             overs: Vec::new(),
             inspecting: None,
             timeline_now: self.timeline_now,
@@ -66,20 +70,27 @@ impl Parts {
 
 /// A model of the test investigation's first demonstration; `facts`: a timeline is loaded, with that clock.
 fn model(facts: Option<TimelineFacts>) -> Model {
-    let demo = crate::investigation::current().demos()[0];
     Model::new(
         Opening {
-            shot: ShotState::for_demo(demo),
             timeline: facts,
-            timeline_frame: 0,
-            timeline_mode: false,
-            narration: crate::volume::Volume::new(100),
-            tab: DockTab::default(),
-            layout: Default::default(),
-            intro: None,
+            ..opening()
         },
         1,
     )
+}
+
+/// The opening of the test investigation's first demonstration, without a timeline.
+fn opening() -> Opening {
+    Opening {
+        shot: ShotState::for_demo(crate::investigation::current().demos()[0]),
+        timeline: None,
+        timeline_frame: 0,
+        timeline_mode: false,
+        narration: crate::volume::Volume::new(100),
+        tab: DockTab::default(),
+        layout: Default::default(),
+        intro: None,
+    }
 }
 
 /// A model whose timeline (only its clock: no shot to draw) plays.

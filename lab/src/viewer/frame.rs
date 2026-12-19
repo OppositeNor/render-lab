@@ -120,6 +120,11 @@ impl App {
 
     /// Advance the clocks and render the frame with its chrome into the
     /// renderer's target (and `readback`), applying what its controls did.
+    ///
+    /// The frame's order, kept: the clock's step, the fly camera's step, the shader watcher, the clock's
+    /// messages, the opened tab's feature, the features updated, the render state (and the intro's camera), the
+    /// chrome, the features' frame requests, the draw, the window's view state from its report, the popups'
+    /// actions, the focus check, the chrome's actions, the features updated again; `redraw` then presents it.
     pub(super) fn render(&mut self, readback: Option<&wgpu::Buffer>) -> Result<()> {
         let now = Instant::now();
         // The frame's step: the wall clock's since the last (at most 0.1 s), or a snapshot's fixed step.
