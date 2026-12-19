@@ -5,12 +5,12 @@ use super::{
     Ctx, bounded_f32, bounded_u32, missing, optional_str, optional_u64, params_object, wrong_type,
 };
 use crate::rpc::animate::{Channel, Easing, Pose, Track};
-use crate::rpc::backend::session_error;
+use crate::rpc::backend::{refusal_error, session_error};
 use crate::rpc::hub::{Pending, Reply};
 use crate::rpc::protocol::{RpcError, code};
 use crate::shot::PanelMode;
 use crate::viewer::session::{self as viewer_session, SessionError};
-use crate::viewer::{Change, Msg};
+use crate::viewer::{Change, Edit, Msg, refuse_while_playing};
 use serde_json::{Map, Value, json};
 use std::time::{Duration, Instant};
 
@@ -116,9 +116,7 @@ pub(super) fn values_animate_handler(
     }
     let app = cx.host.app().map_err(session_error)?;
     // A playing timeline owns the shot's values: moving them would not show.
-    if app.timeline_playing() {
-        return Err(session_error(SessionError::Playing { what: "the values" }));
-    }
+    refuse_while_playing(app.model(), Edit::Values).map_err(refusal_error)?;
     let (instance, toggles) = (app.demo_instance(), app.timeline_toggles());
     let shown_free = app.free_camera_shown();
     // Each channel moves from what the window shows now (a free camera's from the camera drawn, which the user's
@@ -176,11 +174,9 @@ pub(super) fn camera_animate_handler(
     let (seconds, easing, wait) = timing(map)?;
     let investigation = investigation_id(cx)?;
     let app = cx.host.app().map_err(session_error)?;
-    // A playing timeline drops the main camera's edits: the motion is refused before it starts.
-    if main.is_some() && app.timeline_playing() {
-        return Err(session_error(SessionError::Playing {
-            what: "the main camera",
-        }));
+    if main.is_some() {
+        // A playing timeline drops the main camera's edits: the motion is refused before it starts.
+        refuse_while_playing(app.model(), Edit::MainCamera).map_err(refusal_error)?;
     }
     let (instance, toggles) = (app.demo_instance(), app.timeline_toggles());
     let (to_main, to_free) =
@@ -284,11 +280,9 @@ pub(super) fn ui_open_handler(cx: &mut Ctx, params: Option<&Value>) -> Result<Re
                 })?,
         ),
     };
-    // A playing timeline drops panel changes and draws its own shot: only a tab opens while it plays.
-    if app.timeline_playing() && (panel.is_some() || inspect.is_some()) {
-        return Err(session_error(SessionError::Playing {
-            what: "the panel and the inspector",
-        }));
+    if panel.is_some() || inspect.is_some() {
+        // A playing timeline drops panel changes and draws its own shot: only a tab opens while it plays.
+        refuse_while_playing(app.model(), Edit::PanelOrInspect).map_err(refusal_error)?;
     }
     if let Some(key) = &inspect {
         let graph = crate::graph::FrameGraph::new(investigation.scene_shading(), &[]);
@@ -321,16 +315,6 @@ pub(super) fn agent_source(cx: &Ctx) -> crate::viewer::Source {
     crate::viewer::Source::Agent(cx.lab.agents.name_of(cx.conn).map(str::to_owned))
 }
 
-/// The refusal of a timeline method in a viewer without a timeline.
-fn no_timeline() -> RpcError {
-    RpcError::app(
-        code::APP_UNAVAILABLE,
-        "unavailable",
-        "no timeline is loaded (the window plays one when the homepage's Watch opened it)",
-        Value::Null,
-    )
-}
-
 /// The furthest into a timeline `timeline.play` starts, in seconds (a day).
 const LATEST_FROM: f32 = 86_400.0;
 
@@ -344,7 +328,7 @@ pub(super) fn timeline_play_handler(
     let source = agent_source(cx);
     let app = cx.host.app().map_err(session_error)?;
     // The one refusal of playing is that there is no timeline.
-    app.play_timeline(source, from).map_err(|_| no_timeline())?;
+    app.play_timeline(source, from).map_err(refusal_error)?;
     let instance = app.demo_instance();
     // Playback now owns the values and the main camera: those tracks end instead of reporting a target they
     // cannot apply.
@@ -360,7 +344,7 @@ pub(super) fn timeline_pause_handler(
     let source = agent_source(cx);
     let app = cx.host.app().map_err(session_error)?;
     // The one refusal of pausing is that there is no timeline.
-    app.pause_timeline(source).map_err(|_| no_timeline())?;
+    app.pause_timeline(source).map_err(refusal_error)?;
     Ok(Reply::Now(json!({"playing": false})))
 }
 

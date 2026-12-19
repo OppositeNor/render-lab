@@ -258,3 +258,123 @@ fn a_playing_timeline_refuses_the_pointers_main_camera_not_the_free_one() {
         assert_eq!(m.shot().camera, before.shot().camera);
     });
 }
+
+#[test]
+fn the_playback_rule_holds_each_edit_only_while_the_timeline_plays() {
+    use crate::viewer::{Edit, refuse_while_playing};
+    with_test(|| {
+        let edits = [
+            Edit::Values,
+            Edit::MainCamera,
+            Edit::PanelOrInspect,
+            Edit::Highlight,
+        ];
+        let paused = {
+            let mut m = playing();
+            Parts::new().send(&mut m, Change::PauseTimeline).unwrap();
+            m
+        };
+        for edit in edits {
+            let what = edit.what();
+            assert_eq!(
+                refuse_while_playing(&playing(), edit),
+                Err(Refusal::Playing { what })
+            );
+            assert_eq!(refuse_while_playing(&paused, edit), Ok(()));
+            assert_eq!(refuse_while_playing(&model(None), edit), Ok(()));
+        }
+    });
+}
+
+#[test]
+fn a_playing_timeline_takes_the_free_camera_alone_and_refuses_both_with_the_main() {
+    with_test(|| {
+        let mut parts = Parts::new();
+        let mut m = playing();
+        let before = m.clone();
+        let mut free = m.shot().free_camera;
+        free.on = true;
+        let both = Change::SetCameras {
+            main: Some(a_camera()),
+            free: Some(free),
+        };
+        assert_eq!(
+            parts.send(&mut m, both),
+            Err(Refusal::Playing {
+                what: "the main camera"
+            })
+        );
+        assert_eq!(m, before);
+        assert_eq!(before.free_view(), None);
+        let alone = Change::SetCameras {
+            main: None,
+            free: Some(free),
+        };
+        parts
+            .send(&mut m, alone)
+            .expect("the free camera is placed");
+        assert_eq!(m.free_view(), Some(free));
+        assert_eq!(m.shot().camera, before.shot().camera);
+    });
+}
+
+#[test]
+fn a_playing_timeline_opens_a_tab_but_refuses_the_panel_and_the_inspector() {
+    with_test(|| {
+        let mut parts = Parts::new();
+        let mut m = playing();
+        let code = DockTab("code");
+        assert_ne!(m.tab(), code);
+        let tab = Change::SelectTab(code);
+        parts.send(&mut m, tab).expect("a tab opens while it plays");
+        assert_eq!(m.tab(), code);
+        let what = "the panel and the inspector";
+        let before = m.clone();
+        let panel = Change::SetPanel(crate::shot::PanelMode::ALL[0]);
+        assert_eq!(parts.send(&mut m, panel), Err(Refusal::Playing { what }));
+        let inspect = Change::Inspect(Some("a.b".into()));
+        assert_eq!(parts.send(&mut m, inspect), Err(Refusal::Playing { what }));
+        assert_eq!(m, before);
+    });
+}
+
+#[test]
+fn without_a_timeline_pausing_is_refused() {
+    with_test(|| {
+        let mut m = model(None);
+        let before = m.clone();
+        assert_eq!(
+            Parts::new().send(&mut m, Change::PauseTimeline),
+            Err(Refusal::NoTimeline)
+        );
+        assert_eq!(m, before);
+    });
+}
+
+#[test]
+fn a_playing_timeline_refuses_values_set_and_changes_nothing() {
+    with_test(|| {
+        let mut parts = Parts::new();
+        let mut m = playing();
+        let before = m.clone();
+        let values = Change::SetValues(vec![("exposure".into(), 2.0)]);
+        assert_eq!(
+            parts.send(&mut m, values.clone()),
+            Err(Refusal::Playing { what: "the values" })
+        );
+        assert_eq!(m, before);
+        // Without a timeline the values are set.
+        let mut paused = model(None);
+        assert_ne!(
+            paused.shot().try_get("exposure").map(|v| v.f32()),
+            Some(2.0)
+        );
+        parts
+            .send(&mut paused, values)
+            .expect("set without a timeline");
+        assert_eq!(
+            paused.shot().try_get("exposure").map(|v| v.f32()),
+            Some(2.0)
+        );
+    });
+}

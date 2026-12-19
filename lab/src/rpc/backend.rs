@@ -190,6 +190,22 @@ impl Dispatch for Lab {
     }
 }
 
+/// `update`'s refusal as the RPC interface reports it: a playing timeline's as a session's `playing`, no timeline
+/// as `unavailable`.
+pub(crate) fn refusal_error(refusal: crate::viewer::Refusal) -> RpcError {
+    match refusal {
+        crate::viewer::Refusal::Playing { what } => session_error(SessionError::Playing { what }),
+        crate::viewer::Refusal::NoTimeline => RpcError::app(
+            code::APP_UNAVAILABLE,
+            "unavailable",
+            "no timeline is loaded (the window plays one when the homepage's Watch opened it)",
+            Value::Null,
+        ),
+        // The RPC sends no change that can be ignored (a toggle without a timeline).
+        crate::viewer::Refusal::Ignored => RpcError::internal("a change the viewer ignored"),
+    }
+}
+
 /// A session's error as the RPC interface reports it: the code, the kind, and what a client needs.
 pub fn session_error(error: SessionError) -> RpcError {
     let message = error.to_string();

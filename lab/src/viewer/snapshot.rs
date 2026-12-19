@@ -666,8 +666,12 @@ pub fn snapshot_page(
         // The page's values go in as the dock would set them once the viewer has settled, and settle again, so
         // the page is the same still the RPC session draws after `values.set` and `step`.
         let map: serde_json::Map<String, serde_json::Value> = values.iter().cloned().collect();
-        super::session::apply_values(&mut app, Source::Script, &map)
-            .map_err(|e| anyhow::anyhow!("{e}"))?;
+        let resolved = super::session::resolve_values(&map).map_err(|e| anyhow::anyhow!("{e}"))?;
+        // A playing timeline refuses them, as it refuses `values.set`: the page fails with that error.
+        let set = Msg::new(Source::Script, Change::SetValues(resolved));
+        if let Err(Refusal::Playing { what }) = app.send(set) {
+            anyhow::bail!("{}", super::session::SessionError::Playing { what });
+        }
         settle(&mut app, &buffer, SETTLE_FRAMES)?;
     }
     write_png(

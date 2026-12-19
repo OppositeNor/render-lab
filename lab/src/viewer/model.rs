@@ -12,7 +12,7 @@ use crate::volume::Volume;
 #[cfg(test)]
 mod tests;
 mod update;
-pub(crate) use update::{UpdateCtx, anchored_frame, update};
+pub(crate) use update::{Edit, UpdateCtx, anchored_frame, refuse_while_playing, update};
 
 /// What the model knows of the loaded timeline: that there is one, and its clock. The timeline itself is content
 /// the viewer holds beside the model.

@@ -41,8 +41,7 @@ impl App {
         follow_ups::with_features(self, f);
     }
 
-    /// Set a value by key, as the dock's slider for it does: the same code path, so the RPC session's
-    /// `values.set` and the dock cannot set a value differently.
+    /// Set a value by key on the main view, as `values.set` does (`set_live_value`), whatever view is focused.
     pub(crate) fn set_value(&mut self, source: Source, name: &str, value: f32) {
         let key = name.to_string();
         let _ = self.send(Msg::new(source, Change::SetLiveValue { key, value }));
