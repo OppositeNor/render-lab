@@ -1,43 +1,61 @@
 //! `update`: the one function that writes the viewer's model. A message's change is checked, then applied; what it
-//! needs of the viewer besides the model comes through `UpdateCtx`.
+//! needs of the viewer besides the model comes through `Content` (what it reads) and `Scenes` (a demonstration's
+//! defaults).
 
 use super::Model;
 use crate::animation::Intro;
-use crate::popup::Popups;
 use crate::renderer::Renderer;
 use crate::shot::{DemoId, ShotState, Timeline};
 use crate::view::ViewId;
+use crate::viewer::ViewerExit;
 use crate::viewer::effect::Effect;
 use crate::viewer::msg::{After, CameraTarget, Change, Changed, Msg, Outcome, Refusal};
-use crate::viewer::{ViewerExit, ViewerOptions};
 
 mod layout;
 mod playback;
 
-/// The parts of the viewer besides the model that `update` reads or writes: the loaded timeline, the renderer (a
-/// demonstration's defaults, the frame's layout), the clock's reading, how the viewer is left.
-///
-/// A temporary bridge while the viewer becomes model, controllers, and views (#62): each later stage moves a part
-/// out of it (the input's, the clock's), and effects replace the rest, until it is gone.
-pub(crate) struct UpdateCtx<'a> {
+/// What `update` reads besides the model, and never writes: the loaded timeline, what the window last drew (its
+/// layout, the views over the main one), the features' answers, the clock's reading.
+pub(crate) struct Content<'a> {
     pub timeline: Option<&'a Timeline>,
-    pub renderer: Option<&'a mut Renderer>,
+    /// The window's layout as last drawn (none before a frame is): where a window a drag moves is.
+    pub drawn: Option<crate::ui::Layout>,
+    /// The views stacked over the main one (src/view.rs), each with its name and camera as last drawn.
+    pub overs: Vec<(ViewId, &'static str, crate::camera::OrbitCamera)>,
     /// The inspector key a read draws in this render (the rendered state shows it).
     pub inspecting: Option<&'a str>,
     /// The frame the playing timeline's clock reads now (from its anchor, which the viewer keeps).
     pub timeline_now: u64,
-    pub exit: &'a mut ViewerExit,
-    pub leaving: &'a mut bool,
-    pub popups: &'a mut Popups,
-    pub options: &'a ViewerOptions,
     pub features: &'a crate::feature::Features,
+}
+
+/// What gives a demonstration's defaults: the renderer, which prepares the demonstration's scene for them (its
+/// values from the scene's data), or, without one, the demonstration's own (`NoScenes`).
+pub(crate) trait Scenes {
+    fn default_state(&mut self, demo: DemoId) -> ShotState;
+}
+
+impl Scenes for Renderer {
+    fn default_state(&mut self, demo: DemoId) -> ShotState {
+        Renderer::default_state(self, demo)
+    }
+}
+
+/// No scene loaded (no GPU, or still loading): a demonstration's defaults are its own.
+pub(crate) struct NoScenes;
+
+impl Scenes for NoScenes {
+    fn default_state(&mut self, demo: DemoId) -> ShotState {
+        ShotState::for_demo(demo)
+    }
 }
 
 /// Apply `msg`'s change to `model`, or refuse it (and leave the model as it was). What the features must do after
 /// it comes back in the outcome.
 pub(crate) fn update(
     model: &mut Model,
-    cx: &mut UpdateCtx<'_>,
+    cx: &Content<'_>,
+    scenes: &mut dyn Scenes,
     msg: Msg,
 ) -> Result<Outcome, Refusal> {
     check(model, cx, &msg.change)?;
@@ -46,6 +64,7 @@ pub(crate) fn update(
         free_left: model.free_view,
         m: model,
         cx,
+        scenes,
         effects: Vec::new(),
         after: Vec::new(),
     };
@@ -64,7 +83,7 @@ pub(crate) fn update(
 
 /// Whether `update` would refuse `change`, and why: the same rules, without applying it. The timeline playing
 /// refuses an edit it owns (`apply_edit`'s guards); nothing to toggle or play without a timeline.
-pub(super) fn check(model: &Model, cx: &UpdateCtx<'_>, change: &Change) -> Result<(), Refusal> {
+pub(super) fn check(model: &Model, cx: &Content<'_>, change: &Change) -> Result<(), Refusal> {
     // None for a change a feature's unsaved work holds for the user's answer: it is held, not applied.
     if matches!(change, Change::Confirm(_)) || holds(cx, change).is_some() {
         return Ok(());
@@ -138,7 +157,7 @@ fn refuse_without_timeline(model: &Model) -> Result<(), Refusal> {
 }
 
 /// The message a feature's unsaved work holds `change` with (leaving, the values reset), if it does.
-fn holds(cx: &UpdateCtx<'_>, change: &Change) -> Option<String> {
+fn holds(cx: &Content<'_>, change: &Change) -> Option<String> {
     if !matches!(change, Change::Home | Change::ResetParameters) {
         return None;
     }
@@ -147,7 +166,7 @@ fn holds(cx: &UpdateCtx<'_>, change: &Change) -> Option<String> {
 
 /// Whether the viewport shows the free camera's view: the user's free camera, which the rendered state takes,
 /// else the rendered state's.
-fn free_camera_on(model: &Model, cx: &UpdateCtx<'_>) -> bool {
+fn free_camera_on(model: &Model, cx: &Content<'_>) -> bool {
     model.free_view.map_or_else(
         || {
             model
@@ -161,12 +180,10 @@ fn free_camera_on(model: &Model, cx: &UpdateCtx<'_>) -> bool {
 
 /// A view stacked over the main one (src/view.rs): its name and its camera as last drawn.
 fn over_camera(
-    cx: &UpdateCtx<'_>,
+    cx: &Content<'_>,
     view: ViewId,
 ) -> Option<(&'static str, crate::camera::OrbitCamera)> {
-    cx.renderer
-        .as_deref()?
-        .last_overs
+    cx.overs
         .iter()
         .find(|(id, _, _)| *id == view)
         .map(|(_, name, camera)| (*name, *camera))
@@ -175,7 +192,8 @@ fn over_camera(
 /// One `update`: the model, the viewer's other parts, and the effects and follow-ups collected so far.
 struct Updater<'u, 'a> {
     m: &'u mut Model,
-    cx: &'u mut UpdateCtx<'a>,
+    cx: &'u Content<'a>,
+    scenes: &'u mut dyn Scenes,
     effects: Vec<Effect>,
     after: Vec<After>,
     /// The free camera the user placed as the change found it, or as a change of timeline mode left it (giving
@@ -320,8 +338,7 @@ impl Updater<'_, '_> {
             }
             Change::Home => {
                 self.stop_audio();
-                *self.cx.exit = ViewerExit::Back;
-                *self.cx.leaving = true;
+                self.effects.push(Effect::Exit(ViewerExit::Back));
             }
             Change::Window(id, change) => self.change_window(id, change),
             Change::ToggleHelp => self.m.help = !self.m.help,
@@ -544,12 +561,7 @@ impl Updater<'_, '_> {
 
     /// `demo` at its defaults: the renderer's (its scene's values), else the demonstration's own.
     fn default_state(&mut self, demo: impl Into<DemoId>) -> ShotState {
-        let demo = demo.into();
-        self.cx
-            .renderer
-            .as_deref_mut()
-            .map(|r| r.default_state(demo))
-            .unwrap_or_else(|| ShotState::for_demo(demo))
+        self.scenes.default_state(demo.into())
     }
 
     /// Stop the intro where it is, keeping its camera, so the user's camera input carries on from what they see.

@@ -94,6 +94,24 @@ impl App {
                 }
             }
             Effect::Skipped(seconds) => self.clock.skipped(seconds, Instant::now()),
+            Effect::SaveLayout(layout) => self.save_layout(layout),
+            Effect::Exit(how) => {
+                self.exit = how;
+                self.leaving = true;
+            }
+        }
+    }
+
+    /// Write `layout` to the settings file, the other settings as it has them; a popup says so if it fails.
+    fn save_layout(&mut self, layout: crate::config::ViewerLayout) {
+        let Some(path) = self.options.settings.clone() else {
+            return;
+        };
+        if let Err(e) = crate::config::Config::save_layout(&path, layout) {
+            self.popups.push(
+                Popup::new(crate::i18n::tr("ui-layout_not_saved"), format!("{e:#}"))
+                    .closing_after(8.0),
+            );
         }
     }
 }
@@ -106,28 +124,27 @@ impl follow_ups::Viewer for App {
             timeline,
             renderer,
             inspecting,
-            exit,
-            leaving,
-            popups,
-            options,
             features,
             input,
             ..
         } = self;
-        let mut cx = model::UpdateCtx {
+        let content = model::Content {
             timeline: timeline.as_ref(),
-            renderer: renderer.as_mut(),
+            drawn: renderer.as_ref().map(|r| r.frame_layout()),
+            overs: renderer
+                .as_ref()
+                .map_or_else(Vec::new, |r| r.last_overs.clone()),
             inspecting: inspecting.as_deref(),
             timeline_now,
-            exit,
-            leaving,
-            popups,
-            options,
             features,
+        };
+        let scenes: &mut dyn model::Scenes = match renderer.as_mut() {
+            Some(r) => r,
+            None => &mut model::NoScenes,
         };
         let selects = matches!(msg.change, Change::Select(_));
         let source = msg.source.clone();
-        let outcome = model::update(model, &mut cx, msg)?;
+        let outcome = model::update(model, &content, scenes, msg)?;
         if selects {
             input.selected();
         }

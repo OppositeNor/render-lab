@@ -53,7 +53,7 @@ pub(super) const SETTLE_FRAMES: usize = 16;
 pub(super) fn settle(app: &mut App, buffer: &wgpu::Buffer, frames: usize) -> Result<()> {
     for _ in 0..frames {
         app.render(Some(buffer))?;
-        app.frames += 30;
+        app.window.frames += 30;
     }
     Ok(())
 }

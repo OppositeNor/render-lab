@@ -91,8 +91,8 @@ fn serve(
         }
         let readback = crate::remote::live::poll_viewer(app);
         app.render(Some(readback.as_ref().unwrap_or(buffer)))?;
-        app.frames += 1;
-        app.presented += 1;
+        app.window.frames += 1;
+        app.window.presented += 1;
         // A frame the remote read back: what its `read` may answer.
         if let Some(read) = readback.as_ref() {
             crate::remote::live::drawn(app);

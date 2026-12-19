@@ -327,7 +327,7 @@ impl Session {
         for _ in 0..frames {
             app.render(Some(buffer))
                 .map_err(|e| SessionError::Load(format!("drawing: {e:#}")))?;
-            app.frames += 1;
+            app.window.frames += 1;
         }
         self.frames += u64::from(frames);
         Ok(self.frames)
@@ -375,13 +375,13 @@ impl Session {
         let saved_frame =
             crate::readback::read_buffer(&gpu.device, &gpu.queue, buffer, 0, buffer.size());
         let saved_geometry = app.renderer().geometry();
-        let before = app.frames;
+        let before = app.window.frames;
         let image = inspect_image(app, Some(buffer), investigation, node, resource);
         gpu.queue.write_buffer(buffer, 0, &saved_frame);
         if let Some(renderer) = app.renderer.as_mut() {
             renderer.restore_geometry(saved_geometry);
         }
-        self.frames += app.frames - before;
+        self.frames += app.window.frames - before;
         image
     }
 
@@ -713,7 +713,7 @@ pub fn inspect_image(
     app.inspecting = Some(key);
     let drawn = app.render(readback);
     app.inspecting = None;
-    app.frames += 1;
+    app.window.frames += 1;
     let image = if drawn.is_ok() {
         app.renderer()
             .read_inspection(crate::feature::graph::INSPECTOR)
@@ -721,7 +721,7 @@ pub fn inspect_image(
         None
     };
     let _ = app.render(readback);
-    app.frames += 1;
+    app.window.frames += 1;
     drawn.map_err(|e| SessionError::Load(format!("drawing the inspector: {e:#}")))?;
     let (rgba, size) = image
         .ok_or_else(|| SessionError::Io("the inspector drew nothing for that resource".into()))?;
