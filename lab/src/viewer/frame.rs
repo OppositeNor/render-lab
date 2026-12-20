@@ -480,12 +480,11 @@ impl App {
     /// window's frame changes; the view's history takes the render. None without a scene, or where the frame shows
     /// none.
     pub(super) fn inspection(&mut self, key: String) -> Option<(Vec<u8>, [u32; 2])> {
-        let mut state = self.model.with_intro(self.render_state());
-        crate::feature::graph::inspect(&mut state, Some(key));
+        let state = self.model.with_intro(self.render_state());
         let shown = self.beat_shown();
         let time = self.clock();
         let renderer = self.renderer.as_mut()?;
-        let drawn = renderer.render_inspect(
+        renderer.render_inspect(
             crate::renderer::SceneShown {
                 state: &state,
                 scene_type: shown.kind,
@@ -493,8 +492,8 @@ impl App {
                 math: shown.math.as_deref(),
             },
             time,
-        );
-        drawn.then(|| renderer.read_inspection(crate::feature::graph::INSPECTOR))?
+            key,
+        )
     }
 
     /// Renders the frame (into `readback` too, if given) and presents it; headless (no window), the rendered

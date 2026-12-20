@@ -229,12 +229,41 @@ pub fn snapshot_remote(options: ViewerOptions, png: &std::path::Path) -> Result<
         size[1],
         &read_rgba(&gpu.device, &gpu.queue, &buffer, size),
     )?;
+    check_inspector_capture(&mut app, &buffer)?;
     eprintln!(
         "viewer remote: {} ({}x{}); every check held: {}",
         png.display(),
         size[0],
         size[1],
         held.join("; ")
+    );
+    Ok(())
+}
+
+/// A read between redraws must leave the graph inset bound to the image the viewer presented.
+fn check_inspector_capture(app: &mut App, buffer: &wgpu::Buffer) -> Result<()> {
+    use crate::feature::graph::{INSPECTOR, inspect};
+    let mut shot = app.model.shot().clone();
+    inspect(&mut shot, Some("composite.hdr".to_owned()));
+    let _ = app.send(Msg::new(
+        Source::Script,
+        Change::ReplaceShot(Box::new(shot)),
+    ));
+    settle(app, buffer, 1)?;
+    let before = app
+        .renderer()
+        .read_inspection(INSPECTOR)
+        .ok_or_else(|| anyhow::anyhow!("viewer remote: missing graph inset"))?;
+    anyhow::ensure!(
+        app.inspection("overlay.overlay".to_owned()).is_some(),
+        "viewer remote: missing inspector capture"
+    );
+    anyhow::ensure!(
+        app.renderer()
+            .inspected()
+            .contains(&(INSPECTOR.to_owned(), "composite.hdr".to_owned()))
+            && app.renderer().read_inspection(INSPECTOR) == Some(before),
+        "viewer remote: inspection replaced the graph inset"
     );
     Ok(())
 }

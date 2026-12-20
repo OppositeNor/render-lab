@@ -20,6 +20,35 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import rpc_check
 
 
+class InspectorViewport(unittest.TestCase):
+    def test_unstable_viewport_is_reported_as_skipped(self) -> None:
+        investigation = {"package": "moving", "path": "here", "demos": ["demo"]}
+        for package in ("moving", None):
+            with self.subTest(package=package), mock.patch("builtins.print") as output:
+                client = mock.Mock(skipped=0)
+                client.request.return_value = []
+                with mock.patch.object(rpc_check, "check_read_leaves_the_window", return_value=False):
+                    rpc_check.check_inspector_viewport(client, "node.image", investigation, package)
+                self.assertEqual(client.skipped, 1)
+                self.assertTrue(output.call_args.args[0].startswith("SKIP"))
+                if package:
+                    client.request.assert_not_called()
+                else:
+                    client.request.assert_any_call("investigations")
+
+    def test_stable_fallback_completes_the_comparison(self) -> None:
+        investigation = {"package": "moving", "path": "here", "demos": ["demo"]}
+        client = mock.Mock(skipped=0)
+        client.request.return_value = [dict(investigation, package="still", available=True)]
+        with (
+            mock.patch.object(rpc_check, "check_read_leaves_the_window", side_effect=[False, True]),
+            mock.patch.object(rpc_check, "inspect_a_resource", return_value="node.other"),
+        ):
+            rpc_check.check_inspector_viewport(client, "node.image", investigation, None)
+        self.assertEqual(client.skipped, 0)
+        client.request.assert_called_with("open", {"package": "moving:here", "demo": "demo"})
+
+
 class SnapshotNames(unittest.TestCase):
     def test_a_page_spec_is_a_file_name_on_every_platform(self) -> None:
         self.assertEqual(rpc_check.snapshot_stem("room"), "room")
