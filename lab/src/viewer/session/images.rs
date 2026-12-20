@@ -31,6 +31,7 @@ pub fn published_image(
     key: &str,
 ) -> Result<Image, SessionError> {
     let carried = app
+        .window
         .last_content
         .as_ref()
         .and_then(|content| content.images.iter().find(|(name, _)| name == key));
@@ -95,7 +96,7 @@ fn png_resource(key: &str) -> Result<Image, SessionError> {
 /// of its investigation's package.
 pub fn image_names(app: &App, investigation: &'static dyn Investigation) -> Vec<String> {
     let mut names: Vec<String> = Vec::new();
-    if let Some(content) = app.last_content.as_ref() {
+    if let Some(content) = app.window.last_content.as_ref() {
         names.extend(content.images.iter().map(|(name, _)| name.clone()));
     }
     let prefix = format!("{}.", crate::investigations::package_of(investigation));
