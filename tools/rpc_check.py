@@ -191,6 +191,7 @@ class Client:
     discovered: Json | None = field(init=False, default=None)
     # Every error answered in this session, as its code and `data.kind`.
     errors_seen: set[tuple[int, str]] = field(init=False, default_factory=set)
+    skipped: int = field(init=False, default=0)
 
     def __post_init__(self) -> None:
         self.config_dir = Path(tempfile.mkdtemp(prefix="render-lab-rpc-config-"))
@@ -653,6 +654,68 @@ def inspect_a_resource(client: Client, graph: Json) -> str:
     fail("no inspector image of the frame's edges has a picture")
 
 
+def check_read_leaves_the_window(client: Client, target: str) -> bool:
+    """An inspector read of `target` leaves the model and where the frame put its viewport as they were, and, on a
+    demonstration whose frames do not build on the ones before, the next frame too: the read renders the main view
+    once on its own, not through the window's frame. Whether the next frame was compared."""
+    client.request("step", {"frames": 1})
+    first = read_image(client.request("read", {"target": "viewport"}))
+    client.request("step", {"frames": 1})
+    state = (client.request("values.list"), client.request("camera.get"))
+    placed = client.request("read", {"target": "viewport"})
+    second = read_image(placed)
+    client.request("read", {"target": target})
+    after = client.request("read", {"target": "viewport"})
+    if (client.request("values.list"), client.request("camera.get")) != state:
+        fail(f"{target}: an inspector read changed the values or the cameras")
+    if after.get("rect") != placed.get("rect"):
+        fail(f"{target}: an inspector read moved the viewport")
+    note(f"{target}: an inspector read leaves the values, the cameras, and the viewport's place as they were")
+    if first.shape != second.shape or np.any(first != second):
+        # Frames that build on the ones before (accumulation, temporal reuse) take the read's render as one of theirs.
+        print(f"    {target}: consecutive viewport frames differ")
+        return False
+    if client.transport != "attach":
+        # The live viewport read waits for a new frame. A session returns the last one until stepped.
+        client.request("step", {"frames": 1})
+        after = client.request("read", {"target": "viewport"})
+    same(read_image(after), second, f"{target}: the frame after a read")
+    note(f"{target}: the frame after an inspector read is the one without it")
+    return True
+
+
+def check_read_on_still_frames(client: Client, skip: str) -> bool:
+    """The next frame after an inspector read compared on the first investigation (other than `skip`) whose
+    frames do not build on each other."""
+    for investigation in [i for i in client.request("investigations") if i.get("available")]:
+        if investigation["package"] == skip:
+            continue
+        if not investigation["demos"]:
+            continue
+        client.request("open", {"package": package_arg(investigation), "demo": investigation["demos"][0]})
+        try:
+            target = inspect_a_resource(client, client.request("graph"))
+        except CheckError:
+            continue
+        if check_read_leaves_the_window(client, target):
+            return True
+    return False
+
+
+def check_inspector_viewport(client: Client, target: str, investigation: Json, package: str | None) -> None:
+    """Compare a stable viewport across inspection, staying within any requested package."""
+    if check_read_leaves_the_window(client, target):
+        return
+    if package is None:
+        compared = check_read_on_still_frames(client, investigation["package"])
+        client.request("open", {"package": package_arg(investigation), "demo": investigation["demos"][0]})
+        if compared:
+            return
+    client.skipped += 1
+    scope = package or "the available investigations"
+    print(f"SKIP  no stable viewport in {scope} to compare after an inspector read")
+
+
 def check_inspect(client: Client, out: Path, package: str | None) -> None:
     investigation, _ = open_first(client, package)
     graph = client.request("graph")
@@ -680,6 +743,7 @@ def check_inspect(client: Client, out: Path, package: str | None) -> None:
     after = read_image(client.request("read", {"target": "frame"}))
     same(after, before, "the frame after an inspector read")
     note(f"{target}: the inspector image is stable and the frame is unchanged")
+    check_inspector_viewport(client, target, investigation, package)
     small = client.request("read", {"target": "viewport", "maxSide": 100})
     if max(small["width"], small["height"]) > 100:
         fail(f"maxSide left a {small['width']}x{small['height']} image")
@@ -1192,6 +1256,8 @@ def check_attach(client: Client, package: str | None) -> None:
         check_instance(client, opened, demo)
         client.request("wait", {"frames": 1, "instance": opened["instance"]})
         note(f"{demo}: a wait for frames takes its instance")
+    target = inspect_a_resource(client, client.request("graph"))
+    check_inspector_viewport(client, target, investigation, package)
     answer = client.call("experiment", {"file": "none.toml"})
     if answer.get("error", {}).get("code") != -32012:
         fail(f"experiment on the window answered {answer}, not -32012")
@@ -1259,6 +1325,7 @@ def main() -> int:
         options.out.mkdir(parents=True, exist_ok=True)
     # The run writes into a folder of its own inside `--out`, and removes only that (and `--out`, if it made it).
     work = Path(tempfile.mkdtemp(prefix="run-", dir=options.out))
+    skipped = 0
     try:
         for phase in phases:
             # Each phase has a session of its own, so one phase's open viewer cannot change the next one's checks.
@@ -1270,6 +1337,7 @@ def main() -> int:
             try:
                 run_phase(client, phase, work, options)
                 client.check_errors_described()
+                skipped += client.skipped
             except CheckError as error:
                 print(f"FAIL {error}", file=sys.stderr)
                 print(f"stderr: {client.tail()}", file=sys.stderr)
@@ -1284,7 +1352,7 @@ def main() -> int:
             if made_out:
                 with contextlib.suppress(OSError):
                     options.out.rmdir()
-    print("rpc check passed")
+    print(f"rpc check finished with {skipped} skipped" if skipped else "rpc check passed")
     return 0
 
 

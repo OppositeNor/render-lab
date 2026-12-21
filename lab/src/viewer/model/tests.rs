@@ -41,7 +41,6 @@ impl Parts {
             timeline: self.timeline.as_ref(),
             drawn: self.drawn,
             overs: Vec::new(),
-            inspecting: None,
             timeline_now: self.timeline_now,
             features: &self.features,
         }

@@ -22,8 +22,6 @@ pub(crate) struct Content<'a> {
     pub drawn: Option<crate::ui::Layout>,
     /// The views stacked over the main one (src/view.rs), each with its name and camera as last drawn.
     pub overs: Vec<(ViewId, &'static str, crate::camera::OrbitCamera)>,
-    /// The inspector key a read draws in this render (the rendered state shows it).
-    pub inspecting: Option<&'a str>,
     /// The frame the playing timeline's clock reads now (from its anchor, which the viewer keeps).
     pub timeline_now: u64,
     pub features: &'a crate::feature::Features,
@@ -168,12 +166,7 @@ fn holds(cx: &Content<'_>, change: &Change) -> Option<String> {
 /// else the rendered state's.
 fn free_camera_on(model: &Model, cx: &Content<'_>) -> bool {
     model.free_view.map_or_else(
-        || {
-            model
-                .render_state(cx.timeline, cx.inspecting)
-                .free_camera
-                .on
-        },
+        || model.render_state(cx.timeline).free_camera.on,
         |free| free.on,
     )
 }
@@ -316,7 +309,7 @@ impl Updater<'_, '_> {
             }
             Change::Step => self.step(),
             Change::ToggleFreeCamera => {
-                let shown = self.m.render_state(self.cx.timeline, self.cx.inspecting);
+                let shown = self.m.render_state(self.cx.timeline);
                 let mut free = shown.free_camera;
                 free.on = !free.on;
                 // Turned on, it starts beside the main camera, seeing it and its view.
@@ -550,7 +543,7 @@ impl Updater<'_, '_> {
     fn free_view(&mut self) -> &mut crate::camera::FreeCamera {
         // The shown one is the rendered state's: evaluated only when the user has none yet.
         if self.m.free_view.is_none() {
-            let shown = self.m.render_state(self.cx.timeline, self.cx.inspecting);
+            let shown = self.m.render_state(self.cx.timeline);
             self.m.free_view = Some(shown.free_camera);
         }
         self.m
