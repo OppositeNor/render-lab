@@ -58,11 +58,31 @@ impl FrameResult {
     }
 }
 
+/// What decides whether a frame renders its scene: its state, its kind, a 2D beat's diagram, and its math scene.
+#[derive(Clone, Copy)]
+pub struct SceneShown<'a> {
+    pub state: &'a ShotState,
+    pub scene_type: SceneType,
+    pub diagram: Option<crate::diagram::BeatDiagram<'a>>,
+    pub math: Option<&'a str>,
+}
+
+impl<'a> FrameRequest<'a> {
+    fn shown(&self) -> SceneShown<'a> {
+        SceneShown {
+            state: self.state,
+            scene_type: self.scene_type,
+            diagram: self.diagram,
+            math: self.math,
+        }
+    }
+}
+
 /// The groups of a 2D beat's frame graph scene that are lit, and so show the frame's pictures.
-fn lit_boxes(request: &FrameRequest) -> Vec<(String, String)> {
-    request
+pub(super) fn lit_boxes(shown: SceneShown) -> Vec<(String, String)> {
+    shown
         .diagram
-        .filter(|_| request.scene_type != SceneType::ThreeD)
+        .filter(|_| shown.scene_type != SceneType::ThreeD)
         .map(|d| d.lit_groups())
         .unwrap_or_default()
 }
@@ -83,17 +103,17 @@ fn math_scene(
 
 /// Whether the frame builds the scene: a 3D frame; and, unseen, the frame graph scene (a 2D beat's `graph`) for its lit
 /// boxes' pictures, and a math beat for what its scene reads of the frame (src/math/).
-fn renders_scene(request: &FrameRequest, boxes: &[(String, String)]) -> bool {
-    let math_beat = request.scene_type == SceneType::TwoD && request.math.is_some();
-    request.scene_type == SceneType::ThreeD || !boxes.is_empty() || math_beat
+pub(super) fn renders_scene(shown: SceneShown, boxes: &[(String, String)]) -> bool {
+    let math_beat = shown.scene_type == SceneType::TwoD && shown.math.is_some();
+    shown.scene_type == SceneType::ThreeD || !boxes.is_empty() || math_beat
 }
 
 /// Whether the frame shows a math scene that does not read the frame it covers (`Investigation::math_reads_frame`):
 /// a 2D beat's, or on a 3D frame the demonstration's. The frame is then built but not rendered.
-fn scene_paused(request: &FrameRequest) -> bool {
-    let name = match request.scene_type {
-        SceneType::TwoD => request.math,
-        SceneType::ThreeD => crate::math::demo_scene(request.state),
+pub(super) fn scene_paused(shown: SceneShown) -> bool {
+    let name = match shown.scene_type {
+        SceneType::TwoD => shown.math,
+        SceneType::ThreeD => crate::math::demo_scene(shown.state),
     };
     name.is_some_and(|n| !investigation::current().math_reads_frame(n))
 }
@@ -136,8 +156,8 @@ impl Renderer {
         };
         let scene_beat = request.scene_type == SceneType::ThreeD;
         let scene_state = plan.main.as_ref().map_or(request.state, |m| &m.state);
-        let boxes = lit_boxes(&request);
-        let renders = renders_scene(&request, &boxes);
+        let boxes = lit_boxes(request.shown());
+        let renders = renders_scene(request.shown(), &boxes);
         // What renders on the GPU: all of it, unless a math scene paused it (its content is built all the same).
         let gpu = renders && !paused;
         // A recording waits for the data, so every frame is the same each time.
@@ -230,10 +250,10 @@ impl Renderer {
     /// scene after a pause has no history, as nothing kept its history up to date (a frame between them that renders
     /// no scene, a sources card, leaves that to the next).
     fn pause_scene(&mut self, request: &mut FrameRequest) -> bool {
-        let paused = scene_paused(request);
+        let paused = scene_paused(request.shown());
         if paused {
             self.scene_paused = true;
-        } else if self.scene_paused && renders_scene(request, &lit_boxes(request)) {
+        } else if self.scene_paused && renders_scene(request.shown(), &lit_boxes(request.shown())) {
             request.history = false;
             self.scene_paused = false;
         }

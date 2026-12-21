@@ -38,7 +38,6 @@ fn view(model: &Model, ui: bool) -> InputView<'_> {
     InputView {
         model,
         timeline: None,
-        inspecting: None,
         renderer: None,
         last_content: None,
         views: &VIEWS,

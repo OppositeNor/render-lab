@@ -13,7 +13,7 @@ use crate::volume::Volume;
 #[cfg(test)]
 mod tests;
 mod update;
-pub(crate) use update::{Edit, UpdateCtx, refuse_while_playing, update};
+pub(crate) use update::{Content, Edit, NoScenes, Scenes, refuse_while_playing, update};
 
 /// What the model knows of the loaded timeline: that there is one, and its clock. The timeline itself is content
 /// the viewer holds beside the model.
@@ -248,8 +248,8 @@ impl Model {
 
     /// The state that is rendered: the playing timeline's frame (of `timeline`, the loaded one), or the
     /// interactive state (a paused timeline's shot, or a demonstration with its animation applied while it
-    /// plays); the inspector key a read draws (`inspecting`) shown in it.
-    pub fn render_state(&self, timeline: Option<&Timeline>, inspecting: Option<&str>) -> ShotState {
+    /// plays).
+    pub fn render_state(&self, timeline: Option<&Timeline>) -> ShotState {
         let mut s = match timeline {
             Some(t) if self.timeline_playing() => t.state_at(self.timeline_frame),
             _ => {
@@ -272,11 +272,6 @@ impl Model {
         };
         if let Some(free) = self.free_view {
             s.free_camera = free;
-        }
-        // A read's inspection holds for its render, whatever it draws: a timeline's frame, or the shot a render
-        // that ends the timeline leaves.
-        if let Some(key) = inspecting {
-            crate::feature::graph::inspect(&mut s, Some(key.to_string()));
         }
         s
     }

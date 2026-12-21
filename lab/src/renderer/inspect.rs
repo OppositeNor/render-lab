@@ -255,7 +255,6 @@ impl Renderer {
     /// Makes (or keeps) the texture of each graph image the state shows,
     /// and writes its parameters (src/graph.rs `Show`, `INSPECT_PARAMS`).
     pub(super) fn prepare_inspections(&mut self, state: &ShotState, boxes: &[(String, String)]) {
-        use crate::graph::FrameGraph;
         use crate::utility::inset::view_texture;
         let shown = shown_images(state, boxes);
         let gone: Vec<String> = self
@@ -269,6 +268,11 @@ impl Renderer {
             self.egui_renderer.free_texture(&x.id);
             self.textures.remove(&view_texture(&name));
         }
+        self.prepare_images(shown);
+    }
+
+    fn prepare_images(&mut self, shown: Vec<Shown>) {
+        use crate::graph::FrameGraph;
         if shown.is_empty() {
             return;
         }
@@ -533,6 +537,71 @@ impl Renderer {
             .filter(|(n, _)| !card_image(n))
             .map(|(n, x)| (n.clone(), x.key.clone()))
             .collect()
+    }
+
+    /// Draw the main scene once at the last viewport size and read back one resource. The render
+    /// advances scene history while the window keeps its frame, layout and image bindings.
+    pub fn render_inspect(
+        &mut self,
+        shown: SceneShown,
+        time: f32,
+        key: String,
+    ) -> Option<(Vec<u8>, [u32; 2])> {
+        let boxes = one_frame::lit_boxes(shown);
+        if one_frame::scene_paused(shown) || !one_frame::renders_scene(shown, &boxes) {
+            return None;
+        }
+        // The first render after a pause starts fresh, even when a read gets there before the window.
+        let history = !std::mem::take(&mut self.scene_paused);
+        let state = shown.state;
+        let layout = self.last_layout;
+        let viewport_size = layout.render_size_px();
+        self.enter(ViewId::MAIN);
+        self.view_scene(investigation::current().scene(state));
+        self.fetches.collect(&self.gpu.device, false);
+        self.targets_at(viewport_size);
+        // A split scene area draws the main view from its own pane's state (`Investigation::panes`).
+        let pane = if shown.scene_type == SceneType::ThreeD {
+            investigation::current().panes(state).pop()
+        } else {
+            None
+        };
+        let scene_state = pane.as_ref().map_or(state, |m| &m.state);
+        self.select_data(scene_state, !history);
+        self.plan_program(scene_state, history, viewport_size);
+        let size = [viewport_size[0] as f32, viewport_size[1] as f32];
+        let mut content =
+            crate::shader_data::build_frame(scene_state, &self.statics, size, layout.scale, time);
+        self.hold_still(&mut content, viewport_size, history);
+        self.upload(&content);
+        self.upload_draws(&content);
+        // The encoder writes every active inspection. Keep the frame's targets and texture names
+        // out of reach until the request's own capture is complete.
+        let frame_inspections = std::mem::take(&mut self.inspections);
+        let frame_textures = std::mem::take(&mut self.textures);
+        let name = crate::feature::graph::INSPECTOR;
+        self.prepare_images(vec![Shown::of(name.to_owned(), key)]);
+        let mut encoder = self
+            .gpu
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("inspect"),
+            });
+        // Timed as the main view, which is what lets the inspector capture after its node.
+        self.encode_scene(&mut encoder, &content, true);
+        if let Some(t) = self.timing.as_mut() {
+            t.resolve(&mut encoder);
+        }
+        self.gpu.queue.submit([encoder.finish()]);
+        if let Some(t) = self.timing.as_mut() {
+            t.submitted(&self.gpu.device);
+        }
+        let image = self.read_inspection(name);
+        for (_, capture) in std::mem::replace(&mut self.inspections, frame_inspections) {
+            self.egui_renderer.free_texture(&capture.id);
+        }
+        self.textures = frame_textures;
+        image
     }
 
     /// A graph image's texture read back (RGBA8, its size).

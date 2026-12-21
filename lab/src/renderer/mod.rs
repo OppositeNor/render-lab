@@ -24,6 +24,7 @@ pub use crate::readback::{padded_row_bytes, read_buffer, readback_buffer, unpad_
 mod encode;
 mod inspect;
 mod one_frame;
+pub use one_frame::SceneShown;
 mod reads;
 mod shading;
 mod targets;
@@ -32,16 +33,6 @@ use inspect::*;
 use shading::*;
 pub use targets::*;
 use views::*;
-
-/// Where a frame put its views (`Renderer::geometry`): its layout, the main camera's corner while the free camera
-/// is on, its views, and the views over the main one.
-#[derive(Clone)]
-pub struct FrameGeometry {
-    layout: Layout,
-    main_view: Option<egui::Rect>,
-    views: Vec<(ViewId, egui::Rect)>,
-    overs: Vec<(ViewId, &'static str, crate::camera::OrbitCamera)>,
-}
 
 pub struct Renderer {
     /// The last frame's `still_key` and `scene_key`, and how many frames in a row had each.
@@ -592,24 +583,6 @@ impl Renderer {
     /// struct panel is hidden). Picking uses this.
     pub fn frame_layout(&self) -> Layout {
         self.last_layout
-    }
-
-    /// Where the last frame put its views: what a crop of its pixels needs.
-    pub fn geometry(&self) -> FrameGeometry {
-        FrameGeometry {
-            layout: self.last_layout,
-            main_view: self.last_main_view,
-            views: self.last_views.clone(),
-            overs: self.last_overs.clone(),
-        }
-    }
-
-    /// Puts back the places of a frame drawn before (whose pixels are put back too).
-    pub fn restore_geometry(&mut self, geometry: FrameGeometry) {
-        self.last_layout = geometry.layout;
-        self.last_main_view = geometry.main_view;
-        self.last_views = geometry.views;
-        self.last_overs = geometry.overs;
     }
 
     /// The last frame's views and their places on screen, back to front (src/view.rs);

@@ -8,6 +8,7 @@ use crate::shot::{DemoId, PanelMode, ShotState, Timeline};
 use crate::ui::DockTab;
 use crate::view::ViewId;
 use crate::viewer::ViewerExit;
+use crate::viewer::effect::Effect;
 use crate::viewer::follow_ups::{self, Viewer};
 use crate::viewer::model::{Model, TimelineFacts};
 use crate::viewer::msg::{After, Change, Msg, Outcome, Refusal, Source};
@@ -134,7 +135,14 @@ impl TestViewer {
 impl Viewer for TestViewer {
     fn update_model(&mut self, msg: Msg) -> Result<Outcome, Refusal> {
         self.sent.push(msg.change.clone());
-        crate::viewer::model::update(&mut self.model, &mut self.parts.cx(), msg)
+        let outcome = crate::viewer::model::update(
+            &mut self.model,
+            &self.parts.cx(),
+            &mut crate::viewer::model::NoScenes,
+            msg,
+        )?;
+        self.parts.effects.extend(outcome.effects.iter().cloned());
+        Ok(outcome)
     }
 
     fn features_mut(&mut self) -> &mut crate::feature::Features {
@@ -329,10 +337,10 @@ fn unsaved_work_holds_home_until_the_user_answers() {
             v.model.confirm().map(|c| c.message.as_str()),
             Some("unsaved")
         );
-        assert!(!v.parts.leaving);
+        assert!(!v.parts.effects.contains(&Effect::Exit(ViewerExit::Back)));
         v.act(Change::Confirm(true)).unwrap();
         assert_eq!(v.model.confirm(), None);
-        assert_eq!((v.parts.exit, v.parts.leaving), (ViewerExit::Back, true));
+        assert!(v.parts.effects.contains(&Effect::Exit(ViewerExit::Back)));
     });
 }
 

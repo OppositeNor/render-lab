@@ -32,7 +32,6 @@
 
 use crate::animation::Intro;
 use crate::camera::Projector;
-use crate::frame::FrameContent;
 use crate::gpu::{self, Gpu};
 use crate::investigation;
 use crate::loading::{self, Loading};
@@ -70,8 +69,10 @@ mod remote;
 /// The offscreen viewer the RPC session drives.
 pub mod session;
 mod snapshot;
+mod view;
 use control::clock::ClockController;
 use control::input::InputController;
+use control::watcher::ShaderWatcher;
 use effect::Effect;
 use frame::*;
 pub use headless::run_headless;
@@ -80,6 +81,7 @@ pub(crate) use model::{Edit, refuse_while_playing};
 pub use msg::{CameraTarget, Change, GestureId};
 pub(crate) use msg::{Moved, Msg, Refusal, Source};
 pub use snapshot::*;
+use view::window::{Presented, WindowView};
 
 /// How far Left and Right skip on a timeline, and how long the viewport says so.
 const SKIP_SECONDS: i64 = 10;
@@ -163,9 +165,9 @@ pub struct App {
     options: ViewerOptions,
     /// What the user and agents change (model.rs); only `update` writes it.
     model: Model,
-    pub surface: Option<Surface>,
+    /// The window's view: its surface and what the last frames drew there (view/window.rs).
+    window: WindowView,
     pub renderer: Option<Renderer>,
-    pending: Option<Pending>,
     /// The loaded timeline: content, set once when the viewer opens (the model's `TimelineFacts` are its).
     timeline: Option<Timeline>,
     /// The wall clock: the frame's step, the playing timeline's anchor, the skip notice, the frame times.
@@ -178,36 +180,14 @@ pub struct App {
     moved: msg::Moved,
     /// What the keyboard and the pointer hold between events.
     input: InputController,
-    pub ui_has_pointer: bool,
-    /// The dock's slider rectangles from the last frame.
-    pub dock_widgets: Vec<(String, egui::Rect)>,
-    pub last_content: Option<FrameContent>,
-    /// The main view's last content when it was not the one on screen (the free camera on).
-    last_main_content: Option<FrameContent>,
-    /// The insets of the last frame drawn, for clicks (`UiReport::insets`).
-    last_insets: Vec<crate::ui::InsetArea>,
-    /// Every beat of the timeline, for the bar's hover preview.
-    bar_sections: Vec<crate::ui::BarSection>,
-    /// The bar's hover preview drawn last frame (for the autotest).
-    pub bar_hover: Option<String>,
-    frames: u64,
-    /// The frames shown: presented to the window (or, without one, drawn as it would be). The inspector's
-    /// renders count in `frames`, not here.
-    presented: u64,
-    /// The inspector key an agent's read draws in this render (src/viewer/session.rs): a playing timeline's shot
-    /// shows it too, for that render alone.
-    inspecting: Option<String>,
     autotest: Option<Box<dyn ViewerTest>>,
     /// Measure the frame's GPU time per pass even when no panel asks for it (the RPC session's `perf`).
     measure_timing: bool,
-    /// Whether the viewer watches the checkout's shaders and reloads them by itself (the desktop's): an RPC
-    /// session reloads only when its client asks.
-    auto_reload: bool,
+    /// The checkout's shaders watched for live reload (the desktop's; an RPC session reloads when asked).
+    watcher: ShaderWatcher,
     pub exit: ViewerExit,
     /// The Home button was pressed: the event loop exits after this frame.
     pub leaving: bool,
-    /// F11: save the next presented frame (`readback::screenshot`).
-    screenshot: bool,
     /// Messages over the viewer (src/popup.rs), such as where a screenshot went.
     popups: Popups,
     error: Option<anyhow::Error>,
@@ -217,8 +197,6 @@ pub struct App {
     feature_actions: Vec<Change>,
     /// Opened on a tab (`ViewerOptions::tab`): its feature is told so once the scene can set up a view.
     tab_opening: bool,
-    /// The window's cursor as last set (egui's request, src/renderer/ `cursor`).
-    cursor_icon: egui::CursorIcon,
 }
 
 impl App {
@@ -279,37 +257,24 @@ impl App {
         Ok(App {
             options,
             model,
-            surface: None,
+            window: WindowView::new(timeline.as_ref()),
             renderer: None,
-            pending: None,
-            bar_sections: timeline.as_ref().map(bar_sections).unwrap_or_default(),
-            bar_hover: None,
             timeline,
             clock,
             shader_reload: None,
             audio,
             moved: Default::default(),
             input: InputController::default(),
-            ui_has_pointer: false,
-            dock_widgets: Vec::new(),
-            last_content: None,
-            last_main_content: None,
-            last_insets: Vec::new(),
-            frames: 0,
-            presented: 0,
-            inspecting: None,
             autotest,
             measure_timing: false,
-            auto_reload: true,
+            watcher: ShaderWatcher::new(),
             exit: ViewerExit::Closed,
             leaving: false,
-            screenshot: false,
             popups: Popups::default(),
             error: None,
             features: features(),
             feature_actions: Vec::new(),
             tab_opening,
-            cursor_icon: egui::CursorIcon::Default,
         })
     }
 
@@ -379,7 +344,7 @@ impl App {
     /// Watches the shaders and reloads them live, as the desktop viewer does, or (the RPC session) waits for its
     /// client's `reload`.
     pub fn set_auto_reload(&mut self, on: bool) {
-        self.auto_reload = on;
+        self.watcher.set_attached(on);
     }
 
     /// Whether the timeline is playing (and owns the shot).
@@ -402,8 +367,7 @@ impl App {
     /// interactive state (a paused timeline's shot, or a demonstration with
     /// its animation applied while it plays).
     pub fn render_state(&self) -> ShotState {
-        self.model
-            .render_state(self.timeline.as_ref(), self.inspecting.as_deref())
+        self.model.render_state(self.timeline.as_ref())
     }
 
     pub fn default_state(&mut self, demo: impl Into<DemoId>) -> ShotState {

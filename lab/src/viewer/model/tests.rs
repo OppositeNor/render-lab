@@ -3,10 +3,12 @@
 
 use super::*;
 use crate::camera::OrbitCamera;
+use crate::viewer::ViewerExit;
+use crate::viewer::effect::Effect;
 use crate::viewer::msg::{Change, Msg, Refusal, Source};
-use crate::viewer::{ViewerExit, ViewerOptions};
 
 mod clock;
+mod effects;
 mod follow_ups;
 
 /// The parts of the viewer `update` reaches besides the model, owned by the test.
@@ -15,10 +17,10 @@ struct Parts {
     timeline: Option<crate::shot::Timeline>,
     /// The frame the playing timeline's clock reads now.
     timeline_now: u64,
-    exit: ViewerExit,
-    leaving: bool,
-    popups: crate::popup::Popups,
-    options: ViewerOptions,
+    /// The windows the last frame drew, if any.
+    drawn: Option<crate::ui::Layout>,
+    /// The effects every change sent so far asked for, in order.
+    effects: Vec<crate::viewer::effect::Effect>,
     features: crate::feature::Features,
 }
 
@@ -27,41 +29,19 @@ impl Parts {
         Parts {
             timeline: None,
             timeline_now: 0,
-            exit: ViewerExit::Closed,
-            leaving: false,
-            popups: Default::default(),
-            options: ViewerOptions {
-                timeline: None,
-                audio: None,
-                manifest_dir: Default::default(),
-                ui_scale: 1.0,
-                autotest: None,
-                width: 320,
-                height: 180,
-                locale: None,
-                start_frame: 0,
-                fullscreen: false,
-                narration: crate::volume::Volume::new(100),
-                tab: None,
-                demo: None,
-                layout: Default::default(),
-                settings: None,
-            },
+            drawn: None,
+            effects: Vec::new(),
             // No feature: none holds unsaved work, none adds a view.
             features: crate::feature::Features::default(),
         }
     }
 
-    fn cx(&mut self) -> UpdateCtx<'_> {
-        UpdateCtx {
+    fn cx(&self) -> Content<'_> {
+        Content {
             timeline: self.timeline.as_ref(),
-            renderer: None,
-            inspecting: None,
+            drawn: self.drawn,
+            overs: Vec::new(),
             timeline_now: self.timeline_now,
-            exit: &mut self.exit,
-            leaving: &mut self.leaving,
-            popups: &mut self.popups,
-            options: &self.options,
             features: &self.features,
         }
     }
@@ -77,7 +57,9 @@ impl Parts {
         source: Source,
         change: Change,
     ) -> Result<crate::viewer::msg::Outcome, Refusal> {
-        update(model, &mut self.cx(), Msg::new(source, change))
+        let outcome = update(model, &self.cx(), &mut NoScenes, Msg::new(source, change))?;
+        self.effects.extend(outcome.effects.iter().cloned());
+        Ok(outcome)
     }
 
     fn check(&mut self, model: &Model, change: &Change) -> Result<(), Refusal> {
@@ -87,20 +69,27 @@ impl Parts {
 
 /// A model of the test investigation's first demonstration; `facts`: a timeline is loaded, with that clock.
 fn model(facts: Option<TimelineFacts>) -> Model {
-    let demo = crate::investigation::current().demos()[0];
     Model::new(
         Opening {
-            shot: ShotState::for_demo(demo),
             timeline: facts,
-            timeline_frame: 0,
-            timeline_mode: false,
-            narration: crate::volume::Volume::new(100),
-            tab: DockTab::default(),
-            layout: Default::default(),
-            intro: None,
+            ..opening()
         },
         1,
     )
+}
+
+/// The opening of the test investigation's first demonstration, without a timeline.
+fn opening() -> Opening {
+    Opening {
+        shot: ShotState::for_demo(crate::investigation::current().demos()[0]),
+        timeline: None,
+        timeline_frame: 0,
+        timeline_mode: false,
+        narration: crate::volume::Volume::new(100),
+        tab: DockTab::default(),
+        layout: Default::default(),
+        intro: None,
+    }
 }
 
 /// A model whose timeline (only its clock: no shot to draw) plays.
@@ -200,7 +189,7 @@ fn home_leaves_when_nothing_is_unsaved() {
         let mut parts = Parts::new();
         let mut m = model(None);
         parts.send(&mut m, Change::Home).unwrap();
-        assert_eq!((parts.exit, parts.leaving), (ViewerExit::Back, true));
+        assert!(parts.effects.contains(&Effect::Exit(ViewerExit::Back)));
         assert_eq!(m.confirm(), None);
     });
 }

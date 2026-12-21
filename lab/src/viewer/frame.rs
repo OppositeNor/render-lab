@@ -104,7 +104,8 @@ impl App {
     }
 
     pub fn configure(&mut self, size: PhysicalSize<u32>) {
-        let (Some(surface), Some(renderer)) = (self.surface.as_mut(), self.renderer.as_mut())
+        let (Some(surface), Some(renderer)) =
+            (self.window.surface.as_mut(), self.renderer.as_mut())
         else {
             return;
         };
@@ -119,6 +120,11 @@ impl App {
 
     /// Advance the clocks and render the frame with its chrome into the
     /// renderer's target (and `readback`), applying what its controls did.
+    ///
+    /// The frame's order, kept: the clock's step, the fly camera's step, the shader watcher, the clock's
+    /// messages, the opened tab's feature, the features updated, the render state (and the intro's camera), the
+    /// chrome, the features' frame requests, the draw, the window's view state from its report, the popups'
+    /// actions, the focus check, the chrome's actions, the features updated again; `redraw` then presents it.
     pub(super) fn render(&mut self, readback: Option<&wgpu::Buffer>) -> Result<()> {
         let now = Instant::now();
         // The frame's step: the wall clock's since the last (at most 0.1 s), or a snapshot's fixed step.
@@ -148,7 +154,7 @@ impl App {
         let mut chrome = self.chrome(now, caption);
         self.ask_features(&mut chrome, &state);
         // The frame a screenshot is taken of shows no popup.
-        chrome.popups.hidden = self.screenshot;
+        chrome.popups.hidden = self.window.screenshot;
         // Paused on a diagram beat, the diagram stays, in its panel, zoomed and panned by the pointer.
         let paused_diagram = self.paused_diagram();
         let shown = self.beat_shown();
@@ -156,7 +162,7 @@ impl App {
             chrome.diagram = Some(self.diagram_page());
         }
         let raw_input = egui::RawInput {
-            time: Some(self.frames as f64 / 60.0),
+            time: Some(self.window.frames as f64 / 60.0),
             events: self.input.take_egui_events(),
             ..Default::default()
         };
@@ -186,24 +192,24 @@ impl App {
             },
             readback,
         );
-        self.ui_has_pointer = chrome.ui_has_pointer;
-        self.bar_hover = chrome.hover.take();
+        self.window.ui_has_pointer = chrome.ui_has_pointer;
+        self.window.bar_hover = chrome.hover.take();
         let cursor = self.renderer().cursor;
-        if cursor != self.cursor_icon {
-            self.cursor_icon = cursor;
-            if let Some(surface) = &self.surface {
+        if cursor != self.window.cursor_icon {
+            self.window.cursor_icon = cursor;
+            if let Some(surface) = &self.window.surface {
                 surface.window.set_cursor(window_cursor(cursor));
             }
         }
-        self.dock_widgets = std::mem::take(&mut chrome.widgets);
+        self.window.dock_widgets = std::mem::take(&mut chrome.widgets);
         self.features = std::mem::take(&mut chrome.features);
         self.popups = std::mem::take(&mut chrome.popups);
         for action in self.popups.take_actions() {
             popup::perform(action);
         }
         if result.content.is_some() {
-            self.last_content = result.content;
-            self.last_main_content = result.main_content;
+            self.window.last_content = result.content;
+            self.window.last_main_content = result.main_content;
             // A focused view that is gone gives the focus back to the main view.
             if !self
                 .renderer()
@@ -213,7 +219,7 @@ impl App {
             {
                 let _ = self.send(Msg::user(Change::SetFocus(ViewId::MAIN)));
             }
-            self.last_insets = result.report.insets;
+            self.window.last_insets = result.report.insets;
         }
         self.send_actions(chrome.actions);
         self.update_features();
@@ -231,37 +237,24 @@ impl App {
         }
     }
 
-    /// Live reload: about twice a second, the checkout's WGSL files changed since are read
-    /// again and every pipeline made from them (a broken edit keeps the last good ones).
+    /// Live reload: the shader watcher's changed WGSL files are read again and every pipeline made from them
+    /// (a broken edit keeps the last good ones).
     fn reload_shaders(&mut self, now: Instant) {
-        if self.auto_reload
-            && self.frames.is_multiple_of(30)
-            && let Some(renderer) = self.renderer.as_mut()
-        {
-            let changed = crate::resources::reload_changed();
-            if !changed.is_empty() {
-                use crate::i18n::{args, tr_with};
-                let files: Vec<String> = changed
-                    .iter()
-                    .map(|id| {
-                        crate::resources::get(id)
-                            .source()
-                            .rsplit('/')
-                            .next()
-                            .unwrap_or_default()
-                            .to_string()
-                    })
-                    .collect();
-                self.shader_reload = Some(match renderer.reload_shaders() {
-                    Ok(()) => (
-                        tr_with("graph-reloaded", args!(files = files.join(", "))),
-                        false,
-                        now,
-                    ),
-                    Err(e) => (tr_with("graph-reload_failed", args!(error = e)), true, now),
-                });
-            }
-        }
+        let Some(renderer) = self.renderer.as_mut() else {
+            return;
+        };
+        let Some(files) = self.watcher.poll(self.window.frames) else {
+            return;
+        };
+        use crate::i18n::{args, tr_with};
+        self.shader_reload = Some(match renderer.reload_shaders() {
+            Ok(()) => (
+                tr_with("graph-reloaded", args!(files = files.join(", "))),
+                false,
+                now,
+            ),
+            Err(e) => (tr_with("graph-reload_failed", args!(error = e)), true, now),
+        });
     }
 
     /// The clock moved on by `dt`: its messages (a playing timeline's frame, the demonstration's time) sent.
@@ -303,7 +296,7 @@ impl App {
                         .collect()
                 })
                 .unwrap_or_default(),
-            sections: self.bar_sections.clone(),
+            sections: self.window.bar_sections.clone(),
             fps: self.timeline.as_ref().map_or(30, |t| t.fps),
             hover: None,
             caption,
@@ -482,68 +475,37 @@ impl App {
         }
     }
 
+    /// The inspector's image of `key` (`<node>.<resource>`, checked): the shot on screen drawn once more on the
+    /// main view with the inspection added (`Renderer::render_inspect`), read back. Neither the model nor the
+    /// window's frame changes; the view's history takes the render. None without a scene, or where the frame shows
+    /// none.
+    pub(super) fn inspection(&mut self, key: String) -> Option<(Vec<u8>, [u32; 2])> {
+        let state = self.model.with_intro(self.render_state());
+        let shown = self.beat_shown();
+        let time = self.clock();
+        let renderer = self.renderer.as_mut()?;
+        renderer.render_inspect(
+            crate::renderer::SceneShown {
+                state: &state,
+                scene_type: shown.kind,
+                diagram: shown.diagram.as_ref().map(OwnedDiagram::borrowed),
+                math: shown.math.as_deref(),
+            },
+            time,
+            key,
+        )
+    }
+
     /// Renders the frame (into `readback` too, if given) and presents it; headless (no window), the rendered
     /// frame is the one shown.
     pub(super) fn redraw(&mut self, readback: Option<&wgpu::Buffer>) -> Result<()> {
         self.render(readback)?;
-        let Some(surface) = self.surface.as_ref() else {
-            self.frames += 1;
-            self.presented += 1;
-            return Ok(());
-        };
-        // Present: blit the RGBA frame to the swapchain.
         let renderer = self.renderer.as_ref().unwrap();
-        let frame = match surface.surface.get_current_texture() {
-            wgpu::CurrentSurfaceTexture::Success(t)
-            | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
-            wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
-                let size = surface.window.inner_size();
-                self.configure(size);
-                return Ok(());
-            }
-            _ => return Ok(()),
-        };
-        let view = frame.texture.create_view(&Default::default());
-        let mut encoder = renderer
-            .gpu
-            .device
-            .create_command_encoder(&Default::default());
-        {
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("blit"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &view,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
-            pass.set_pipeline(&surface.blit);
-            pass.set_bind_group(0, renderer.frame_bind_group_ref(), &[]);
-            pass.set_bind_group(1, &surface.blit_group, &[]);
-            pass.draw(0..3, 0..1);
+        match self.window.present(renderer, &self.options.manifest_dir) {
+            Presented::Shown(Some(saved)) => self.popups.push(Popup::screenshot(&saved)),
+            Presented::Shown(None) | Presented::Skipped => {}
+            Presented::Outdated(size) => self.configure(size),
         }
-        renderer.gpu.queue.submit([encoder.finish()]);
-        if std::mem::take(&mut self.screenshot) {
-            let saved = crate::readback::screenshot(
-                &renderer.gpu.device,
-                &renderer.gpu.queue,
-                &frame.texture,
-                &self.options.manifest_dir,
-            );
-            self.popups.push(Popup::screenshot(&saved));
-        }
-        surface.window.pre_present_notify();
-        renderer.gpu.queue.present(frame);
-        self.frames += 1;
-        self.presented += 1;
         Ok(())
     }
 }
