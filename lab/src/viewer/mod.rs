@@ -23,9 +23,8 @@
 //! paused. The narration's volume is set in the dock and at the bar's end,
 //! playing or not; a playing narration restarts where it is to take it.
 //!
-//! `viewer-autotest --report REPORT` drives the same input handlers with the
-//! investigation's scripted sequence (`ViewerTest`, including a real window
-//! resize) and writes a JSON report.
+//! `viewer-autotest --report REPORT` sends the investigation's scripted
+//! changes through the viewer's update and writes a JSON report.
 //!
 //! The viewer runs on an event loop it is given (`run_on`), so the homepage
 //! can open it and get the window back when it closes.
@@ -55,23 +54,21 @@ use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::platform::run_on_demand::EventLoopExtRunOnDemand;
 use winit::window::{Window, WindowId};
 
-mod actions;
 mod control;
 mod effect;
-mod events;
 mod feature_context;
-pub use feature_context::ViewContext;
 #[cfg(test)]
-pub(crate) use model::NoScenes;
-pub(crate) use model::Scenes;
-mod frame;
-mod input;
+pub(crate) use effect::NoScenes;
+pub(crate) use effect::Scenes;
+pub use feature_context::ViewContext;
 mod model;
 mod msg;
-mod remote;
 mod runtime;
 pub(crate) use control::rpc::Controller;
+pub(crate) use control::script;
+pub use control::script::Event;
 pub use runtime::Runtime;
+pub(crate) use runtime::Viewer;
 pub use view::query;
 mod snapshot;
 mod view;
@@ -79,7 +76,7 @@ use control::clock::ClockController;
 use control::input::InputController;
 use control::watcher::ShaderWatcher;
 use effect::Effect;
-use frame::*;
+use view::frame::*;
 
 pub use model::Model;
 pub(crate) use model::{Edit, refuse_while_playing};
@@ -138,10 +135,12 @@ pub enum ViewerExit {
 
 /// A scripted test of the viewer, driven once per redraw (`viewer-autotest`).
 pub trait ViewerTest {
-    /// Drive the viewer for one redraw; true when the test is finished.
-    fn tick(&mut self, app: &mut App) -> bool;
-    /// The window reported a new size.
-    fn resized(&mut self, width: u32, height: u32);
+    /// Changes to apply after this redraw, in order. Return an empty list to wait.
+    fn tick(&mut self, model: &Model) -> Vec<Change>;
+    /// Receive window events between redraws.
+    fn on_event(&mut self, _event: &Event) {}
+    /// End the test after the current tick's changes have run.
+    fn done(&self) -> bool;
     /// Write the JSON report; true if every check passed.
     fn finish(&self) -> Result<bool>;
     fn report(&self) -> &std::path::Path;
@@ -166,227 +165,10 @@ struct Pending {
     screen: loading::Screen,
 }
 
-pub struct App {
-    options: ViewerOptions,
-    /// What the user and agents change (model.rs); only `update` writes it.
-    model: Model,
-    /// The window's view: its surface and what the last frames drew there (view/window.rs).
-    window: WindowView,
-    pub renderer: Option<Renderer>,
-    /// The loaded timeline: content, set once when the viewer opens (the model's `TimelineFacts` are its).
-    timeline: Option<Timeline>,
-    /// The wall clock: the frame's step, the playing timeline's anchor, the skip notice, the frame times.
-    clock: ClockController,
-    /// The last live reload of the shaders: what it says, whether it failed,
-    /// and when (a success shows for a few seconds, a failure until fixed).
-    shader_reload: Option<(String, bool, Instant)>,
-    audio: Option<crate::audio::AudioPlayer>,
-    /// Who moved the cameras, or started the playback, since an agent's animations last looked (src/rpc/animate.rs).
-    moved: msg::Moved,
-    /// What the keyboard and the pointer hold between events.
-    input: InputController,
-    autotest: Option<Box<dyn ViewerTest>>,
-    /// Measure the frame's GPU time per pass even when no panel asks for it (the RPC session's `perf`).
-    measure_timing: bool,
-    /// The checkout's shaders watched for live reload (the desktop's; an RPC session reloads when asked).
-    watcher: ShaderWatcher,
-    pub exit: ViewerExit,
-    /// The Home button was pressed: the event loop exits after this frame.
-    pub leaving: bool,
-    /// Messages over the viewer (src/popup.rs), such as where a screenshot went.
-    popups: Popups,
-    error: Option<anyhow::Error>,
-    /// The viewer's features (src/feature/): each one's state.
-    pub features: crate::feature::Features,
-    /// Opened on a tab (`ViewerOptions::tab`): its feature is told so once the scene can set up a view.
-    tab_opening: bool,
-}
-
-impl App {
-    fn new(options: ViewerOptions) -> Result<App> {
-        let timeline = options
-            .timeline
-            .as_ref()
-            .map(|p| Timeline::load(p))
-            .transpose()?;
-        crate::i18n::set(
-            options
-                .locale
-                .or(timeline.as_ref().map(|t| t.locale))
-                .unwrap_or_default(),
-        );
-        // The autotest checks the camera, so it opens straight on the shot.
-        let glide = options.autotest.is_none();
-        Self::with_timeline(
-            options,
-            timeline,
-            |state| {
-                let scene = investigation::current().demo_scene(state.demo);
-                glide.then(|| Intro::random().fit(state.camera, |c| scene.camera_clear(c.eye())))
-            },
-            || crate::feature::Features::new(investigation::current()),
-        )
-    }
-
-    fn with_timeline(
-        options: ViewerOptions,
-        timeline: Option<Timeline>,
-        intro: impl FnOnce(&ShotState) -> Option<crate::animation::IntroMove>,
-        features: impl FnOnce() -> crate::feature::Features,
-    ) -> Result<App> {
-        let autotest = Self::autotest_of(&options)?;
-        let audio = Self::narration_player(&options);
-        let narration = options.narration;
-        // A timeline opens on its first frame, paused; the autotest starts in the free demonstrations.
-        let start_in_timeline = timeline.is_some() && autotest.is_none();
-        let (start_frame, state) = Self::opening(&options, timeline.as_ref(), start_in_timeline);
-        let tab_opening = options.tab.is_some();
-        // The autotest moves a playing timeline on one frame per redraw.
-        let mut clock = ClockController::new(Instant::now(), start_frame);
-        clock.set_frame_by_frame(autotest.is_some());
-        let features = features();
-        let model = Model::new(
-            model::Opening {
-                features: crate::feature::Models::new(&features),
-                intro: intro(&state),
-                shot: state,
-                timeline: timeline.as_ref().map(model::TimelineFacts::of),
-                timeline_frame: start_frame,
-                timeline_mode: start_in_timeline,
-                narration,
-                tab: options.tab.unwrap_or_default(),
-                layout: options.layout,
-            },
-            NEXT_DEMO_INSTANCE.fetch_add(1, Ordering::Relaxed),
-        );
-        Ok(App {
-            options,
-            model,
-            window: WindowView::new(timeline.as_ref()),
-            renderer: None,
-            timeline,
-            clock,
-            shader_reload: None,
-            audio,
-            moved: Default::default(),
-            input: InputController::default(),
-            autotest,
-            measure_timing: false,
-            watcher: ShaderWatcher::new(),
-            exit: ViewerExit::Closed,
-            leaving: false,
-            popups: Popups::default(),
-            error: None,
-            features,
-            tab_opening,
-        })
-    }
-
-    /// The timeline's frame the viewer opens on, and the state it shows: that frame's, when it opens in the
-    /// timeline, else the demonstration the options name (or the first).
-    fn opening(
-        options: &ViewerOptions,
-        timeline: Option<&Timeline>,
-        start_in_timeline: bool,
-    ) -> (u64, ShotState) {
-        let start_frame = timeline.map_or(0, |t| {
-            options.start_frame.min(t.total_frames.saturating_sub(1))
-        });
-        let state = match (timeline, start_in_timeline) {
-            (Some(t), true) => t.state_at(start_frame),
-            _ => ShotState::for_demo(
-                options
-                    .demo
-                    .unwrap_or_else(|| investigation::current().demos()[0]),
-            ),
-        };
-        (start_frame, state)
-    }
-
-    /// The investigation's viewer autotest, when the options ask for one (an error when it has none).
-    fn autotest_of(options: &ViewerOptions) -> Result<Option<Box<dyn ViewerTest>>> {
-        let autotest = match options.autotest.clone() {
-            Some(report) => Some(investigation::current().viewer_test(report).ok_or_else(
-                || {
-                    anyhow::anyhow!(
-                        "{} has no viewer autotest",
-                        investigation::current().title()
-                    )
-                },
-            )?),
-            None => None,
-        };
-        Ok(autotest)
-    }
-
-    /// The narration's player, at the viewer's volume, when the timeline has a narration.
-    fn narration_player(options: &ViewerOptions) -> Option<crate::audio::AudioPlayer> {
-        let mut audio = options
-            .audio
-            .clone()
-            .and_then(|a| crate::audio::AudioPlayer::new(a, &options.manifest_dir));
-        if let Some(a) = audio.as_mut() {
-            a.set_gain(options.narration.gain());
-        }
-        audio
-    }
-
-    /// What the user and agents change: read it here; change it with `send` (a `ViewerTest`: `apply_scripted`).
-    pub fn model(&self) -> &Model {
-        &self.model
-    }
-
-    pub fn renderer(&self) -> &Renderer {
-        self.renderer.as_ref().expect("renderer")
-    }
-
-    /// Measures the frame's GPU time per pass from now on, even when no panel asks for it.
-    pub fn set_measure_timing(&mut self, on: bool) {
-        self.measure_timing = on;
-    }
-
-    /// Watches the shaders and reloads them live, as the desktop viewer does, or (the RPC session) waits for its
-    /// client's `reload`.
-    pub fn set_auto_reload(&mut self, on: bool) {
-        self.watcher.set_attached(on);
-    }
-
-    /// Whether the timeline is playing (and owns the shot).
-    pub fn timeline_playing(&self) -> bool {
-        self.model.timeline_playing()
-    }
-
-    /// Paused on a 2D scene of the timeline: the viewport keeps showing its
-    /// page (a diagram or a sources card), not the 3D state behind it.
-    pub fn paused_page(&self) -> bool {
-        self.model.paused_page(self.timeline.as_ref())
-    }
-
-    /// Paused on a 2D scene that shows a diagram: the viewport is the diagram's panel, zoomed and panned.
-    pub fn paused_diagram(&self) -> bool {
-        self.model.paused_diagram(self.timeline.as_ref())
-    }
-
-    /// The state that is rendered: the playing timeline's frame, or the
-    /// interactive state (a paused timeline's shot, or a demonstration with
-    /// its animation applied while it plays).
-    pub fn render_state(&self) -> ShotState {
-        self.model.render_state(self.timeline.as_ref())
-    }
-
-    pub fn default_state(&mut self, demo: impl Into<DemoId>) -> ShotState {
-        let demo = demo.into();
-        self.renderer
-            .as_mut()
-            .map(|r| r.default_state(demo))
-            .unwrap_or_else(|| ShotState::for_demo(demo))
-    }
-}
-
 /// Open the viewer in its own event loop (`render-lab view`).
 pub fn run(options: ViewerOptions) -> Result<()> {
     // The viewer is made before the event loop, so an autotest the investigation lacks fails without a window.
-    let app = App::new(options)?;
+    let app = Viewer::new(options)?;
     let mut event_loop = EventLoop::new()?;
     Runtime::default()
         .run_window(&mut event_loop, app)

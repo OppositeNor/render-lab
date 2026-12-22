@@ -56,7 +56,7 @@ impl WindowView {
             last_main_content: None,
             last_insets: Vec::new(),
             bar_sections: timeline
-                .map(crate::viewer::frame::bar_sections)
+                .map(crate::viewer::view::frame::bar_sections)
                 .unwrap_or_default(),
             bar_hover: None,
             cursor_icon: egui::CursorIcon::Default,

@@ -5,11 +5,11 @@ use super::*;
 use crate::feature::{FeatureModel, FeatureMsg, FeatureView};
 
 pub struct ViewContext<'a> {
-    viewer: &'a mut App,
+    viewer: &'a mut Viewer,
     id: &'static str,
 }
 
-impl App {
+impl Viewer {
     pub(super) fn with_feature<T>(
         &mut self,
         id: &'static str,

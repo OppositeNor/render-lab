@@ -7,7 +7,7 @@ use crate::utility::inset::Picture;
 
 /// The node right after which `resource` holds what the frame made of it (its last writer that runs every
 /// frame, as its card in the resources panel shows it).
-pub fn last_writer(
+pub(crate) fn last_writer(
     investigation: &'static dyn Investigation,
     resource: &str,
 ) -> Result<String, SessionError> {
@@ -25,8 +25,8 @@ pub fn last_writer(
 
 /// The published image `key`: a picture the last frame carries (`FrameContent::images`), or a PNG resource by
 /// its full key.
-pub fn published_image(
-    app: &App,
+pub(crate) fn published_image(
+    app: &Viewer,
     investigation: &'static dyn Investigation,
     key: &str,
 ) -> Result<Image, SessionError> {
@@ -53,7 +53,7 @@ pub fn published_image(
 }
 
 /// A picture's pixels: its own, a texture the renderer can read back (an inspector's), or a PNG resource's.
-fn picture_image(app: &App, picture: &Picture) -> Result<Image, SessionError> {
+fn picture_image(app: &Viewer, picture: &Picture) -> Result<Image, SessionError> {
     match picture {
         Picture::Pixels { size, rgba, .. } => {
             let size = [size[0] as u32, size[1] as u32];
@@ -94,7 +94,7 @@ fn png_resource(key: &str) -> Result<Image, SessionError> {
 
 /// The keys `image:` takes for `app` now: the published images the last frame carries, and the PNG resources
 /// of its investigation's package.
-pub fn image_names(app: &App, investigation: &'static dyn Investigation) -> Vec<String> {
+pub(crate) fn image_names(app: &Viewer, investigation: &'static dyn Investigation) -> Vec<String> {
     let mut names: Vec<String> = Vec::new();
     if let Some(content) = app.window.last_content.as_ref() {
         names.extend(content.images.iter().map(|(name, _)| name.clone()));
@@ -113,8 +113,8 @@ pub fn image_names(app: &App, investigation: &'static dyn Investigation) -> Vec<
 
 /// The targets `read` takes on `app` now, each with its kind (`images.list`): its PNG resources are only the
 /// investigation's package's, though `read` takes another package's by its full key.
-pub fn targets(
-    app: &App,
+pub(crate) fn targets(
+    app: &Viewer,
     investigation: &'static dyn Investigation,
 ) -> Vec<(String, &'static str)> {
     let mut targets = vec![

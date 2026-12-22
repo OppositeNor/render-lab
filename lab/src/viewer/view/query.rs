@@ -1,7 +1,7 @@
 //! Queries on the viewer and the images of its last frame.
 
 mod images;
-pub use images::*;
+pub(crate) use images::*;
 
 use crate::investigation::Investigation;
 use crate::viewer::*;
@@ -128,13 +128,13 @@ pub struct OpenInfo {
     pub height: u32,
     pub ui_scale: f32,
     pub frame: u64,
-    /// The demonstration instance it shows (`App::demo_instance`), which later calls may name.
+    /// The demonstration instance it shows (`Viewer::demo_instance`), which later calls may name.
     pub instance: u64,
 }
 
 /// The last frame's GPU time per pass (and the recent frames' totals); `timestamps` is false when the GPU has no
 /// timestamp queries.
-pub fn performance(app: &mut App) -> Result<crate::ui::PerformanceView, SessionError> {
+pub(crate) fn performance(app: &mut Viewer) -> Result<crate::ui::PerformanceView, SessionError> {
     let Some(renderer) = app.renderer.as_mut() else {
         return Err(SessionError::NotOpen);
     };
@@ -146,8 +146,8 @@ pub fn performance(app: &mut App) -> Result<crate::ui::PerformanceView, SessionE
 
 /// The scene area (`name` None or `viewport`), or the named view, cropped from `frame` (`size`), the last frame
 /// `app` drew.
-pub fn crop_view(
-    app: &App,
+pub(crate) fn crop_view(
+    app: &Viewer,
     frame: &[u8],
     size: [u32; 2],
     name: Option<&str>,
@@ -158,7 +158,7 @@ pub fn crop_view(
 
 /// The part of the frame `name` is: the scene area (`None` or `viewport`), or the named view's rectangle.
 pub(in crate::viewer) fn view_crop_rect(
-    app: &App,
+    app: &Viewer,
     name: Option<&str>,
 ) -> Result<[u32; 4], SessionError> {
     let layout = app.renderer().frame_layout();
@@ -172,7 +172,7 @@ pub(in crate::viewer) fn view_crop_rect(
 }
 
 /// Whether `name` is a view of the frame `app` drew last.
-pub fn check_view(app: &App, name: &str) -> Result<(), SessionError> {
+pub(crate) fn check_view(app: &Viewer, name: &str) -> Result<(), SessionError> {
     if name == "viewport" || view_rect(app, name).is_some() {
         return Ok(());
     }
@@ -212,10 +212,10 @@ pub(in crate::viewer) fn inspect_key(
 }
 
 /// The inspector's image of `<node>.<resource>` right after `node`: the inspector draws it into its own texture,
-/// in one more render of the main view's scene (`App::inspection`), never presented and leaving the window's frame
+/// in one more render of the main view's scene (`Viewer::inspection`), never presented and leaving the window's frame
 /// as it was.
-pub fn inspect_image(
-    app: &mut App,
+pub(crate) fn inspect_image(
+    app: &mut Viewer,
     investigation: &'static dyn Investigation,
     node: &str,
     resource: &str,
@@ -233,7 +233,7 @@ pub fn inspect_image(
 }
 
 /// The pixel rectangle of the frame view `name`.
-fn view_rect(app: &App, name: &str) -> Option<[u32; 4]> {
+fn view_rect(app: &Viewer, name: &str) -> Option<[u32; 4]> {
     let renderer = app.renderer.as_ref()?;
     let id = match name {
         "main" => ViewId::MAIN,
@@ -266,7 +266,7 @@ fn view_rect(app: &App, name: &str) -> Option<[u32; 4]> {
 }
 
 /// The names a `read` may give a view: the frame's places.
-fn view_names(app: &App) -> Vec<String> {
+fn view_names(app: &Viewer) -> Vec<String> {
     let mut names = Vec::new();
     if let Some(renderer) = app.renderer.as_ref() {
         for (id, _) in &renderer.last_views {
@@ -359,8 +359,8 @@ pub(crate) fn read_back(
 }
 
 /// The main and free cameras `main` and `free` name, each over the one `app` shows (both checked, neither placed).
-pub fn camera_targets(
-    app: &App,
+pub(crate) fn camera_targets(
+    app: &Viewer,
     main: Option<&serde_json::Map<String, serde_json::Value>>,
     free: Option<&serde_json::Map<String, serde_json::Value>>,
 ) -> Result<(crate::camera::OrbitCamera, crate::camera::FreeCamera), SessionError> {

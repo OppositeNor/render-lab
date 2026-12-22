@@ -4,11 +4,11 @@
 
 use super::Model;
 use crate::animation::Intro;
-use crate::renderer::Renderer;
 use crate::shot::{DemoId, ShotState, Timeline};
 use crate::view::ViewId;
 use crate::viewer::ViewerExit;
 use crate::viewer::effect::Effect;
+use crate::viewer::effect::Scenes;
 use crate::viewer::msg::{CameraTarget, Change, Changed, Msg, Outcome, Refusal};
 
 mod layout;
@@ -27,27 +27,6 @@ pub(crate) struct Content<'a> {
     pub opened: Option<crate::ui::DockTab>,
     pub ready: bool,
     pub features: &'a crate::feature::Features,
-}
-
-/// What gives a demonstration's defaults: the renderer, which prepares the demonstration's scene for them (its
-/// values from the scene's data), or, without one, the demonstration's own (`NoScenes`).
-pub(crate) trait Scenes {
-    fn default_state(&mut self, demo: DemoId) -> ShotState;
-}
-
-impl Scenes for Renderer {
-    fn default_state(&mut self, demo: DemoId) -> ShotState {
-        Renderer::default_state(self, demo)
-    }
-}
-
-/// No scene loaded (no GPU, or still loading): a demonstration's defaults are its own.
-pub(crate) struct NoScenes;
-
-impl Scenes for NoScenes {
-    fn default_state(&mut self, demo: DemoId) -> ShotState {
-        ShotState::for_demo(demo)
-    }
 }
 
 /// Apply `msg`'s change to `model`, or refuse it (and leave the model as it was).

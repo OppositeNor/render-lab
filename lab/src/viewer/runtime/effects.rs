@@ -1,10 +1,16 @@
 //! The runtime sends each change through the model, then runs its effects.
-use super::*;
+use crate::viewer::*;
 
-impl App {
+impl Scenes for Renderer {
+    fn default_state(&mut self, demo: DemoId) -> ShotState {
+        Renderer::default_state(self, demo)
+    }
+}
+
+impl Viewer {
     pub(crate) fn send(&mut self, msg: Msg) -> Result<msg::Outcome, Refusal> {
         let timeline_now = self.anchored_frame(Instant::now());
-        let App {
+        let Viewer {
             model,
             timeline,
             renderer,
@@ -23,9 +29,9 @@ impl App {
             ready: renderer.is_some(),
             features,
         };
-        let scenes: &mut dyn model::Scenes = match renderer.as_mut() {
+        let scenes: &mut dyn Scenes = match renderer.as_mut() {
             Some(r) => r,
-            None => &mut model::NoScenes,
+            None => &mut effect::NoScenes,
         };
         let selects = matches!(msg.change, Change::Select(_));
         let source = msg.source.clone();
@@ -42,13 +48,14 @@ impl App {
 
     /// Do `action`, as the user asked it; one that would discard what a feature holds unsaved (leaving, the values
     /// reset) waits for the user's answer instead (`Change::Confirm`). What it refuses is dropped.
+    #[cfg(test)]
     pub fn apply(&mut self, action: Change) {
         let _ = self.send(Msg::user(action));
     }
 
     /// Do `action` as a script's (a `ViewerTest`'s, a snapshot page's): what it refuses is dropped.
     pub fn apply_scripted(&mut self, action: Change) {
-        let _ = self.send(Msg::new(Source::Script, action));
+        let _ = script::send(self, action);
     }
 
     /// Open `demo` at its defaults, paused, as its key does (`source` asking).
@@ -85,7 +92,7 @@ impl App {
     }
 }
 
-impl App {
+impl Viewer {
     /// Do what a change asked beyond the model: the narration's player, and the clock's anchor and notices.
     fn run_effect(&mut self, effect: &Effect) {
         match *effect {

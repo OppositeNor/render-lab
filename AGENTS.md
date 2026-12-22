@@ -29,6 +29,11 @@ present, read every `AGENTS.md` inside them before working on anything else.** I
   investigation; everything feature-specific reaches it through the `Investigation` trait (including an investigation's
   own scene shading, `SceneShading`), from the libraries the loader opens at run time. The binary (`src/main.rs`) only
   runs the lab. The lab has no code that only one investigation uses; it builds the same with or without the optional module.
+- **Where a change goes.** Add a user or agent action as a `Change` in `lab/src/viewer/msg.rs`. Validate it in
+  `viewer/model/update.rs` and map each `Refusal` to its RPC error kind in `rpc/backend.rs`. Ask the runtime to
+  perform I/O with an `Effect`. Input, RPC, the clock, scripts and the shader watcher are controllers. Panels and
+  RPC queries read `&Model`. Only `update` changes it. The homepage has its own `HomeModel`, `HomeMsg` and
+  `home_update`.
 - **Packages are self-contained.** Everything a package is lives in its directory: its manifest, content, code
   (`src/`, `Cargo.toml`, `build.rs`), and what its tools write (`build/`, git-ignored: timelines, narration, video
   builds). A package's library is a cdylib that depends on the lab, and on crates the lab depends on with the lab's

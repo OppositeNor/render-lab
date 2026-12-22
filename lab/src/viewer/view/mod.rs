@@ -3,3 +3,5 @@
 pub(crate) mod offscreen;
 pub mod query;
 pub(crate) mod window;
+
+pub(super) mod frame;

@@ -8,8 +8,8 @@ use super::protocol::{RpcError, code};
 use crate::home::AgentOpen;
 use crate::investigation::Investigation;
 use crate::shot::DemoId;
-use crate::viewer::App;
 use crate::viewer::Runtime;
+use crate::viewer::Viewer;
 use crate::viewer::query::{self, Image, OpenInfo, ReloadReport, SessionError};
 use serde_json::{Value, json};
 
@@ -32,7 +32,7 @@ impl HostKind {
 }
 
 /// What `open` asks for.
-pub struct OpenRequest {
+pub(crate) struct OpenRequest {
     pub investigation: &'static dyn Investigation,
     pub demo: Option<String>,
     pub width: u32,
@@ -44,7 +44,7 @@ pub struct OpenRequest {
 
 /// What `read` reads.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Target {
+pub(crate) enum Target {
     /// The whole frame.
     Frame,
     /// The scene area.
@@ -88,7 +88,7 @@ impl Target {
 
 /// A `read` call: the target as given, what it names, and how to encode the image.
 #[derive(Clone, Debug)]
-pub struct ReadRequest {
+pub(crate) struct ReadRequest {
     pub name: String,
     pub target: Target,
     pub format: Format,
@@ -112,14 +112,14 @@ struct Wanted {
 /// A `read`, `step`, or `wait` counts frames from one demonstration. Replacing the viewer
 /// or switching demonstrations makes the answer `moved-on`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Asked {
+pub(crate) struct Asked {
     frame: u64,
     instance: u64,
     viewer: u64,
 }
 
 impl Asked {
-    fn now(app: &App, viewer: u64) -> Self {
+    fn now(app: &Viewer, viewer: u64) -> Self {
         Self {
             frame: app.presented(),
             instance: app.demo_instance(),
@@ -136,7 +136,7 @@ impl Asked {
         Some(result)
     }
 
-    fn gone(self, app: Option<&App>, viewer: u64) -> bool {
+    fn gone(self, app: Option<&Viewer>, viewer: u64) -> bool {
         self.viewer != viewer || app.is_some_and(|app| app.demo_instance() != self.instance)
     }
 }
@@ -151,7 +151,7 @@ struct Drawn {
 /// The controller keeps the current navigation and a shared readback for all clients. Each call's
 /// frame and demonstration are stored with the waiting answer in the hub.
 #[derive(Default)]
-pub struct Waits {
+pub(crate) struct Waits {
     viewer: u64,
     generation: u64,
     wanted: Option<Wanted>,
@@ -178,11 +178,11 @@ impl Waits {
     }
 
     /// The buffer the next redraw of `app` reads its frame back into, when a read waits for one.
-    fn readback(&mut self, app: &App) -> Option<&wgpu::Buffer> {
+    fn readback(&mut self, app: &Viewer) -> Option<&wgpu::Buffer> {
         if self.reads == 0 {
             return None;
         }
-        let renderer = app.renderer.as_ref()?;
+        let renderer = app.loaded_renderer()?;
         let size = [renderer.width, renderer.height];
         // A buffer of the frame's size, made again when the window is resized.
         if self.buffer.as_ref().is_none_or(|(_, made)| *made != size) {
@@ -193,8 +193,8 @@ impl Waits {
     }
 
     /// After a redraw of `app` that read the frame back: its pixels, for the reads waiting.
-    pub fn drawn(&mut self, app: &App) {
-        let (Some((buffer, size)), Some(renderer)) = (self.buffer.as_ref(), app.renderer.as_ref())
+    pub fn drawn(&mut self, app: &Viewer) {
+        let (Some((buffer, size)), Some(renderer)) = (self.buffer.as_ref(), app.loaded_renderer())
         else {
             return;
         };
@@ -250,7 +250,7 @@ fn demo_of(
 
 /// What `open` answers once `wanted` is on screen in `app`: the headless answer, with the window's size, and the
 /// parameters a window does not take.
-fn opened(app: &App, wanted: &Wanted) -> Value {
+fn opened(app: &Viewer, wanted: &Wanted) -> Value {
     let investigation = wanted.investigation;
     let size = app.target_size();
     let mut answer = open_json(&OpenInfo {
@@ -296,7 +296,7 @@ fn subject_gone(what: &str) -> RpcError {
 }
 
 /// The part of `drawn` (a frame of `app`) that `target` names.
-fn crop(app: &App, drawn: &Drawn, target: &Target) -> Result<Image, SessionError> {
+fn crop(app: &Viewer, drawn: &Drawn, target: &Target) -> Result<Image, SessionError> {
     match target {
         Target::Viewport => query::crop_view(app, &drawn.rgba, drawn.size, None),
         Target::View(name) => query::crop_view(app, &drawn.rgba, drawn.size, Some(name)),
@@ -312,16 +312,16 @@ fn crop(app: &App, drawn: &Drawn, target: &Target) -> Result<Image, SessionError
 }
 
 /// What a poll can drive. The homepage borrows only the controller's waits.
-pub enum Context<'a> {
+pub(crate) enum Context<'a> {
     Stepped(&'a mut Runtime),
     Clock {
-        app: Option<&'a mut App>,
+        app: Option<&'a mut Viewer>,
         state: &'a mut Waits,
     },
 }
 
 impl<'a> Context<'a> {
-    pub fn clock(app: Option<&'a mut App>, state: &'a mut Waits) -> Self {
+    pub fn clock(app: Option<&'a mut Viewer>, state: &'a mut Waits) -> Self {
         Self::Clock { app, state }
     }
 
@@ -370,7 +370,7 @@ impl<'a> Context<'a> {
         }
     }
 
-    pub fn app(&mut self) -> Result<&mut App, SessionError> {
+    pub fn app(&mut self) -> Result<&mut Viewer, SessionError> {
         match self {
             Self::Stepped(runtime) => runtime.app_mut(),
             Self::Clock { app, .. } => app
@@ -404,7 +404,7 @@ impl<'a> Context<'a> {
         let asked = match app.as_deref_mut() {
             Some(app)
                 if !app.is_loading()
-                    && !app.leaving
+                    && !app.leaving()
                     && !navigating
                     && same(crate::investigation::current(), investigation) =>
             {
@@ -599,7 +599,7 @@ impl<'a> Context<'a> {
 }
 
 impl Wanted {
-    fn complete(&self, app: Option<&App>, navigating: bool) -> Option<Result<Value, RpcError>> {
+    fn complete(&self, app: Option<&Viewer>, navigating: bool) -> Option<Result<Value, RpcError>> {
         if let Some(why) = &self.failed {
             let error = RpcError::app(
                 code::APP_LOAD_FAILED,
@@ -620,7 +620,7 @@ impl Wanted {
             )));
         };
         // A viewer that is leaving (for this `open`'s navigation, or another) is not the one it opens.
-        if app.is_loading() || app.leaving {
+        if app.is_loading() || app.leaving() {
             return None;
         }
         let matches = same(crate::investigation::current(), self.investigation)
@@ -646,7 +646,7 @@ impl Wanted {
 }
 
 /// What `open` answers.
-pub fn open_json(info: &OpenInfo) -> Value {
+pub(crate) fn open_json(info: &OpenInfo) -> Value {
     json!({
         "investigation": {"package": info.package, "path": info.path, "title": info.title, "engine": info.engine},
         "demo": {"key": info.demo, "title": info.demo_title},
@@ -660,7 +660,11 @@ pub fn open_json(info: &OpenInfo) -> Value {
 }
 
 /// What `read` answers for `image`, read when the host's frame count was `frame`.
-pub fn read_json(request: &ReadRequest, image: &Image, frame: u64) -> Result<Value, RpcError> {
+pub(crate) fn read_json(
+    request: &ReadRequest,
+    image: &Image,
+    frame: u64,
+) -> Result<Value, RpcError> {
     let (data, size) = image::encode(&image.rgba, image.size, request.format, request.max_side)
         .map_err(|e| {
             RpcError::app(
@@ -685,7 +689,7 @@ pub fn read_json(request: &ReadRequest, image: &Image, frame: u64) -> Result<Val
 }
 
 /// What `reload` answers.
-pub fn reload_json(report: ReloadReport) -> Value {
+pub(crate) fn reload_json(report: ReloadReport) -> Value {
     let cooked = report.cooked.map(|report| {
         json!({
             "produced": report.produced,

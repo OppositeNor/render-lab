@@ -1,5 +1,5 @@
 //! The viewer's bindings: the keys and pointer gestures it answers, by the context they act in, in one table.
-//! The viewer's input (src/viewer/input.rs) matches the keys and buttons named here, and the help card (F1, the
+//! The viewer's input (src/viewer/control/dispatch.rs) matches the keys and buttons named here, and the help card (F1, the
 //! toolbar's `?`, src/ui/help_card.rs) lists `BINDINGS`, so the card says what the code does. A gesture another
 //! module reads by itself (the frame graph's views, src/graph_view.rs; a window's frame) is listed here as text.
 

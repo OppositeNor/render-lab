@@ -1,10 +1,10 @@
 //! A frame: what the renderer is asked to draw and the chrome around it,
 //! the actions its interface returns, and the frame presented to the window.
 
-use super::*;
+use crate::viewer::*;
 
 /// The window's cursor for one egui asks for.
-pub(super) fn window_cursor(icon: egui::CursorIcon) -> winit::window::CursorIcon {
+pub(in crate::viewer) fn window_cursor(icon: egui::CursorIcon) -> winit::window::CursorIcon {
     use winit::window::CursorIcon as W;
     match icon {
         egui::CursorIcon::ResizeHorizontal | egui::CursorIcon::ResizeColumn => W::EwResize,
@@ -18,7 +18,7 @@ pub(super) fn window_cursor(icon: egui::CursorIcon) -> winit::window::CursorIcon
 }
 
 /// Every beat of a timeline with its chapter, for the bar's hover preview.
-pub(super) fn bar_sections(t: &Timeline) -> Vec<crate::ui::BarSection> {
+pub(in crate::viewer) fn bar_sections(t: &Timeline) -> Vec<crate::ui::BarSection> {
     let total = t.total_frames.max(1) as f32;
     t.beats
         .iter()
@@ -37,11 +37,11 @@ pub(super) fn bar_sections(t: &Timeline) -> Vec<crate::ui::BarSection> {
 }
 
 /// The camera sway of a state (0 when the investigation has no `cameraDrift`).
-pub(super) fn drift(state: &ShotState) -> f32 {
+pub(in crate::viewer) fn drift(state: &ShotState) -> f32 {
     state.try_get("cameraDrift").map_or(0.0, |v| v.f32())
 }
 
-pub(super) fn blit_group(renderer: &Renderer) -> wgpu::BindGroup {
+pub(in crate::viewer) fn blit_group(renderer: &Renderer) -> wgpu::BindGroup {
     renderer
         .gpu
         .device
@@ -61,8 +61,8 @@ pub(super) fn blit_group(renderer: &Renderer) -> wgpu::BindGroup {
         })
 }
 
-impl App {
-    pub(super) fn status(&self) -> String {
+impl Viewer {
+    pub(in crate::viewer) fn status(&self) -> String {
         use crate::i18n::{args, tr, tr_with};
         let mode = if let (true, Some(tl)) = (self.model.timeline_mode(), &self.timeline) {
             let clock = |frame: u64| {
@@ -125,7 +125,7 @@ impl App {
     /// messages, the opened tab's feature, the features updated, the render state (and the intro's camera), the
     /// chrome, the features' frame requests, the draw, the window's view state from its report, the popups'
     /// actions, the focus check, the chrome's actions, the features updated again; `redraw` then presents it.
-    pub(super) fn render(&mut self, readback: Option<&wgpu::Buffer>) -> Result<()> {
+    pub(in crate::viewer) fn render(&mut self, readback: Option<&wgpu::Buffer>) -> Result<()> {
         let now = Instant::now();
         // The frame's step: the wall clock's since the last (at most 0.1 s), or a snapshot's fixed step.
         let dt = self.clock.frame(now);
@@ -266,12 +266,12 @@ impl App {
     }
 
     /// The loaded timeline's frames a second (30 without one).
-    pub(super) fn timeline_fps(&self) -> f64 {
+    pub(in crate::viewer) fn timeline_fps(&self) -> f64 {
         self.timeline.as_ref().map_or(30.0, |t| t.fps as f64)
     }
 
     /// The playing timeline's frame at `now`, from the wall clock since its anchor.
-    pub(super) fn anchored_frame(&self, now: Instant) -> u64 {
+    pub(in crate::viewer) fn anchored_frame(&self, now: Instant) -> u64 {
         self.clock
             .anchored_frame(self.timeline_fps(), self.model.speed(), now)
     }
@@ -425,7 +425,7 @@ impl App {
     /// The seconds a frame is drawn at (`FrameRequest::time`: math scenes, `build_frame`): a timeline's frame
     /// time while it plays or is paused on its page, as a recording gives it (src/record.rs), else the
     /// demonstration's time.
-    pub(super) fn clock(&self) -> f32 {
+    pub(in crate::viewer) fn clock(&self) -> f32 {
         match &self.timeline {
             Some(t) if self.timeline_playing() || self.paused_page() => {
                 self.model.timeline_frame() as f32 / t.fps.max(1) as f32
@@ -475,7 +475,7 @@ impl App {
     /// main view with the inspection added (`Renderer::render_inspect`), read back. Neither the model nor the
     /// window's frame changes; the view's history takes the render. None without a scene, or where the frame shows
     /// none.
-    pub(super) fn inspection(&mut self, key: String) -> Option<(Vec<u8>, [u32; 2])> {
+    pub(in crate::viewer) fn inspection(&mut self, key: String) -> Option<(Vec<u8>, [u32; 2])> {
         let state = self.model.with_intro(self.render_state());
         let shown = self.beat_shown();
         let time = self.clock();
@@ -494,7 +494,7 @@ impl App {
 
     /// Renders the frame (into `readback` too, if given) and presents it; headless (no window), the rendered
     /// frame is the one shown.
-    pub(super) fn redraw(&mut self, readback: Option<&wgpu::Buffer>) -> Result<()> {
+    pub(in crate::viewer) fn redraw(&mut self, readback: Option<&wgpu::Buffer>) -> Result<()> {
         self.render(readback)?;
         let renderer = self.renderer.as_ref().unwrap();
         match self.window.present(renderer, &self.options.manifest_dir) {

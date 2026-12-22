@@ -5,7 +5,7 @@ use super::follow_ups::timeline;
 use super::{Parts, a_camera, model, with_test};
 use crate::animation::Intro;
 use crate::camera::FreeCamera;
-use crate::viewer::App;
+use crate::viewer::Viewer;
 use crate::viewer::control::clock::ClockController;
 use crate::viewer::effect::Effect;
 use crate::viewer::model::{Model, Opening, TimelineFacts};
@@ -232,7 +232,7 @@ fn entering_the_timeline_is_not_a_move_and_playing_it_is_reported() {
     });
 }
 
-impl App {
+impl Viewer {
     /// The real message and effect runners, with a test timeline and no window, renderer or audio process.
     pub(crate) fn for_clock_test() -> Self {
         let options = crate::viewer::ViewerOptions {
@@ -273,7 +273,7 @@ fn starting_audio_holds_the_frame_for_a_tenth_of_a_second() {
 #[test]
 fn the_viewer_restarts_at_the_current_frame_and_records_who_moved() {
     with_test(|| {
-        let mut app = App::for_clock_test();
+        let mut app = Viewer::for_clock_test();
         app.apply(Change::PlayTimeline { from: Some(2.0) });
         assert!(app.take_moved().playback_started);
         app.audio = Some(crate::audio::AudioPlayer::recording());

@@ -461,18 +461,9 @@ impl Autotest<'_> {
         if let Some(rail) = rail {
             // A click a quarter along the rail.
             let at = pos2(rail.min.x + rail.width() * 0.25, rail.center().y);
-            let press = |pressed| egui::Event::PointerButton {
-                pos: at,
-                button: egui::PointerButton::Primary,
-                pressed,
-                modifiers: Default::default(),
-            };
-            self.offscreen
-                .frame(&mut self.home, vec![egui::Event::PointerMoved(at)]);
-            self.offscreen.frame(&mut self.home, vec![press(true)]);
-            self.offscreen.frame(&mut self.home, vec![press(false)]);
-            self.offscreen
-                .frame(&mut self.home, vec![egui::Event::PointerGone]);
+            for event in crate::viewer::script::click_at(at) {
+                self.offscreen.frame(&mut self.home, vec![event]);
+            }
             self.home.view.take_click();
         }
         let narration = self.home.model.settings().pending.narration;

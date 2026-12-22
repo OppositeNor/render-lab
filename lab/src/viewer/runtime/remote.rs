@@ -1,14 +1,9 @@
 //! The viewer as remote control's live host sees it (src/rpc/host.rs): its frame count, whether its scene
 //! still loads, and its redraws with the remote's calls run before them (src/remote/live.rs).
 
-use super::*;
+use crate::viewer::*;
 
-impl App {
-    /// The frames the window has drawn.
-    pub fn frame_count(&self) -> u64 {
-        self.window.frames
-    }
-
+impl Viewer {
     /// The frames the window has shown (the live host's `open`, `step`, `wait` and reads count these).
     pub fn presented(&self) -> u64 {
         self.window.presented
@@ -92,7 +87,7 @@ impl App {
 
     /// One redraw, the remote's calls run before it, and the frame read back when one of them waits for it. An
     /// autotest drives the viewer alone.
-    pub(super) fn redraw_served(
+    pub(in crate::viewer) fn redraw_served(
         &mut self,
         remote: &mut crate::remote::live::RemoteControl,
     ) -> Result<()> {
@@ -108,7 +103,10 @@ impl App {
     }
 
     /// The remote's calls while the scene loads.
-    pub(super) fn poll_loading(&mut self, remote: &mut crate::remote::live::RemoteControl) {
+    pub(in crate::viewer) fn poll_loading(
+        &mut self,
+        remote: &mut crate::remote::live::RemoteControl,
+    ) {
         if self.autotest.is_none() {
             remote.poll_viewer(self);
         }

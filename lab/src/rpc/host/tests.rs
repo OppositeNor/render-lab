@@ -164,7 +164,7 @@ fn a_local_viewer_failure_does_not_belong_to_the_displaced_request() {
 #[test]
 fn waiting_clients_share_the_next_frame_until_the_last_read_finishes() {
     crate::investigation::scoped(crate::values::tests::test_investigation(), || {
-        let mut app = App::for_clock_test();
+        let mut app = Viewer::for_clock_test();
         let mut state = Waits::default();
         let asked = Asked::now(&app, state.viewer);
         state.reads = 2;

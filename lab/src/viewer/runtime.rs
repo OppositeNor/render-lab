@@ -29,7 +29,7 @@ struct Open {
 
 #[derive(Default)]
 pub struct Runtime {
-    pub(super) app: Option<App>,
+    pub(super) app: Option<Viewer>,
     pub(crate) remote: RemoteControl,
     gpu: Option<Gpu>,
     offscreen: Option<Offscreen>,
@@ -53,7 +53,7 @@ impl Runtime {
     }
 
     #[cfg(test)]
-    pub(crate) fn for_rpc_test(app: App) -> Self {
+    pub(crate) fn for_rpc_test(app: Viewer) -> Self {
         Self {
             app: Some(app),
             ..Default::default()
@@ -70,7 +70,7 @@ impl Runtime {
         if event_loop.is_none() {
             options.audio = None;
         }
-        let app = App::new(options)?;
+        let app = Viewer::new(options)?;
         if let Some(events) = event_loop {
             return self.run_window(events, app);
         }
@@ -80,7 +80,11 @@ impl Runtime {
         self.finish(result)
     }
 
-    pub(super) fn run_window(&mut self, event_loop: &mut EventLoop<()>, app: App) -> Result<Exit> {
+    pub(super) fn run_window(
+        &mut self,
+        event_loop: &mut EventLoop<()>,
+        app: Viewer,
+    ) -> Result<Exit> {
         self.app = Some(app);
         event_loop.set_control_flow(ControlFlow::Poll);
         let result = event_loop.run_app_on_demand(self).map_err(Into::into);
@@ -224,14 +228,14 @@ impl Runtime {
             // The client asks for `reload`; the desktop's live shader watch would put a notice over the frame.
             app.set_auto_reload(false);
             let state = app.default_state(demo);
-            let _ = app.send(Msg::new(Source::Script, Change::ResetShot(Box::new(state))));
+            app.apply_scripted(Change::ResetShot(Box::new(state)));
             if let Some((values, camera, free_camera)) = saved {
                 let parts = Change::SetShotParts {
                     values,
                     camera,
                     free_camera,
                 };
-                let _ = app.send(Msg::new(Source::Script, parts));
+                app.apply_scripted(parts);
                 if free_camera.on {
                     app.place_free_camera(Source::Script, free_camera);
                 }
@@ -253,7 +257,7 @@ impl Runtime {
                 width: size[0],
                 height: size[1],
                 ui_scale,
-                frame: snapshot::SETTLE_FRAMES as u64,
+                frame: script::SETTLE_FRAMES as u64,
                 instance: app.demo_instance(),
             };
             Ok((app, view, info))
@@ -266,7 +270,7 @@ impl Runtime {
         &mut self,
         investigation: &'static dyn Investigation,
         demo: DemoId,
-        prepare: impl FnOnce() -> Result<(App, Offscreen, OpenInfo), SessionError>,
+        prepare: impl FnOnce() -> Result<(Viewer, Offscreen, OpenInfo), SessionError>,
     ) -> Result<OpenInfo, SessionError> {
         let mut restore = RestoreInvestigation(self.investigation());
         investigation::set(investigation);
@@ -284,7 +288,7 @@ impl Runtime {
         Ok(info)
     }
 
-    fn parts(&mut self) -> Result<(&mut App, &Offscreen), SessionError> {
+    fn parts(&mut self) -> Result<(&mut Viewer, &Offscreen), SessionError> {
         self.app
             .as_mut()
             .zip(self.offscreen.as_ref())
@@ -345,7 +349,7 @@ impl Runtime {
     }
 
     /// The open viewer.
-    pub fn app_mut(&mut self) -> Result<&mut App, SessionError> {
+    pub(crate) fn app_mut(&mut self) -> Result<&mut Viewer, SessionError> {
         self.app.as_mut().ok_or(SessionError::NotOpen)
     }
 
@@ -542,9 +546,9 @@ fn changed_content() -> (Vec<crate::resources::Content>, Vec<String>, bool) {
 
 /// `SETTLE_FRAMES` frames of `app`, with a panic (a shader or scene that does not compile) turned into an error
 /// instead of taking the session down.
-fn settle_checked(app: &mut App, buffer: &wgpu::Buffer) -> Result<(), SessionError> {
+fn settle_checked(app: &mut Viewer, buffer: &wgpu::Buffer) -> Result<(), SessionError> {
     let settled = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        snapshot::settle(app, buffer, snapshot::SETTLE_FRAMES)
+        script::wait_frames(app, buffer, script::SETTLE_FRAMES)
     }));
     match settled {
         Ok(Ok(())) => Ok(()),
@@ -569,6 +573,12 @@ fn panic_text(panic: &(dyn std::any::Any + Send)) -> String {
 /// kept so that the answers do not change.
 const INSPECT_FRAMES: u64 = 2;
 
+mod effects;
+mod remote;
+mod viewer;
+mod window;
+pub(crate) use viewer::Viewer;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -577,7 +587,7 @@ mod tests {
     fn refusing_an_unknown_demo_preserves_the_open_viewer_and_frame_count() {
         let investigation = crate::values::tests::test_investigation();
         investigation::scoped(investigation, || {
-            let mut runtime = Runtime::for_rpc_test(App::for_clock_test());
+            let mut runtime = Runtime::for_rpc_test(Viewer::for_clock_test());
             let instance = runtime.app.as_ref().unwrap().demo_instance();
             runtime.frames = 17;
             assert!(matches!(
@@ -597,7 +607,7 @@ mod tests {
         let previous: &dyn Investigation = &PAIR[0].1;
         let candidate: &dyn Investigation = &PAIR[1].1;
         investigation::with_test_current(previous, || {
-            let mut runtime = Runtime::for_rpc_test(App::for_clock_test());
+            let mut runtime = Runtime::for_rpc_test(Viewer::for_clock_test());
             let instance = runtime.app.as_ref().unwrap().demo_instance();
             runtime.frames = 17;
             runtime.open = Some(Open {
