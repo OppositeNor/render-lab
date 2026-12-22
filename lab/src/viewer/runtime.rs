@@ -204,71 +204,85 @@ impl Runtime {
                 })?,
             };
         let gpu = self.gpu()?;
+        self.replace_viewer(investigation, demo, || {
+            let options = ViewerOptions {
+                timeline: None,
+                audio: None,
+                manifest_dir: crate::resources::root().to_path_buf(),
+                ui_scale: ui_scale.clamp(0.4, 1.5),
+                autotest: None,
+                width: width.max(64),
+                height: height.max(64),
+                locale: Some(crate::i18n::Locale::EN),
+                start_frame: 0,
+                fullscreen: false,
+                narration: crate::config::Config::default().narration,
+                tab: None,
+                demo: None,
+                layout: Default::default(),
+                settings: None,
+            };
+            let ui_scale = options.ui_scale;
+            let (mut app, size) = Offscreen::load(gpu.clone(), options, Some(demo.key()))
+                .map_err(|e| SessionError::Load(format!("{e:#}")))?;
+            // The client asks for `reload`; the desktop's live shader watch would put a notice over the frame.
+            app.set_auto_reload(false);
+            let state = app.default_state(demo);
+            app.apply_scripted(Change::ResetShot(Box::new(state)));
+            if let Some((values, camera, free_camera)) = saved {
+                let parts = Change::SetShotParts {
+                    values,
+                    camera,
+                    free_camera,
+                };
+                app.apply_scripted(parts);
+                if free_camera.on {
+                    app.place_free_camera(Source::Script, free_camera);
+                }
+            }
+            // `perf` reports per-pass GPU times; no panel has to be open for the RPC session.
+            app.set_measure_timing(true);
+            let view = Offscreen::new(&gpu, size);
+            // The same settle the snapshot pages give a still view: its history fills and its interface eases in,
+            // so the first `read` is the frame `viewer:<demo>` shows.
+            settle_checked(&mut app, &view.buffer)?;
+            let info = OpenInfo {
+                package: crate::investigations::package_of(investigation),
+                path: investigation.path(),
+                title: investigation.title(),
+                engine: investigation.engine().name,
+                demo: demo.key(),
+                demo_title: investigation.demo_title(demo),
+                scene: investigation.demo_scene(demo).key(),
+                width: size[0],
+                height: size[1],
+                ui_scale,
+                frame: script::SETTLE_FRAMES as u64,
+                instance: app.demo_instance(),
+            };
+            Ok((app, view, info))
+        })
+    }
+
+    /// Scene workers need the candidate investigation while loading. Keep the previous viewer
+    /// and restore its investigation if loading or settling fails.
+    fn replace_viewer(
+        &mut self,
+        investigation: &'static dyn Investigation,
+        demo: DemoId,
+        prepare: impl FnOnce() -> Result<(Viewer, Offscreen, OpenInfo), SessionError>,
+    ) -> Result<OpenInfo, SessionError> {
         let mut restore = RestoreInvestigation(self.investigation());
         investigation::set(investigation);
-        let options = ViewerOptions {
-            timeline: None,
-            audio: None,
-            manifest_dir: crate::resources::root().to_path_buf(),
-            ui_scale: ui_scale.clamp(0.4, 1.5),
-            autotest: None,
-            width: width.max(64),
-            height: height.max(64),
-            locale: Some(crate::i18n::Locale::EN),
-            start_frame: 0,
-            fullscreen: false,
-            narration: crate::config::Config::default().narration,
-            tab: None,
-            demo: None,
-            layout: Default::default(),
-            settings: None,
-        };
-        let ui_scale = options.ui_scale;
-        let (mut app, size) = Offscreen::load(gpu.clone(), options, Some(demo.key()))
-            .map_err(|e| SessionError::Load(format!("{e:#}")))?;
-        // The client asks for `reload`; the desktop's live shader watch would put a notice over the frame.
-        app.set_auto_reload(false);
-        let state = app.default_state(demo);
-        app.apply_scripted(Change::ResetShot(Box::new(state)));
-        if let Some((values, camera, free_camera)) = saved {
-            let parts = Change::SetShotParts {
-                values,
-                camera,
-                free_camera,
-            };
-            app.apply_scripted(parts);
-            if free_camera.on {
-                app.place_free_camera(Source::Script, free_camera);
-            }
-        }
-        // `perf` reports per-pass GPU times; no panel has to be open for the RPC session.
-        app.set_measure_timing(true);
-        let view = Offscreen::new(&gpu, size);
-        // The same settle the snapshot pages give a still view: its history fills and its interface eases in,
-        // so the first `read` is the frame `viewer:<demo>` shows.
-        settle_checked(&mut app, &view.buffer)?;
-        let info = OpenInfo {
-            package: crate::investigations::package_of(investigation),
-            path: investigation.path(),
-            title: investigation.title(),
-            engine: investigation.engine().name,
-            demo: demo.key(),
-            demo_title: investigation.demo_title(demo),
-            scene: investigation.demo_scene(demo).key(),
-            width: size[0],
-            height: size[1],
-            ui_scale,
-            frame: script::SETTLE_FRAMES as u64,
-            instance: app.demo_instance(),
-        };
-        self.frames = script::SETTLE_FRAMES as u64;
+        let (app, view, info) = prepare()?;
+        self.frames = info.frame;
         self.app = Some(app);
         self.offscreen = Some(view);
         self.open = Some(Open {
             investigation,
             package: info.package,
             demo,
-            ui_scale,
+            ui_scale: info.ui_scale,
         });
         restore.0 = None;
         Ok(info)
@@ -579,6 +593,40 @@ mod tests {
             assert!(matches!(
                 runtime.open(investigation, Some("no-such-demo"), 320, 180, 1.0),
                 Err(SessionError::UnknownDemo { .. })
+            ));
+            assert_eq!(runtime.frames, 17);
+            assert_eq!(runtime.app.as_ref().unwrap().demo_instance(), instance);
+        });
+    }
+
+    #[test]
+    fn a_load_failure_after_demo_selection_keeps_the_previous_viewer_current() {
+        use crate::values::tests::Test;
+        // A byte beside each zero-sized test investigation gives the two distinct addresses.
+        static PAIR: [(u8, Test); 2] = [(0, Test), (1, Test)];
+        let previous: &dyn Investigation = &PAIR[0].1;
+        let candidate: &dyn Investigation = &PAIR[1].1;
+        investigation::with_test_current(previous, || {
+            let mut runtime = Runtime::for_rpc_test(Viewer::for_clock_test());
+            let instance = runtime.app.as_ref().unwrap().demo_instance();
+            runtime.frames = 17;
+            runtime.open = Some(Open {
+                investigation: previous,
+                package: "test",
+                demo: previous.demos()[0],
+                ui_scale: 1.0,
+            });
+            let demo = candidate.demos()[0];
+            let result = runtime.replace_viewer(candidate, demo, || {
+                assert!(std::ptr::addr_eq(investigation::current(), candidate));
+                Err(SessionError::Load("scene preparation failed".into()))
+            });
+            assert!(matches!(result, Err(SessionError::Load(_))));
+            assert!(std::ptr::addr_eq(investigation::current(), previous));
+            assert_eq!(runtime.package(), Some("test"));
+            assert!(std::ptr::addr_eq(
+                runtime.investigation().unwrap(),
+                previous
             ));
             assert_eq!(runtime.frames, 17);
             assert_eq!(runtime.app.as_ref().unwrap().demo_instance(), instance);
