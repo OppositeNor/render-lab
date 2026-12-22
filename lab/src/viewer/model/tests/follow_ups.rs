@@ -85,7 +85,7 @@ impl FeatureModel for TestState {
         }
     }
 
-    fn unsaved(&self, _shot: &ShotState) -> Option<String> {
+    fn unsaved(&self, _shot: Option<&ShotState>) -> Option<String> {
         (self.0 == X && UNSAVED.get()).then(|| "unsaved".to_string())
     }
 
@@ -275,6 +275,10 @@ fn selection_during_pause_still_obeys_the_playback_guard() {
         SHOW.set(Some(vec![Change::SelectTab(Y)]));
         ON_SELECT.set(Some(Change::SetPanel(PanelMode::Knowledge)));
         v.act(Change::PauseTimeline).unwrap();
+        assert!(!v.model.playing());
+        assert_eq!(v.model.tab(), Y);
+        assert_eq!(logged(), ["selected test-y"]);
+        assert!(ON_SELECT.take().is_none());
         assert_ne!(v.model.shot().panel, PanelMode::Knowledge);
     });
 }
@@ -302,6 +306,43 @@ fn successive_selections_reach_each_tab_in_order() {
             logged(),
             ["selected test-y", "selected test-x", "selected test-x"]
         );
+    });
+}
+
+#[test]
+fn a_playing_timeline_shot_is_not_an_unsaved_experiment_edit() {
+    with_test(|| {
+        let t = timeline();
+        let mut m = model(Some(TimelineFacts::of(&t)));
+        let mut parts = Parts::new();
+        parts.timeline = Some(t);
+        parts.features = crate::feature::Features::for_tests(&[
+            &crate::feature::experiments::ExperimentsFeature,
+        ]);
+        m.features = crate::feature::Models::new(&parts.features);
+        parts
+            .send(&mut m, Change::SelectTab(crate::feature::experiments::TAB))
+            .unwrap();
+        parts
+            .send(
+                &mut m,
+                Change::SetTimelineCursor {
+                    frame: 10,
+                    mode: true,
+                    playing: true,
+                },
+            )
+            .unwrap();
+        let mut shot = m.shot().clone();
+        shot.set("exposure", 2.0);
+        parts
+            .send(&mut m, Change::ReplaceShot(Box::new(shot)))
+            .unwrap();
+        assert!(m.timeline_playing());
+        assert!(m.features.unsaved(Some(m.shot())).is_some());
+        parts.send(&mut m, Change::Home).unwrap();
+        assert!(m.confirm().is_none());
+        assert!(parts.effects.contains(&Effect::Exit(ViewerExit::Back)));
     });
 }
 

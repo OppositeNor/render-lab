@@ -40,7 +40,8 @@ pub trait FeatureModel: Any + Send + Sync {
     fn update(&mut self, _msg: &FeatureMsg, _cx: &mut FeatureUpdate<'_>) {}
     fn selected(&mut self, _cx: &mut FeatureUpdate<'_>) {}
     fn demo_selected(&mut self, _change: &DemoChange, _cx: &mut FeatureUpdate<'_>) {}
-    fn unsaved(&self, _shot: &ShotState) -> Option<String> {
+    /// During playback the timeline owns the shot. Keep the last interactive edit status then.
+    fn unsaved(&self, _shot: Option<&ShotState>) -> Option<String> {
         None
     }
     fn view_state(&self, _view: ViewId, _live: &ShotState) -> Option<ShotState> {
@@ -163,7 +164,7 @@ impl Models {
         self.0.iter().map(|m| m.id)
     }
 
-    pub fn unsaved(&self, shot: &ShotState) -> Option<String> {
+    pub fn unsaved(&self, shot: Option<&ShotState>) -> Option<String> {
         self.0.iter().find_map(|m| m.data.unsaved(shot))
     }
 

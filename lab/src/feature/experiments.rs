@@ -460,9 +460,8 @@ impl FeatureModel for ExperimentModel {
         }
     }
 
-    fn unsaved(&self, shot: &ShotState) -> Option<String> {
-        self.trial
-            .changed(shot)
+    fn unsaved(&self, shot: Option<&ShotState>) -> Option<String> {
+        shot.map_or(self.trial.unsaved, |shot| self.trial.changed(shot))
             .then(|| tr("experiments-discard_unsaved").to_string())
     }
 

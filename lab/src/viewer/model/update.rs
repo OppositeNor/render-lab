@@ -158,7 +158,9 @@ fn holds(model: &Model, change: &Change) -> Option<String> {
     if !matches!(change, Change::Home | Change::ResetParameters) {
         return None;
     }
-    model.features.unsaved(model.shot())
+    model
+        .features
+        .unsaved((!model.timeline_playing()).then_some(model.shot()))
 }
 
 /// Whether the viewport shows the free camera's view: the user's free camera, which the rendered state takes,

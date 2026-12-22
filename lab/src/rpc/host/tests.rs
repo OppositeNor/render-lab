@@ -160,3 +160,38 @@ fn a_local_viewer_failure_does_not_belong_to_the_displaced_request() {
         .unwrap_err();
     assert_eq!(error.code, code::APP_LOAD_FAILED);
 }
+
+#[test]
+fn waiting_clients_share_the_next_frame_until_the_last_read_finishes() {
+    crate::investigation::scoped(crate::values::tests::test_investigation(), || {
+        let mut app = App::for_clock_test();
+        let mut state = Waits::default();
+        let asked = Asked::now(&app, state.viewer);
+        state.reads = 2;
+        let request = read("frame");
+        state.drawn = Some(Drawn {
+            rgba: vec![0; 4],
+            size: [1, 1],
+            frame: asked.frame,
+        });
+        for _ in 0..2 {
+            assert!(
+                Context::clock(Some(&mut app), &mut state)
+                    .complete_read(asked, &request)
+                    .is_none()
+            );
+        }
+        assert_eq!(state.reads, 2);
+        state.drawn.as_mut().unwrap().frame += 1;
+        for remaining in [1, 0] {
+            let result = Context::clock(Some(&mut app), &mut state)
+                .complete_read(asked, &request)
+                .unwrap()
+                .unwrap();
+            assert_eq!(result["frame"], asked.frame + 1);
+            assert_eq!(result["width"], 1);
+            assert_eq!(state.reads, remaining);
+            assert_eq!(state.drawn.is_some(), remaining != 0);
+        }
+    });
+}
