@@ -135,7 +135,7 @@ impl App {
         // Opened on a feature's tab (a homepage button): it is selected once the scene can set up its views.
         if self.tab_opening && self.renderer.is_some() && !self.model.timeline_mode() {
             self.tab_opening = false;
-            self.select_feature(self.model.tab());
+            self.apply_scripted(Change::FeatureReady);
         }
         self.update_features();
         let state = self.render_state();
@@ -167,7 +167,7 @@ impl App {
             ..Default::default()
         };
         // The focused view's state, when it is not the main view's (src/view.rs): the dock shows and sets it.
-        let focus = self.focus_state(&chrome.features, &state);
+        let focus = self.focus_state(&state);
         let clock = self.clock();
         let renderer = self.renderer.as_mut().expect("renderer");
         renderer.user_layout = self.model.layout();
@@ -455,18 +455,14 @@ impl App {
 
     /// The focused view's state, when it is not the main view's (src/view.rs): the dock shows and sets it. A
     /// view a feature adds (the experiment's reference), else a view stacked over the main one.
-    fn focus_state(
-        &self,
-        features: &crate::feature::Features,
-        state: &ShotState,
-    ) -> Option<ShotState> {
+    fn focus_state(&self, state: &ShotState) -> Option<ShotState> {
         match self.model.focus() {
             ViewId::FREE => state.free_camera.on.then(|| ShotState {
                 camera: state.free_camera.orbit(),
                 ..state.clone()
             }),
             // A view a feature adds (the experiment's reference), else a view stacked over the main one.
-            view => features.view_state(view, state).or_else(|| {
+            view => self.model.features().view_state(view, state).or_else(|| {
                 self.over_camera(view).map(|(name, camera)| ShotState {
                     camera,
                     ..state.view_state(name)

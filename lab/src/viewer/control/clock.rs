@@ -80,6 +80,10 @@ impl ClockController {
         self.frame_by_frame = on;
     }
 
+    pub fn elapsed(&self) -> Duration {
+        self.last_tick.saturating_duration_since(self.intro_start)
+    }
+
     /// A frame at `now`: its step, at most 0.1 s of the wall clock (or the fixed step), its time recorded.
     pub fn frame(&mut self, now: Instant) -> f32 {
         let elapsed = (now - self.last_tick).as_secs_f32();

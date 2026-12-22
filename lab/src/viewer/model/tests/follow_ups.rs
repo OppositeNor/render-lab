@@ -1,17 +1,12 @@
-//! A message's follow-ups run as the viewer runs them (`follow_ups::send`), without a GPU: two test features
-//! beside the lab's record when their tab is told it was selected, and act as a package's feature may.
-
 use super::{Parts, model, with_test};
-use crate::feature::{DemoChange, Feature, FeatureState, Host, ShowTab};
-use crate::renderer::Renderer;
-use crate::shot::{DemoId, PanelMode, ShotState, Timeline};
+use crate::feature::{DemoChange, Feature, FeatureModel, FeatureUpdate, FeatureView, ShowTab};
+use crate::shot::{PanelMode, ShotState, Timeline};
 use crate::ui::DockTab;
 use crate::view::ViewId;
 use crate::viewer::ViewerExit;
 use crate::viewer::effect::Effect;
-use crate::viewer::follow_ups::{self, Viewer};
 use crate::viewer::model::{Model, TimelineFacts};
-use crate::viewer::msg::{After, Change, Msg, Outcome, Refusal, Source};
+use crate::viewer::msg::{Change, Outcome, Refusal, Source};
 use std::cell::{Cell, RefCell};
 
 const X: DockTab = DockTab("test-x");
@@ -22,9 +17,10 @@ thread_local! {
     static LOG: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
     /// The actions X's `show` returns, once.
     static SHOW: RefCell<Option<Vec<Change>>> = const { RefCell::new(None) };
-    /// The action X's state asks of the viewer (`Host::act`) when the demonstration changes, once.
+    /// The action X's state asks of the viewer (`FeatureUpdate::act`) when the demonstration changes, once.
     static ON_DEMO: RefCell<Option<Change>> = const { RefCell::new(None) };
     /// X's state holds unsaved work.
+    static ON_SELECT: RefCell<Option<Change>> = const { RefCell::new(None) };
     static UNSAVED: Cell<bool> = const { Cell::new(false) };
 }
 
@@ -60,19 +56,28 @@ impl Feature for TestFeature {
         }
     }
 
-    fn state(&self) -> Box<dyn FeatureState> {
+    fn view(&self) -> Box<dyn FeatureView> {
+        Box::new(())
+    }
+    fn model(&self) -> Box<dyn FeatureModel> {
         Box::new(TestState(self.0))
     }
 }
 
 struct TestState(DockTab);
 
-impl FeatureState for TestState {
-    fn selected(&mut self, _host: &mut dyn Host) {
+impl FeatureModel for TestState {
+    fn clone_box(&self) -> Box<dyn FeatureModel> {
+        Box::new(Self(self.0))
+    }
+    fn selected(&mut self, host: &mut FeatureUpdate<'_>) {
         log(format!("selected {}", self.0.0));
+        if let Some(action) = ON_SELECT.take() {
+            host.act(action);
+        }
     }
 
-    fn demo_selected(&mut self, _change: &DemoChange, host: &mut dyn Host) {
+    fn demo_selected(&mut self, _change: &DemoChange, host: &mut FeatureUpdate<'_>) {
         if self.0 == X
             && let Some(action) = ON_DEMO.take()
         {
@@ -102,12 +107,10 @@ static FEATURES: [&dyn Feature; 2] = [&TestFeature(X), &TestFeature(Y)];
 struct TestViewer {
     model: Model,
     parts: Parts,
-    actions: Vec<Change>,
-    sent: Vec<Change>,
 }
 
 impl TestViewer {
-    fn new(model: Model, timeline: Option<Timeline>) -> TestViewer {
+    fn new(mut model: Model, timeline: Option<Timeline>) -> TestViewer {
         let mut parts = Parts::new();
         parts.timeline = timeline;
         parts.features = crate::feature::Features::for_tests(&[
@@ -115,106 +118,17 @@ impl TestViewer {
             FEATURES[1],
             &crate::feature::graph::GraphFeature,
         ]);
-        TestViewer {
-            model,
-            parts,
-            actions: Vec::new(),
-            sent: Vec::new(),
-        }
+        model.features = crate::feature::Models::new(&parts.features);
+        TestViewer { model, parts }
     }
 
     fn send(&mut self, source: Source, change: Change) -> Result<Outcome, Refusal> {
-        follow_ups::send(self, Msg::new(source, change))
+        self.parts.outcome(&mut self.model, source, change)
     }
 
     fn act(&mut self, action: Change) -> Result<Outcome, Refusal> {
         self.send(Source::Script, action)
     }
-}
-
-impl Viewer for TestViewer {
-    fn update_model(&mut self, msg: Msg) -> Result<Outcome, Refusal> {
-        self.sent.push(msg.change.clone());
-        let outcome = crate::viewer::model::update(
-            &mut self.model,
-            &self.parts.cx(),
-            &mut crate::viewer::model::NoScenes,
-            msg,
-        )?;
-        self.parts.effects.extend(outcome.effects.iter().cloned());
-        Ok(outcome)
-    }
-
-    fn features_mut(&mut self) -> &mut crate::feature::Features {
-        &mut self.parts.features
-    }
-
-    fn take_feature_actions(&mut self) -> Vec<Change> {
-        std::mem::take(&mut self.actions)
-    }
-
-    fn opened(&self) -> Option<DockTab> {
-        None
-    }
-
-    fn features_ran(&mut self, _before: crate::camera::OrbitCamera) {}
-}
-
-impl Host for TestViewer {
-    fn state(&self) -> &ShotState {
-        self.model.shot()
-    }
-
-    fn state_mut(&mut self) -> &mut ShotState {
-        self.model.shot_mut_for_features()
-    }
-
-    fn interactive(&self) -> bool {
-        !self.model.timeline_playing()
-    }
-
-    fn ready(&self) -> bool {
-        false
-    }
-
-    fn default_state(&mut self, demo: DemoId) -> ShotState {
-        ShotState::for_demo(demo)
-    }
-
-    fn set_state(&mut self, state: ShotState) {
-        let _ = self.send(Source::Feature(""), Change::SetShot(Box::new(state)));
-    }
-
-    fn show(&mut self, state: ShotState) {
-        let _ = self.send(Source::Feature(""), Change::ShowShot(Box::new(state)));
-    }
-
-    fn set_value(&mut self, key: &'static str, value: f32) {
-        let key = key.to_string();
-        let _ = self.send(Source::Feature(""), Change::SetLiveValue { key, value });
-    }
-
-    fn renderer(&mut self) -> Option<&mut Renderer> {
-        None
-    }
-
-    fn tab(&self) -> DockTab {
-        self.model.tab()
-    }
-
-    fn timeline_chapter(&self) -> Option<u32> {
-        None
-    }
-
-    fn captions(&self) -> (Option<String>, Option<String>) {
-        (None, None)
-    }
-
-    fn act(&mut self, action: Change) {
-        self.actions.push(action);
-    }
-
-    fn pointer(&mut self, _at: [f32; 2], _press: Option<bool>) {}
 }
 
 /// `f` with the test investigation current and the test features beside the lab's; what the test features
@@ -223,6 +137,7 @@ fn with_features(f: impl FnOnce()) {
     LOG.with_borrow_mut(Vec::clear);
     SHOW.set(None);
     ON_DEMO.set(None);
+    ON_SELECT.set(None);
     UNSAVED.set(false);
     with_test(|| crate::feature::scoped(&FEATURES, f));
 }
@@ -266,11 +181,7 @@ fn a_tab_is_told_once_the_change_of_demonstration_it_asked_for_settled() {
         let demo = crate::investigation::current().demos()[0];
         SHOW.set(Some(vec![Change::SelectDemo(demo)]));
         ON_DEMO.set(Some(Change::SelectTab(Y)));
-        let outcome = v.act(Change::SelectTab(X)).unwrap();
-        assert!(matches!(
-            outcome.after[..],
-            [After::DemoSelected { .. }, After::SelectFeature]
-        ));
+        v.act(Change::SelectTab(X)).unwrap();
         assert_eq!(v.model.tab(), Y);
         assert_eq!(logged(), ["selected test-y", "selected test-y"]);
     });
@@ -302,13 +213,7 @@ fn a_task_layout_sets_its_panel_after_its_tab_is_told() {
     with_features(|| {
         let mut v = TestViewer::new(model(None), None);
         let preset = Change::LayoutPreset(Some(crate::ui::windows::Preset::Debug));
-        let outcome = v.act(preset.clone()).unwrap();
-        let dag = Change::SetPanel(PanelMode::Dag);
-        assert_eq!(
-            outcome.after,
-            [After::SelectFeature, After::Then(dag.clone())]
-        );
-        assert_eq!(v.sent, [preset, dag]);
+        v.act(preset).unwrap();
         assert_eq!(v.model.tab(), crate::feature::graph::TAB);
         assert_eq!(v.model.shot().panel, PanelMode::Dag);
     });
@@ -360,5 +265,42 @@ fn the_timeline_plays_from_a_time_and_pauses_on_its_last_frame() {
         assert_eq!(v.model.timeline_frame(), 299);
         assert_eq!(v.model.shot(), &timeline().state_at(299));
         assert_eq!(v.model.tab(), DockTab("captions"));
+    });
+}
+
+#[test]
+fn selection_during_pause_still_obeys_the_playback_guard() {
+    with_features(|| {
+        let mut v = playing();
+        SHOW.set(Some(vec![Change::SelectTab(Y)]));
+        ON_SELECT.set(Some(Change::SetPanel(PanelMode::Knowledge)));
+        v.act(Change::PauseTimeline).unwrap();
+        assert_ne!(v.model.shot().panel, PanelMode::Knowledge);
+    });
+}
+
+#[test]
+fn a_demo_finishes_opening_before_play() {
+    with_features(|| {
+        let mut v = TestViewer::new(model(None), None);
+        SHOW.set(Some(vec![
+            Change::SelectDemo(v.model.shot().demo),
+            Change::TogglePlay,
+        ]));
+        v.act(Change::SelectTab(X)).unwrap();
+        assert!(v.model.playing());
+    });
+}
+
+#[test]
+fn successive_selections_reach_each_tab_in_order() {
+    with_features(|| {
+        let mut v = TestViewer::new(model(None), None);
+        SHOW.set(Some(vec![Change::SelectTab(Y), Change::SelectTab(X)]));
+        v.act(Change::SelectTab(X)).unwrap();
+        assert_eq!(
+            logged(),
+            ["selected test-y", "selected test-x", "selected test-x"]
+        );
     });
 }

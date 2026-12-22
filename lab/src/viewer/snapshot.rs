@@ -96,12 +96,7 @@ pub fn snapshot_feature(
     let buffer = readback_buffer(&gpu.device, size[0], size[1]);
     let mut step = 0;
     let shown = loop {
-        let mut next = Ok(Snapshot::Done(String::new()));
-        app.with_features(|features, host| {
-            if let Some(state) = features.state_mut(feature.id()) {
-                next = state.snapshot(page, args, step, host);
-            }
-        });
+        let next = app.with_feature(feature.id(), |view, cx| view.snapshot(page, args, step, cx));
         match next? {
             Snapshot::Render => app.render(Some(&buffer))?,
             Snapshot::Settle => settle(&mut app, &buffer, 1)?,

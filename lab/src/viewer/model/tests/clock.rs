@@ -137,6 +137,7 @@ fn the_intro_glides_by_the_clock_and_cut_keeps_its_camera() {
         let shot = model(None).shot().clone();
         let motion = Intro::Swing.fit(shot.camera, |_| true);
         let opening = |intro| Opening {
+            features: Default::default(),
             shot: shot.clone(),
             timeline: None,
             timeline_frame: 0,
@@ -299,7 +300,13 @@ fn the_viewer_restarts_at_the_current_frame_and_records_who_moved() {
         assert_eq!(app.anchored_frame(before + Duration::from_millis(100)), 60);
         app.apply(Change::PauseTimeline);
         app.apply(Change::PlaceMainCamera(a_camera()));
-        app.with_features(|_, host| host.state_mut().camera.yaw += 1.0);
+        let mut shot = app.model.shot().clone();
+        shot.camera.yaw += 1.0;
+        app.send(Msg::new(
+            Source::Feature(""),
+            Change::ReplaceShot(Box::new(shot)),
+        ))
+        .unwrap();
         app.apply_scripted(Change::PlaceFreeCamera(FreeCamera::default()));
         assert_eq!(
             app.take_moved(),
