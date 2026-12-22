@@ -24,7 +24,7 @@ pub mod sources;
 use crate::controls::Dock;
 use crate::investigation::Investigation;
 use crate::renderer::{CompareRequest, Renderer};
-use crate::shot::{DemoId, PanelMode, ShotState};
+use crate::shot::{PanelMode, ShotState};
 use crate::ui::{DockTab, Ink, UiInput, UiReport};
 
 use crate::viewer::Change;
@@ -475,6 +475,8 @@ impl Features {
     }
 }
 
+impl FeatureView for () {}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -541,5 +543,3 @@ mod tests {
         );
     }
 }
-
-impl FeatureView for () {}
