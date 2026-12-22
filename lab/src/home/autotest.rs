@@ -36,6 +36,7 @@ pub fn autotest(options: &HomeOptions, report: &Path) -> Result<()> {
         zh_cn,
         checks: Vec::new(),
     };
+    test.startup_warning();
     test.config_page();
     test.config_trial();
     test.language();
@@ -112,9 +113,7 @@ impl Autotest<'_> {
         self.options.manifest_dir.join(&timeline.path).is_file()
     }
 
-    /// The photosensitivity warning, the Config page's tabs, Save and Apply, and its popup's Restore.
-    fn config_page(&mut self) {
-        // The photosensitivity warning first, over the title, until Continue.
+    fn startup_warning(&mut self) {
         self.check(
             "the photosensitivity warning is up at start, in the configured language",
             self.home.model.pse()
@@ -134,6 +133,10 @@ impl Autotest<'_> {
             !self.home.model.pse() && !self.has("pse:continue"),
             String::new(),
         );
+    }
+
+    /// The Config page's tabs, Save and Apply, and the popup's Restore.
+    fn config_page(&mut self) {
         self.click("config");
         self.check(
             "the title's Config opens the Config page at the Interface tab",

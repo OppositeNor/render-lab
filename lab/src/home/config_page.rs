@@ -116,7 +116,8 @@ impl Home {
                     if draft.pending != self.model.settings().pending
                         || draft.category != self.model.settings().category
                     {
-                        self.send(HomeMsg::SetSetting(draft.category, Box::new(draft.pending)));
+                        let change = HomeMsg::SetSetting(draft.category, Box::new(draft.pending));
+                        self.send(change);
                     }
                     self.config_buttons(ui, inner.width(), trying, time);
                 });
