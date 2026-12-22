@@ -554,3 +554,24 @@ fn panic_text(panic: &(dyn std::any::Any + Send)) -> String {
 /// The frames an inspector read counts in the session's answers (`frame`): the two viewer frames it once drew,
 /// kept so that the answers do not change.
 const INSPECT_FRAMES: u64 = 2;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn refusing_an_unknown_demo_preserves_the_open_viewer_and_frame_count() {
+        let investigation = crate::values::tests::test_investigation();
+        investigation::scoped(investigation, || {
+            let mut runtime = Runtime::for_rpc_test(App::for_clock_test());
+            let instance = runtime.app.as_ref().unwrap().demo_instance();
+            runtime.frames = 17;
+            assert!(matches!(
+                runtime.open(investigation, Some("no-such-demo"), 320, 180, 1.0),
+                Err(SessionError::UnknownDemo { .. })
+            ));
+            assert_eq!(runtime.frames, 17);
+            assert_eq!(runtime.app.as_ref().unwrap().demo_instance(), instance);
+        });
+    }
+}
