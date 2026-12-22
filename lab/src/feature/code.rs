@@ -1,7 +1,7 @@
 //! The Code tab: the demonstration's pseudo-code in the panel (`PanelMode::Code`, which a story shows too); the
 //! dock picks a listing and lights its steps.
 
-use super::{Feature, FeatureState, Host, Page, ShowTab, Snapshot, StoryPanel};
+use super::{Feature, FeatureView, Page, ShowTab, Snapshot, StoryPanel, ViewContext};
 use crate::controls::Dock;
 use crate::i18n::{args, tr, tr_with};
 use crate::investigation;
@@ -65,7 +65,11 @@ impl Feature for CodeFeature {
         }
     }
 
-    fn state(&self) -> Box<dyn FeatureState> {
+    fn model(&self) -> Box<dyn super::FeatureModel> {
+        Box::new(Listing)
+    }
+
+    fn view(&self) -> Box<dyn FeatureView> {
         Box::new(Code::default())
     }
 }
@@ -78,13 +82,11 @@ struct Code {
     report: String,
 }
 
-impl FeatureState for Code {
+impl FeatureView for Code {
     /// The listing picked shows, unlit.
-    fn update(&mut self, host: &mut dyn Host) {
+    fn update(&mut self, host: &mut ViewContext<'_>) {
         if let Some(name) = self.picked.take().filter(|_| host.interactive()) {
-            let state = host.state_mut();
-            state.code = Some(name.to_string());
-            state.highlight.clear();
+            host.send(Pick(name));
         }
     }
 
@@ -180,7 +182,7 @@ impl FeatureState for Code {
         _page: &str,
         args: Option<&str>,
         step: usize,
-        host: &mut dyn Host,
+        host: &mut ViewContext<'_>,
     ) -> Result<Snapshot> {
         match step {
             0 => {
@@ -196,7 +198,7 @@ impl FeatureState for Code {
                     anyhow!("no listing `{listing}`; known: {}", names.join(", "))
                 })?;
                 let defaults = host.default_state(host.state().demo);
-                host.show(defaults);
+                host.act(crate::viewer::Change::ShowShot(Box::new(defaults)));
                 let tag = tag.map(str::to_string).or_else(|| {
                     found
                         .lines
@@ -205,9 +207,8 @@ impl FeatureState for Code {
                         .next()
                         .cloned()
                 });
-                let state = host.state_mut();
-                state.code = Some(found.name.to_string());
-                state.highlight = tag.iter().cloned().collect();
+                host.send(Pick(found.name));
+                host.act(Change::SetHighlight(tag.iter().cloned().collect()));
                 self.report = format!(
                     "listing {listing} as {}, lit: {}",
                     crate::pseudocode::style().key(),
@@ -219,4 +220,47 @@ impl FeatureState for Code {
             _ => Ok(Snapshot::Done(self.report.clone())),
         }
     }
+}
+
+struct Pick(&'static str);
+struct Listing;
+
+impl super::FeatureModel for Listing {
+    fn clone_box(&self) -> Box<dyn super::FeatureModel> {
+        Box::new(Listing)
+    }
+    fn update(&mut self, msg: &super::FeatureMsg, cx: &mut super::FeatureUpdate<'_>) {
+        if let Some(Pick(name)) = msg.downcast_ref::<Pick>()
+            && cx.interactive()
+        {
+            let mut shot = cx.state().clone();
+            shot.code = Some(name.to_string());
+            shot.highlight.clear();
+            cx.act(Change::ReplaceShot(Box::new(shot)));
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn selecting_a_listing_clears_the_previous_highlight() {
+    use super::{FeatureModel, FeatureMsg, FeatureUpdate};
+    investigation::scoped(crate::values::tests::test_investigation(), || {
+        let mut shot = crate::shot::ShotState::for_demo(investigation::current().demos()[0]);
+        shot.highlight.push("prior".into());
+        let mut cx = FeatureUpdate {
+            shot: &shot,
+            tab: Default::default(),
+            interactive: true,
+            ready: false,
+            scenes: &mut crate::viewer::NoScenes,
+            actions: vec![],
+        };
+        Listing.update(&FeatureMsg::new(Pick("next")), &mut cx);
+        let Change::ReplaceShot(next) = cx.actions.pop().unwrap() else {
+            panic!("expected a listing change")
+        };
+        assert_eq!(next.code.as_deref(), Some("next"));
+        assert!(next.highlight.is_empty());
+    });
 }
