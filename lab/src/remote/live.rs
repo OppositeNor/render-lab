@@ -9,10 +9,11 @@ use super::{Event, Service};
 use crate::rpc::Options;
 use crate::rpc::backend::{Lab, session_error};
 use crate::rpc::host::HostKind;
-use crate::rpc::host::live::{Live, LiveState, Navigate};
+use crate::rpc::host::{Context, Navigate};
 use crate::rpc::hub::{ConnId, Hub};
 use crate::viewer::App;
-use crate::viewer::session::SessionError;
+use crate::viewer::Controller;
+use crate::viewer::query::SessionError;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Mutex, MutexGuard};
@@ -32,14 +33,22 @@ const MOST_QUEUED: usize = 256;
 struct Remote {
     service: Service,
     events: Receiver<(ConnId, Event)>,
-    hub: Hub,
-    lab: Lab,
-    state: LiveState,
+    controller: Controller<Lab>,
 }
 
-/// Whether remote control is on, as last asked (`set_enabled`); None before the first ask.
-static ENABLED: Mutex<Option<bool>> = Mutex::new(None);
-static REMOTE: Mutex<Option<Remote>> = Mutex::new(None);
+/// A desktop run owns its endpoint across homepage and viewer transitions.
+#[derive(Default)]
+pub(crate) struct RemoteControl {
+    enabled: bool,
+    remote: Option<Remote>,
+}
+
+impl Drop for RemoteControl {
+    fn drop(&mut self) {
+        self.set_enabled(false);
+    }
+}
+
 /// The agents named at the last poll, for the tag (read while a frame is drawn, without the service's lock).
 static AGENTS: Mutex<Vec<(ConnId, String)>> = Mutex::new(Vec::new());
 /// The tag's Disconnect all was clicked: the next poll disconnects every client.
@@ -47,64 +56,55 @@ static DISCONNECT_ALL: AtomicBool = AtomicBool::new(false);
 /// The agents the tag disconnects on the next poll.
 static DISCONNECT: Mutex<Vec<ConnId>> = Mutex::new(Vec::new());
 
-fn remote() -> MutexGuard<'static, Option<Remote>> {
-    REMOTE.lock().unwrap_or_else(|e| e.into_inner())
-}
-
-/// Turns remote control on or off; nothing happens when it already is. Off, every client is let go and the
-/// endpoint and its discovery file are removed; a service that cannot start is reported once and stays off.
-pub fn set_enabled(on: bool) {
-    let mut enabled = ENABLED.lock().unwrap_or_else(|e| e.into_inner());
-    if *enabled == Some(on) {
-        return;
-    }
-    *enabled = Some(on);
-    let mut remote = remote();
-    if !on {
-        // Waiting calls are answered `not-open`; dropping the service then closes every connection and removes
-        // the discovery file.
-        if let Some(mut old) = remote.take() {
-            let error = session_error(SessionError::NotOpen);
-            old.hub.fail_waiting(
-                &error,
-                &mut old.lab,
-                &mut Live {
-                    app: None,
-                    state: &mut old.state,
-                },
-            );
-            for (conn, line) in old.hub.take_out() {
-                old.service.write(conn, &line);
+impl RemoteControl {
+    /// Turns remote control on or off; nothing happens when it already is. Off, every client is let go and the
+    /// endpoint and its discovery file are removed; a service that cannot start is reported once and stays off.
+    pub fn set_enabled(&mut self, on: bool) {
+        if self.enabled == on {
+            return;
+        }
+        self.enabled = on;
+        if !on {
+            // Waiting calls are answered `not-open`; dropping the service then closes every connection and removes
+            // the discovery file.
+            if let Some(mut old) = self.remote.take() {
+                let error = session_error(SessionError::NotOpen);
+                old.controller.hub.fail_waiting(
+                    &error,
+                    &mut old.controller.lab,
+                    &mut Context::clock(None, &mut old.controller.state),
+                );
+                for (conn, line) in old.controller.hub.take_out() {
+                    old.service.write(conn, &line);
+                }
             }
+            lock(&AGENTS).clear();
+            super::caption::clear(None);
+            return;
         }
-        lock(&AGENTS).clear();
-        super::caption::clear(None);
-        return;
-    }
-    let (sender, events) = mpsc::sync_channel(super::INBOUND);
-    match Service::start(HostKind::Live, None, sender) {
-        Ok(service) => {
-            log::info!("remote control: listening on {}", service.endpoint());
-            *remote = Some(Remote {
-                service,
-                events,
-                hub: Hub::new(),
-                lab: Lab::new(&Options {
-                    default_package: None,
-                    listen: false,
-                }),
-                state: LiveState::default(),
-            });
+        let (sender, events) = mpsc::sync_channel(super::INBOUND);
+        match Service::start(HostKind::Live, None, sender) {
+            Ok(service) => {
+                log::info!("remote control: listening on {}", service.endpoint());
+                self.remote = Some(Remote {
+                    service,
+                    events,
+                    controller: Controller::new(Lab::new(&Options {
+                        default_package: None,
+                        listen: false,
+                    })),
+                });
+            }
+            Err(e) => log::warn!("remote control is off: {e:#}"),
         }
-        Err(e) => log::warn!("remote control is off: {e:#}"),
     }
-}
 
-/// Where agents connect, while remote control is on.
-pub fn endpoint() -> Option<crate::platform::endpoint::EndpointName> {
-    remote()
-        .as_ref()
-        .map(|remote| remote.service.endpoint().clone())
+    /// Where agents connect, while remote control is on.
+    pub fn endpoint(&self) -> Option<crate::platform::endpoint::EndpointName> {
+        self.remote
+            .as_ref()
+            .map(|remote| remote.service.endpoint().clone())
+    }
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -124,87 +124,85 @@ pub fn disconnect(conn: Option<ConnId>) {
     }
 }
 
-/// Runs the calls that came in on the homepage, where no viewer is open.
-pub fn poll_home() {
-    poll(None);
-}
+impl RemoteControl {
+    /// Runs the calls that came in on the homepage, where no viewer is open.
+    pub fn poll_home(&mut self) {
+        self.poll(None);
+    }
 
-/// Runs the calls that came in on the viewer `app`, before it draws its frame; the buffer it is to read the frame
-/// back into, when a call waits for that (then `drawn` after the redraw).
-pub fn poll_viewer(app: &mut App) -> Option<wgpu::Buffer> {
-    poll(Some(app))
-}
+    /// Runs the calls that came in on the viewer `app`, before it draws its frame; the buffer it is to read the frame
+    /// back into, when a call waits for that (then `drawn` after the redraw).
+    pub fn poll_viewer(&mut self, app: &mut App) -> Option<wgpu::Buffer> {
+        self.poll(Some(app))
+    }
 
-fn poll(app: Option<&mut App>) -> Option<wgpu::Buffer> {
-    let mut guard = remote();
-    let Remote {
-        service,
-        events,
-        hub,
-        lab,
-        state,
-    } = guard.as_mut()?;
-    let mut host = Live { app, state };
-    // Clients the tag disconnects are closed, and their calls dropped, before anything else runs.
-    let mut gone = std::mem::take(&mut *lock(&DISCONNECT));
-    let mut cutoff = None;
-    if DISCONNECT_ALL.swap(false, Ordering::Relaxed) {
-        // The ids and the cutoff come under the lock that bumps the epoch: one accepted before is below the cutoff,
-        // its transport still registered or not, and one accepted after is closed by the epoch guard.
-        let (ids, before) = service.drop_all();
-        (gone, cutoff) = (ids, Some(before));
-    }
-    for conn in gone {
-        service.close(conn);
-        left(conn, hub, lab, &mut host);
-    }
-    if let Some(cutoff) = cutoff {
-        // The hub's own connections below it go too (a reader that left before its `Closed` was drained), and any
-        // event of theirs still buffered is ignored.
-        hub.close_before(cutoff, lab, &mut host);
-        clear_if_unnamed(lab);
-    }
-    // A client whose reader left is closed now, even while its `Closed` waits behind other clients' lines.
-    let registered = service.ids();
-    for conn in hub.ids() {
-        if !registered.contains(&conn) {
+    fn poll(&mut self, app: Option<&mut App>) -> Option<wgpu::Buffer> {
+        let Remote {
+            service,
+            events,
+            controller: Controller { hub, lab, state },
+        } = self.remote.as_mut()?;
+        let mut host = Context::clock(app, state);
+        // Clients the tag disconnects are closed, and their calls dropped, before anything else runs.
+        let mut gone = std::mem::take(&mut *lock(&DISCONNECT));
+        let mut cutoff = None;
+        if DISCONNECT_ALL.swap(false, Ordering::Relaxed) {
+            // The ids and the cutoff come under the lock that bumps the epoch: one accepted before is below the cutoff,
+            // its transport still registered or not, and one accepted after is closed by the epoch guard.
+            let (ids, before) = service.drop_all();
+            (gone, cutoff) = (ids, Some(before));
+        }
+        for conn in gone {
+            service.close(conn);
             left(conn, hub, lab, &mut host);
         }
-    }
-    // The lines that came in since the last poll are queued, at most `MOST_EVENTS` of them and while the hub holds
-    // fewer than `MOST_QUEUED` calls; the hub runs them within the budget.
-    for _ in 0..MOST_EVENTS {
-        if hub.queued() >= MOST_QUEUED {
-            break;
+        if let Some(cutoff) = cutoff {
+            // The hub's own connections below it go too (a reader that left before its `Closed` was drained), and any
+            // event of theirs still buffered is ignored.
+            hub.close_before(cutoff, lab, &mut host);
+            clear_if_unnamed(lab);
         }
-        let Ok((conn, event)) = events.try_recv() else {
-            break;
-        };
-        match event {
-            Event::Opened => hub.open(conn),
-            Event::Line(line) => hub.push_line(conn, &line),
-            Event::Closed => {
+        // A client whose reader left is closed now, even while its `Closed` waits behind other clients' lines.
+        let registered = service.ids();
+        for conn in hub.ids() {
+            if !registered.contains(&conn) {
                 left(conn, hub, lab, &mut host);
-                hub.ended(conn, lab, &mut host);
             }
         }
+        // The lines that came in since the last poll are queued, at most `MOST_EVENTS` of them and while the hub holds
+        // fewer than `MOST_QUEUED` calls; the hub runs them within the budget.
+        for _ in 0..MOST_EVENTS {
+            if hub.queued() >= MOST_QUEUED {
+                break;
+            }
+            let Ok((conn, event)) = events.try_recv() else {
+                break;
+            };
+            match event {
+                Event::Opened => hub.open(conn),
+                Event::Line(line) => hub.push_line(conn, &line),
+                Event::Closed => {
+                    left(conn, hub, lab, &mut host);
+                    hub.ended(conn, lab, &mut host);
+                }
+            }
+        }
+        hub.poll(lab, &mut host, Some(BUDGET));
+        for (conn, line) in hub.take_out() {
+            service.write(conn, &line);
+        }
+        // An agent refused its name leaves once its answer is written.
+        for conn in hub.take_closing() {
+            service.close_after_writes(conn);
+        }
+        *lock(&AGENTS) = lab.agents.list();
+        host.readback()
     }
-    hub.poll(lab, &mut host, Some(BUDGET));
-    for (conn, line) in hub.take_out() {
-        service.write(conn, &line);
-    }
-    // An agent refused its name leaves once its answer is written.
-    for conn in hub.take_closing() {
-        service.close_after_writes(conn);
-    }
-    *lock(&AGENTS) = lab.agents.list();
-    let Live { app, state } = host;
-    app.and_then(|app| state.readback(app)).cloned()
 }
 
 /// A client left (or the tag disconnected it): its calls are dropped, and with every agent gone, what they put
 /// on screen goes too.
-fn left(conn: ConnId, hub: &mut Hub, lab: &mut Lab, host: &mut Live<'_>) {
+fn left(conn: ConnId, hub: &mut Hub, lab: &mut Lab, host: &mut Context<'_>) {
     hub.close(conn, lab, host);
     clear_if_unnamed(lab);
 }
@@ -218,41 +216,34 @@ fn clear_if_unnamed(lab: &mut Lab) {
     }
 }
 
-/// After a redraw that read the frame back: the reads waiting for it are answered.
-pub fn drawn(app: &mut App) {
-    let mut guard = remote();
-    let Some(Remote {
-        service,
-        hub,
-        lab,
-        state,
-        ..
-    }) = guard.as_mut()
-    else {
-        return;
-    };
-    state.drawn(app);
-    hub.complete(
-        lab,
-        &mut Live {
-            app: Some(app),
-            state,
-        },
-    );
-    for (conn, line) in hub.take_out() {
-        service.write(conn, &line);
+impl RemoteControl {
+    /// After a redraw that read the frame back: the reads waiting for it are answered.
+    pub fn drawn(&mut self, app: &mut App) {
+        let Some(Remote {
+            service,
+            controller: Controller { hub, lab, state },
+            ..
+        }) = self.remote.as_mut()
+        else {
+            return;
+        };
+        state.drawn(app);
+        hub.complete(lab, &mut Context::clock(Some(app), state));
+        for (conn, line) in hub.take_out() {
+            service.write(conn, &line);
+        }
     }
-}
 
-/// Where an agent's `open` asked the homepage to go, once.
-pub fn take_navigation() -> Option<Navigate> {
-    remote().as_mut()?.state.take_navigation()
-}
+    /// Where an agent's `open` asked the homepage to go, once.
+    pub fn take_navigation(&mut self) -> Option<Navigate> {
+        self.remote.as_mut()?.controller.state.take_navigation()
+    }
 
-/// The viewer closed: the calls waiting for its frames wait for the next one's. When it `failed` to open, the
-/// `open`s waiting for it are refused with why.
-pub fn left_viewer(failed: Option<&str>) {
-    if let Some(remote) = remote().as_mut() {
-        remote.state.left_viewer(failed);
+    /// The viewer closed: the calls waiting for its frames wait for the next one's. When it `failed` to open, the
+    /// `open`s waiting for it are refused with why.
+    pub fn left_viewer(&mut self, failed: Option<&str>) {
+        if let Some(remote) = self.remote.as_mut() {
+            remote.controller.state.left_viewer(failed);
+        }
     }
 }

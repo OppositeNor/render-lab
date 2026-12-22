@@ -80,6 +80,7 @@ fn client(name: EndpointName, calls: Vec<Value>) -> Result<Vec<Value>> {
 /// Draws frames of `app` as the window would, the remote polled before each, until `client` has its answers;
 /// every frame read back for the remote, base64-encoded as `read` sends it.
 fn serve(
+    remote: &mut crate::remote::live::RemoteControl,
     app: &mut App,
     buffer: &wgpu::Buffer,
     client: &std::thread::JoinHandle<Result<Vec<Value>>>,
@@ -89,13 +90,13 @@ fn serve(
         if client.is_finished() {
             return Ok(read_back);
         }
-        let readback = crate::remote::live::poll_viewer(app);
+        let readback = remote.poll_viewer(app);
         app.render(Some(readback.as_ref().unwrap_or(buffer)))?;
         app.window.frames += 1;
         app.window.presented += 1;
         // A frame the remote read back: what its `read` may answer.
         if let Some(read) = readback.as_ref() {
-            crate::remote::live::drawn(app);
+            remote.drawn(app);
             let gpu = &app.renderer().gpu;
             let size = app.target_size();
             read_back.push(crate::rpc::image::base64(&read_rgba(
@@ -206,17 +207,20 @@ pub fn snapshot_remote(options: ViewerOptions, png: &std::path::Path) -> Result<
     ));
     let buffer = readback_buffer(&gpu.device, size[0], size[1]);
     settle(&mut app, &buffer, 2)?;
-    crate::remote::live::set_enabled(true);
+    let mut runtime = Runtime::default();
+    let remote = &mut runtime.remote;
+    remote.set_enabled(true);
     // The PNG shows the agent tag expanded, the client's name in it.
     crate::remote::tag::set_expanded(true);
-    let endpoint = crate::remote::live::endpoint()
+    let endpoint = remote
+        .endpoint()
         .ok_or_else(|| anyhow::anyhow!("viewer remote: remote control did not start"))?;
     let investigation = investigation::current();
     let demo = investigation.demos().last().expect("a demonstration").key();
     let calls = calls(crate::investigations::package_of(investigation), demo);
     let client = std::thread::spawn(move || client(endpoint, calls));
-    let served = serve(&mut app, &buffer, &client);
-    crate::remote::live::set_enabled(false);
+    let served = serve(remote, &mut app, &buffer, &client);
+    remote.set_enabled(false);
     crate::remote::tag::set_expanded(false);
     let read_back = served?;
     let answers = client

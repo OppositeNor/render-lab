@@ -61,13 +61,14 @@ mod effect;
 mod events;
 mod follow_ups;
 mod frame;
-mod headless;
 mod input;
 mod model;
 mod msg;
 mod remote;
-/// The offscreen viewer the RPC session drives.
-pub mod session;
+mod runtime;
+pub(crate) use control::rpc::Controller;
+pub use runtime::Runtime;
+pub use view::query;
 mod snapshot;
 mod view;
 use control::clock::ClockController;
@@ -75,7 +76,7 @@ use control::input::InputController;
 use control::watcher::ShaderWatcher;
 use effect::Effect;
 use frame::*;
-pub use headless::run_headless;
+
 pub use model::Model;
 pub(crate) use model::{Edit, refuse_while_playing};
 pub use msg::{CameraTarget, Change, GestureId};
@@ -384,35 +385,7 @@ pub fn run(options: ViewerOptions) -> Result<()> {
     // The viewer is made before the event loop, so an autotest the investigation lacks fails without a window.
     let app = App::new(options)?;
     let mut event_loop = EventLoop::new()?;
-    run_app(&mut event_loop, app).map(|_| ())
-}
-
-/// Run the viewer on an event loop that may be reused afterwards (the
-/// homepage's); its window closes when it returns.
-/// Returns how the viewer was left, and the narration's volume and the layout it was left with.
-pub fn run_on(
-    event_loop: &mut EventLoop<()>,
-    options: ViewerOptions,
-) -> Result<(ViewerExit, Volume, crate::config::ViewerLayout)> {
-    run_app(event_loop, App::new(options)?)
-}
-
-/// Runs the viewer `app` on `event_loop` until its window closes: how it was left, and the narration's volume and
-/// the layout it was left with.
-fn run_app(
-    event_loop: &mut EventLoop<()>,
-    mut app: App,
-) -> Result<(ViewerExit, Volume, crate::config::ViewerLayout)> {
-    event_loop.set_control_flow(ControlFlow::Poll);
-    event_loop.run_app_on_demand(&mut app)?;
-    app.stop_audio();
-    if let Some(e) = app.error.take() {
-        return Err(e);
-    }
-    if let Some(test) = app.autotest.take()
-        && !test.finish()?
-    {
-        anyhow::bail!("viewer autotest failed; see {}", test.report().display());
-    }
-    Ok((app.exit, app.model.narration(), app.model.layout()))
+    Runtime::default()
+        .run_window(&mut event_loop, app)
+        .map(|_| ())
 }

@@ -4,9 +4,10 @@
 //! routed while the loop waits, so a long job reports progress without a request asking for it. Stdin's end ends
 //! the session, whoever else is connected.
 
-use super::host::Host;
+use super::host::Context;
 use super::hub::{ConnId, Dispatch, Hub, STDIO};
 use crate::remote::{Event, Service};
+use crate::viewer::{Controller, Runtime};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -109,20 +110,19 @@ impl Stdout {
     }
 }
 
-/// Serves `dispatch` on `host` for stdin (`reader`/`writer`) until the reader closes, and for the remote
+/// Serves `dispatch` on `runtime` for stdin (`reader`/`writer`) until the reader closes, and for the remote
 /// endpoint's clients when `listen` starts a service on the channel it is given.
-pub(crate) fn serve<R, W, D, H>(
+pub(crate) fn serve<R, W, D>(
     reader: R,
     writer: W,
-    mut dispatch: D,
-    mut host: H,
+    dispatch: D,
+    runtime: &mut Runtime,
     listen: impl FnOnce(SyncSender<(ConnId, Event)>) -> anyhow::Result<Option<Service>>,
 ) -> anyhow::Result<()>
 where
     R: Read + Send + 'static,
     W: Write + Send + 'static,
     D: Dispatch,
-    H: Host,
 {
     let (sender, receiver) = mpsc::sync_channel(crate::remote::INBOUND);
     let service = listen(sender.clone())?;
@@ -135,7 +135,11 @@ where
         listening: service.is_some(),
     };
     read_stdin(reader, sender, hold)?;
-    let mut hub = Hub::new();
+    let mut controller = Controller::new(dispatch);
+    let Controller {
+        hub, lab: dispatch, ..
+    } = &mut controller;
+    let mut host = Context::stepped(runtime);
     hub.open(STDIO);
     'serve: loop {
         // Stdout's writer failed (its reader closed): nothing more can be answered on stdin's connection.
@@ -154,23 +158,23 @@ where
                 Event::Opened => hub.open(conn),
                 Event::Line(line) => hub.push_line(conn, &line),
                 Event::Closed if conn == STDIO => break 'serve,
-                Event::Closed => hub.ended(conn, &mut dispatch, &mut host),
+                Event::Closed => hub.ended(conn, dispatch, &mut host),
             }
-            hub.poll(&mut dispatch, &mut host, None);
-            if !write_out(&mut hub, &stdout, service.as_ref()) {
+            hub.poll(dispatch, &mut host, None);
+            if !write_out(hub, &stdout, service.as_ref()) {
                 break 'serve;
             }
             next = receiver.try_recv().ok();
         }
-        hub.poll(&mut dispatch, &mut host, None);
-        if !write_out(&mut hub, &stdout, service.as_ref()) {
+        hub.poll(dispatch, &mut host, None);
+        if !write_out(hub, &stdout, service.as_ref()) {
             break;
         }
     }
     let listening = service.is_some();
     drop(service);
     dispatch.shutdown();
-    host.shutdown();
+    runtime.shutdown();
     stdout.finish(listening);
     Ok(())
 }

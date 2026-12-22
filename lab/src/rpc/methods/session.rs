@@ -10,7 +10,7 @@ use crate::rpc::host::{OpenRequest, ReadRequest, Target};
 use crate::rpc::hub::Reply;
 use crate::rpc::image::{self, Format};
 use crate::rpc::protocol::{self, RpcError, code};
-use crate::viewer::session::{self as viewer_session, SessionError};
+use crate::viewer::query::{self, SessionError};
 use crate::viewer::{Change, Edit, Msg, refuse_while_playing};
 use serde_json::{Map, Value, json};
 
@@ -92,7 +92,7 @@ pub(super) fn images_list_handler(cx: &mut Ctx, params: Option<&Value>) -> Resul
         .investigation()
         .ok_or_else(|| session_error(SessionError::NotOpen))?;
     let app = cx.host.app().map_err(session_error)?;
-    let targets: Vec<Value> = crate::viewer::session::targets(app, investigation)
+    let targets: Vec<Value> = crate::viewer::query::targets(app, investigation)
         .into_iter()
         .map(|(target, kind)| json!({"target": target, "kind": kind}))
         .collect();
@@ -110,10 +110,10 @@ pub(super) fn values_set_handler(cx: &mut Ctx, params: Option<&Value>) -> Result
     let app = cx.host.app().map_err(session_error)?;
     // A playing timeline draws its own shot: a value set now would not show. Every key resolves before any is set.
     refuse_while_playing(app.model(), Edit::Values).map_err(refusal_error)?;
-    let resolved = viewer_session::resolve_values(values).map_err(session_error)?;
+    let resolved = query::resolve_values(values).map_err(session_error)?;
     app.send(Msg::new(source, Change::SetValues(resolved)))
         .map_err(refusal_error)?;
-    let read_back = viewer_session::read_back(app.model().shot(), values);
+    let read_back = query::read_back(app.model().shot(), values);
     Ok(Reply::Now(json!({
         "set": values.keys().cloned().collect::<Vec<_>>(),
         "values": read_back,
@@ -137,8 +137,7 @@ pub(super) fn camera_set_handler(cx: &mut Ctx, params: Option<&Value>) -> Result
         refuse_while_playing(app.model(), Edit::MainCamera).map_err(refusal_error)?;
     }
     // Both sides are validated before either is placed: a refused free camera must not move the main one.
-    let (to_main, to_free) =
-        viewer_session::camera_targets(app, main, free).map_err(session_error)?;
+    let (to_main, to_free) = query::camera_targets(app, main, free).map_err(session_error)?;
     let cameras = Change::SetCameras {
         main: main.map(|_| to_main),
         free: free.map(|_| to_free),
@@ -205,7 +204,7 @@ pub(super) fn graph_handler(cx: &mut Ctx, params: Option<&Value>) -> Result<Repl
 pub(super) fn perf_handler(cx: &mut Ctx, params: Option<&Value>) -> Result<Reply, RpcError> {
     protocol::empty_params(params)?;
     let app = cx.host.app().map_err(session_error)?;
-    let view = viewer_session::performance(app).map_err(session_error)?;
+    let view = query::performance(app).map_err(session_error)?;
     Ok(Reply::Now(json!({
         "gpu": view.gpu,
         "timestamps": view.timestamps,

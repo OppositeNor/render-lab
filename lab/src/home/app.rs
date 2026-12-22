@@ -14,6 +14,7 @@ pub(super) struct Surface {
 /// The homepage's window, for one run of the event loop.
 pub(super) struct HomeApp<'a> {
     pub(super) home: &'a mut Home,
+    remote: &'a mut crate::remote::live::RemoteControl,
     pub(super) options: &'a HomeOptions,
     pub(super) size: PhysicalSize<u32>,
     pub(super) surface: Option<Surface>,
@@ -99,8 +100,9 @@ impl HomeApp<'_> {
             _ => return,
         };
         // Remote control follows the setting (or `--remote`); an agent's calls run before the page is drawn.
-        crate::remote::live::set_enabled(self.options.remote.unwrap_or(self.home.applied.remote));
-        crate::remote::live::poll_home();
+        self.remote
+            .set_enabled(self.options.remote.unwrap_or(self.home.applied.remote));
+        self.remote.poll_home();
         let view = frame.texture.create_view(&Default::default());
         let events = std::mem::take(&mut self.events);
         let time = self.started.elapsed().as_secs_f32();
@@ -122,10 +124,11 @@ impl HomeApp<'_> {
         );
         // The page may have turned remote control off (Config): applied before an agent's `open` is taken, so off
         // drops it and no viewer inherits the listener.
-        crate::remote::live::set_enabled(self.options.remote.unwrap_or(self.home.applied.remote));
+        self.remote
+            .set_enabled(self.options.remote.unwrap_or(self.home.applied.remote));
         // An agent's `open` leaves the homepage as a click on the investigation would.
         let choice = choice.or_else(|| {
-            let navigate = crate::remote::live::take_navigation()?;
+            let navigate = self.remote.take_navigation()?;
             self.demo = Some(navigate.demo);
             Some(Choice::Explore {
                 investigation: navigate.investigation,
@@ -256,28 +259,31 @@ pub(super) const GLOBE: &str = "render_lab.icon/globe";
 
 /// The homepage, then whatever it opens, until it quits or a window is closed.
 pub fn run(options: HomeOptions) -> Result<()> {
-    if options.window == crate::window::WindowMode::Headless {
-        return headless::run(&options);
-    }
-    let mut event_loop = EventLoop::new()?;
+    let windowed = options.window != crate::window::WindowMode::Headless;
+    let mut event_loop = windowed.then(EventLoop::new).transpose()?;
+    let mut viewer = viewer::Runtime::desktop(windowed)?;
     let mut home = Home::new(options.manifest_dir.clone(), options.config_path.clone());
     let mut size = PhysicalSize::new(options.width, options.height);
     // The main theme's music plays while the homepage is shown, not in a demonstration or a video.
-    let mut music = AudioPlayer::new(resources::get(MUSIC).path(), &options.manifest_dir)
+    let mut music = windowed
+        .then(|| AudioPlayer::new(resources::get(MUSIC).path(), &options.manifest_dir))
+        .flatten()
         .map(|m| m.looping(2.0));
     // So are its clicks. The player outlives each page, so the click that opens the viewer is heard.
-    let mut click = AudioPlayer::new(resources::get(CLICK).path(), &options.manifest_dir);
-    let _remote = RemoteOff;
+    let mut click = windowed
+        .then(|| AudioPlayer::new(resources::get(CLICK).path(), &options.manifest_dir))
+        .flatten();
     loop {
         // An agent's `open` that left a viewer goes straight to the next one, without the homepage between.
-        if let Some(navigate) = crate::remote::live::take_navigation() {
+        if let Some(navigate) = viewer.remote.take_navigation() {
             let choice = Choice::Explore {
                 investigation: navigate.investigation,
             };
             if !open(
                 choice,
                 Some(navigate.demo),
-                &mut event_loop,
+                &mut viewer,
+                event_loop.as_mut(),
                 &mut home,
                 &options,
                 size,
@@ -286,15 +292,25 @@ pub fn run(options: HomeOptions) -> Result<()> {
             }
             continue;
         }
+        let Some(events) = event_loop.as_mut() else {
+            // A headless homepage only polls for an agent opening a viewer.
+            viewer
+                .remote
+                .set_enabled(options.remote.unwrap_or(home.applied.remote));
+            viewer.remote.poll_home();
+            std::thread::sleep(std::time::Duration::from_millis(16));
+            continue;
+        };
         // Each turn shows the homepage until it chooses, then opens the choice; coming back shows it again.
         let heard_music = home.applied.music;
         if let Some(m) = music.as_mut() {
             m.set_gain(heard_music.gain());
             m.play_from(0.0);
         }
-        event_loop.set_control_flow(ControlFlow::Poll);
+        events.set_control_flow(ControlFlow::Poll);
         let mut app = HomeApp {
             home: &mut home,
+            remote: &mut viewer.remote,
             options: &options,
             size,
             surface: None,
@@ -310,7 +326,7 @@ pub fn run(options: HomeOptions) -> Result<()> {
             music: &mut music,
             heard_music,
         };
-        event_loop.run_app_on_demand(&mut app)?;
+        events.run_app_on_demand(&mut app)?;
         if let Some(e) = app.error.take() {
             return Err(e);
         }
@@ -321,18 +337,17 @@ pub fn run(options: HomeOptions) -> Result<()> {
         if let Some(m) = music.as_mut() {
             m.stop();
         }
-        if !open(choice, demo, &mut event_loop, &mut home, &options, size) {
+        if !open(
+            choice,
+            demo,
+            &mut viewer,
+            Some(events),
+            &mut home,
+            &options,
+            size,
+        ) {
             return Ok(());
         }
-    }
-}
-
-/// Remote control ends with the homepage: its endpoint and discovery file go, however the run ends.
-pub(super) struct RemoteOff;
-
-impl Drop for RemoteOff {
-    fn drop(&mut self) {
-        crate::remote::live::set_enabled(false);
     }
 }
 
@@ -393,7 +408,8 @@ pub(super) fn viewer_options(
 pub(super) fn open(
     choice: Choice,
     demo: Option<crate::shot::DemoId>,
-    event_loop: &mut EventLoop<()>,
+    viewer: &mut viewer::Runtime,
+    event_loop: Option<&mut EventLoop<()>>,
     home: &mut Home,
     options: &HomeOptions,
     size: PhysicalSize<u32>,
@@ -406,9 +422,14 @@ pub(super) fn open(
         return false;
     };
     viewer_options.demo = demo;
-    let exit = viewer::run_on(event_loop, viewer_options);
+    let exit = viewer.run_clocked(event_loop, viewer_options);
     let failed = exit.as_ref().err().map(|e| format!("{e:#}"));
-    crate::remote::live::left_viewer(failed.as_deref());
+    viewer.remote.left_viewer(failed.as_deref());
+    if options.window == crate::window::WindowMode::Headless
+        && let Some(why) = failed.as_deref()
+    {
+        log::warn!("the headless viewer failed: {why}");
+    }
     finish(exit, home)
 }
 

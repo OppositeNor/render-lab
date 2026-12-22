@@ -7,7 +7,7 @@ mod jobs;
 mod session;
 
 use super::backend::Lab;
-use super::host::Host;
+use super::host::Context;
 use super::hub::{ConnId, Reply};
 use super::image;
 use super::protocol::{self, RpcError, code};
@@ -15,9 +15,9 @@ use serde_json::{Map, Value, json};
 
 /// What a method runs with: the lab (its jobs, its default package), the host the call came to, and the
 /// connection that asked (a job's notifications go back to it).
-pub struct Ctx<'a> {
+pub struct Ctx<'a, 'runtime> {
     pub lab: &'a mut Lab,
-    pub host: &'a mut dyn Host,
+    pub host: &'a mut Context<'runtime>,
     pub conn: ConnId,
 }
 
@@ -301,7 +301,7 @@ pub fn find(name: &str) -> Option<&'static Method> {
 }
 
 /// What `describe` returns: every method, and the error codes a client can expect.
-pub fn describe_value(host: &dyn Host) -> Value {
+pub fn describe_value(host: &Context<'_>) -> Value {
     let methods: Vec<Value> = METHODS
         .iter()
         .map(|m| {
@@ -647,7 +647,7 @@ pub(super) fn bounded_f32(
 /// `moved-on` otherwise. The parameters without `instance` come back for the method to read, or `None` when it was
 /// not given.
 pub(super) fn shown_instance(
-    host: &mut dyn Host,
+    host: &mut Context<'_>,
     params: Option<&Value>,
 ) -> Result<Option<Value>, RpcError> {
     let Some(Value::Object(map)) = params else {
