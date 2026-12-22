@@ -138,3 +138,25 @@ fn stepped_frames_have_to_be_requested() {
     assert_eq!(error.code, code::APP_UNAVAILABLE);
     assert!(host.unavailable("reload").is_none());
 }
+
+#[test]
+fn a_local_viewer_failure_does_not_belong_to_the_displaced_request() {
+    let mut state = Waits::default();
+    let displaced = request_open(&mut state);
+    assert!(state.choose_navigation(true).is_none());
+    state.left_viewer(Some("local viewer failed"));
+    let error = Context::clock(None, &mut state)
+        .complete_open(displaced)
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(error.data.unwrap()["kind"], "moved-on");
+    assert!(!error.message.contains("local viewer failed"));
+    let next = request_open(&mut state);
+    assert!(state.choose_navigation(false).is_some());
+    state.left_viewer(Some("agent viewer failed"));
+    let error = Context::clock(None, &mut state)
+        .complete_open(next)
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(error.code, code::APP_LOAD_FAILED);
+}

@@ -141,8 +141,7 @@ impl RemoteControl {
         let agent = self
             .remote
             .as_mut()
-            .and_then(|r| r.controller.state.home_message());
-        let agent = agent.filter(|_| local.is_none());
+            .and_then(|r| r.controller.state.choose_navigation(local.is_some()));
         (local, agent)
     }
 
