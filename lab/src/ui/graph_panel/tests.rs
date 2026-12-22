@@ -27,7 +27,7 @@ fn frame(ctx: &egui::Context, events: Vec<egui::Event>, window: Rect, full: Rect
                 interactive: true,
                 source: None,
             };
-            clicked.0 = interact_rects(&panel, "test-places", &[window])[0].clicked();
+            clicked.0 = interact_rects(&panel, "test-places", &[window], |_| true)[0].clicked();
             egui::Area::new(egui::Id::unique("test-overlay"))
                 .order(egui::Order::Foreground)
                 .fixed_pos(Pos2::ZERO)
@@ -39,7 +39,12 @@ fn frame(ctx: &egui::Context, events: Vec<egui::Event>, window: Rect, full: Rect
                         full: true,
                         ..panel
                     };
-                    clicked.1 = interact_rects(&panel, "test-places", &[full])[0].clicked();
+                    let frame_cell = full.translate(vec2(0.0, 40.0));
+                    let places =
+                        interact_rects(&panel, "test-places", &[full, frame_cell], |i| i == 0);
+                    assert!(!places[1].sense.senses_click());
+                    assert!(!places[1].sense.is_focusable());
+                    clicked.1 = places[0].clicked();
                 });
         },
     );
