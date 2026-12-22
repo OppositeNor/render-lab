@@ -2,7 +2,7 @@
 //! (src/knowledge.rs), in the dock; the panel shows the graph (`PanelMode::Knowledge`, which a story shows too),
 //! and its button shows it full screen over the viewer.
 
-use super::{Feature, FeatureState, Host, Page, ShowTab, Snapshot, StoryPanel};
+use super::{Feature, FeatureView, Page, ShowTab, Snapshot, StoryPanel, ViewContext};
 use crate::controls::Dock;
 use crate::i18n::{args, tr, tr_with};
 use crate::investigation::Investigation;
@@ -75,7 +75,11 @@ impl Feature for PrerequisitesFeature {
         }
     }
 
-    fn state(&self) -> Box<dyn FeatureState> {
+    fn model(&self) -> Box<dyn super::FeatureModel> {
+        Box::new(KnowledgeContext::default())
+    }
+
+    fn view(&self) -> Box<dyn FeatureView> {
         Box::new(Prerequisites::default())
     }
 }
@@ -90,15 +94,26 @@ struct Prerequisites {
     report: String,
 }
 
-impl FeatureState for Prerequisites {
+impl FeatureView for Prerequisites {
     /// On a timeline, the current chapter; else those whose demonstrations include this one.
-    fn update(&mut self, host: &mut dyn Host) {
-        self.context.chapters = match host.timeline_chapter() {
+    fn update(&mut self, host: &mut ViewContext<'_>) {
+        let chapters = match host.timeline_chapter() {
             Some(chapter) => vec![chapter],
             None => crate::knowledge::current()
                 .map(|g| g.chapters_of_demo(host.state().demo.key()))
                 .unwrap_or_default(),
         };
+        if self.context.chapters != chapters {
+            host.send(KnowledgeContext {
+                chapters,
+                focus: self.context.focus.clone(),
+            });
+        }
+    }
+
+    fn sync(&mut self, model: &dyn super::FeatureModel) {
+        self.context
+            .clone_from(model.downcast_ref::<KnowledgeContext>().unwrap());
     }
 
     fn dock(&mut self, dock: &mut Dock, ui: &mut Ui) -> bool {
@@ -147,7 +162,7 @@ impl FeatureState for Prerequisites {
         page: &str,
         _args: Option<&str>,
         step: usize,
-        host: &mut dyn Host,
+        host: &mut ViewContext<'_>,
     ) -> Result<Snapshot> {
         match step {
             0 => {
@@ -155,7 +170,7 @@ impl FeatureState for Prerequisites {
                     crate::ui::set_knowledge_compact(true);
                 }
                 let defaults = host.default_state(host.state().demo);
-                host.show(defaults);
+                host.act(crate::viewer::Change::ShowShot(Box::new(defaults)));
                 self.overlay =
                     matches!(page, "viewer-knowledge-graph" | "viewer-knowledge-compact");
                 // The chapters whose demonstrations include this one (no timeline is shown).
@@ -180,7 +195,7 @@ impl FeatureState for Prerequisites {
                         .unwrap_or_default()
                 );
                 if focus.is_some() {
-                    self.context.focus = focus;
+                    host.send(KnowledgeContext { chapters, focus });
                 }
                 Ok(Snapshot::Settle)
             }
@@ -325,4 +340,15 @@ fn topic_row(
         .wrap(),
     );
     ui.add_space(6.0);
+}
+
+impl super::FeatureModel for KnowledgeContext {
+    fn clone_box(&self) -> Box<dyn super::FeatureModel> {
+        Box::new(self.clone())
+    }
+    fn update(&mut self, msg: &super::FeatureMsg, _cx: &mut super::FeatureUpdate<'_>) {
+        if let Some(context) = msg.downcast_ref::<Self>() {
+            self.clone_from(context);
+        }
+    }
 }

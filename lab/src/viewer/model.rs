@@ -34,6 +34,7 @@ impl TimelineFacts {
 
 /// How the viewer opens: what `Model::new` starts from.
 pub(crate) struct Opening {
+    pub features: crate::feature::Models,
     pub shot: ShotState,
     pub timeline: Option<TimelineFacts>,
     pub timeline_frame: u64,
@@ -55,6 +56,7 @@ pub struct IntroGlide {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Model {
+    features: crate::feature::Models,
     state: ShotState,
     /// The demonstration instance on screen: an animation started on another (or before the same demonstration was
     /// opened again) ends when the viewer changes.
@@ -100,6 +102,7 @@ pub struct Model {
 impl Model {
     pub(crate) fn new(opening: Opening, demo_instance: u64) -> Model {
         Model {
+            features: opening.features,
             state: opening.shot,
             demo_instance,
             free_view: None,
@@ -130,10 +133,8 @@ impl Model {
         &self.state
     }
 
-    /// The live state, for `feature::Host::state_mut` alone: the features still write the shot directly until
-    /// they have models of their own (#62); nothing else may call it.
-    pub(in crate::viewer) fn shot_mut_for_features(&mut self) -> &mut ShotState {
-        &mut self.state
+    pub(crate) fn features(&self) -> &crate::feature::Models {
+        &self.features
     }
 
     pub fn demo_instance(&self) -> u64 {

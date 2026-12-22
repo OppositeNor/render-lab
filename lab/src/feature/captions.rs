@@ -1,7 +1,7 @@
 //! The Captions tab: a paused timeline's caption, to read again, with the one before it, beside the dock's
 //! buttons. A timeline's tab: it shows when the timeline pauses.
 
-use super::{Feature, FeatureLayout, FeatureState, Host};
+use super::{Feature, FeatureLayout, FeatureView, ViewContext};
 use crate::i18n::tr;
 use crate::ui::{Ink, UiInput};
 
@@ -31,7 +31,7 @@ impl Feature for CaptionsFeature {
         }
     }
 
-    fn state(&self) -> Box<dyn FeatureState> {
+    fn view(&self) -> Box<dyn FeatureView> {
         Box::new(Captions::default())
     }
 }
@@ -43,8 +43,8 @@ struct Captions {
     current: Option<String>,
 }
 
-impl FeatureState for Captions {
-    fn update(&mut self, host: &mut dyn Host) {
+impl FeatureView for Captions {
+    fn update(&mut self, host: &mut ViewContext<'_>) {
         (self.previous, self.current) = host.captions();
     }
 

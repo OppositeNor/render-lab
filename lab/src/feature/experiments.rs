@@ -15,8 +15,8 @@ mod status;
 mod wipe;
 
 use super::{
-    DemoChange, Feature, FeatureLayout, FeatureState, FrameAsk, FrameInfo, Host, Page, PanelUi,
-    Snapshot,
+    DemoChange, Feature, FeatureLayout, FeatureModel, FeatureMsg, FeatureUpdate, FeatureView,
+    FrameAsk, FrameInfo, Page, PanelUi, Snapshot, ViewContext,
 };
 use crate::controls::{Dock, SLIDER_WIDTH};
 use crate::experiment::{Compare, Preset, Session};
@@ -27,6 +27,7 @@ use crate::shot::ShotState;
 use crate::ui::DockTab;
 use crate::values::{self, Entry};
 use crate::view::ViewId;
+use crate::viewer::Change;
 use anyhow::Result;
 use changes::{AbRow, ab_group, ab_rows, changed_group};
 use compare::{compare_group, measurement_grid};
@@ -34,8 +35,9 @@ use dock::values;
 use egui::{Ui, vec2};
 use performance::performance_group;
 use presets::presets_group;
-use saving::{Pending, Saved};
+use saving::{Effect, Pending, Readout, Saved};
 use status::status_strip;
+use std::sync::Arc;
 
 /// The tab.
 pub const TAB: DockTab = DockTab("experiments");
@@ -114,14 +116,12 @@ impl Feature for ExperimentsFeature {
         args
     }
 
-    fn state(&self) -> Box<dyn crate::feature::FeatureState> {
-        Box::new(Experiments {
-            session: Session {
-                presets: crate::experiment::presets(),
-                ..Default::default()
-            },
-            ..Default::default()
-        })
+    fn model(&self) -> Box<dyn FeatureModel> {
+        Box::<ExperimentModel>::default()
+    }
+
+    fn view(&self) -> Box<dyn FeatureView> {
+        Box::<Experiments>::default()
     }
 }
 
@@ -191,6 +191,7 @@ struct ExperimentView {
 }
 
 /// What a measurement measured: the live state, the reference's, and the views' size in pixels.
+#[derive(Clone)]
 struct Measured {
     live: ShotState,
     reference: ShotState,
@@ -223,7 +224,7 @@ impl Measured {
 /// The viewer's experiment, what the renderer last measured, and what the tools asked.
 #[derive(Default)]
 struct Experiments {
-    session: Session,
+    trial: Arc<Trial>,
     timings: Vec<(String, f64, f64)>,
     frame_ms: (f64, f64),
     rebuilding: Option<f32>,
@@ -233,19 +234,27 @@ struct Experiments {
     report_page: String,
     /// The drag page's split and camera before its drag.
     page_drag: Option<(f32, crate::camera::OrbitCamera)>,
-    /// The viewer opened on this tab (the homepage's Experiment button).
-    opened_here: bool,
-    /// What the session's measurement measured.
-    measured: Option<Measured>,
-    /// The live view's size at the last frame.
     viewport: Option<[u32; 2]>,
-    /// The reference is not rendered (no comparison asked of the frame).
-    paused: bool,
-    /// How many frames in a row the reference has rendered.
     reference_frames: u32,
+    opened_here: bool,
+}
+
+#[derive(Clone, Default)]
+struct ExperimentModel {
+    trial: Arc<Trial>,
+    effect: Option<Effect>,
+}
+
+/// The view shares the last session until an edit changes it.
+#[derive(Clone, Default)]
+struct Trial {
+    session: Session,
+    opened_here: bool,
+    measured: Option<Measured>,
+    paused: bool,
     /// The tab has been shown, or the viewer opened on it: from then on, its changes can go unsaved.
     used: bool,
-    /// The experiment as last saved or loaded, and whether the session differs from it (`track_unsaved`).
+    /// The experiment as last saved or loaded, and whether the session differs from it.
     saved: Option<Saved>,
     unsaved: bool,
     /// The current demonstration's defaults, kept while it stays.
@@ -256,7 +265,7 @@ struct Experiments {
 impl Experiments {
     /// What the tools show, `input` the frame's UI input (the live state, the focused view's).
     fn view(&self, input: &crate::ui::UiInput) -> ExperimentView {
-        let s = &self.session;
+        let s = &self.trial.session;
         let reference = s.reference_state(input.state);
         ExperimentView {
             reference: s.reference.is_some(),
@@ -274,34 +283,67 @@ impl Experiments {
                 .map(|r| ab_rows(r, input.state))
                 .unwrap_or_default(),
             editing_reference: reference.is_some() && input.focus == reference.as_ref(),
-            carry: self.carries(),
+            carry: self.trial.carries(),
             stale: self.stale(input.state),
-            paused: self.paused,
-            warming: s.reference.is_some() && !self.paused && self.reference_frames < WARM_FRAMES,
-            unsaved: self.unsaved,
-            saved: self.saved.as_ref().map(|s| s.name.clone()),
-            pending: self.pending.clone(),
+            paused: self.trial.paused,
+            warming: s.reference.is_some()
+                && !self.trial.paused
+                && self.reference_frames < WARM_FRAMES,
+            unsaved: self.trial.unsaved,
+            saved: self.trial.saved.as_ref().map(|s| s.name.clone()),
+            pending: self.trial.pending.clone(),
         }
     }
 
     /// The session has a measurement, and it no longer shows the live state against the reference.
     fn stale(&self, live: &ShotState) -> bool {
-        self.session.measurement.is_some()
+        self.trial.session.measurement.is_some()
             && self
+                .trial
                 .measured
                 .as_ref()
-                .is_none_or(|m| m.stale(live, self.session.reference.as_ref(), self.viewport))
+                .is_none_or(|m| m.stale(live, self.trial.session.reference.as_ref(), self.viewport))
     }
 
+    fn request(&mut self, cx: &mut ViewContext<'_>, asked: Asked) {
+        cx.send(asked);
+        self.finish(cx);
+    }
+
+    fn finish(&mut self, cx: &mut ViewContext<'_>) {
+        if let Some(effect) = cx.model::<ExperimentModel>().effect.clone() {
+            let readout = effect.run(cx);
+            cx.send(readout);
+        }
+        self.trial = cx.model::<ExperimentModel>().trial.clone();
+    }
+
+    fn experimenting(frame: &FrameInfo) -> bool {
+        !frame.timeline_mode && (frame.opened == Some(TAB) || frame.tab == TAB)
+    }
+}
+
+/// Both readbacks must come from the same size of viewport.
+fn measure(renderer: &mut Renderer) -> Option<(crate::metrics::Measurement, [u32; 2])> {
+    let (ref_display, ref_linear) = renderer.read_view(ViewKind::Reference)?;
+    let (display, linear) = renderer.read_view(ViewKind::Live)?;
+    if ref_display.width != display.width || ref_display.height != display.height {
+        return None;
+    }
+    let metrics = crate::metrics::measure(&ref_display, &display, Some((&ref_linear, &linear)));
+    Some((metrics, [display.width as u32, display.height as u32]))
+}
+
+impl Trial {
     /// The changed values carry over to the next demonstration: as the tab's carry is set, else in a viewer
     /// opened on the tab.
     fn carries(&self) -> bool {
         self.session.carry.unwrap_or(self.opened_here)
     }
 
-    fn set_reference(&mut self, host: &mut dyn Host) {
+    fn set_reference(&mut self, live: &ShotState) {
         let s = &mut self.session;
-        s.reference = Some(host.state().clone());
+        s.reference = Some(live.clone());
         if s.compare == Compare::Off {
             s.compare = Compare::Wipe;
         }
@@ -309,41 +351,29 @@ impl Experiments {
         s.message = Some(tr("experiments-reference_set").to_string());
     }
 
-    /// Measure the live view against the reference's, as the last frame drew them (src/metrics.rs).
-    fn measure(&mut self, host: &mut dyn Host) {
-        let live = host.state().clone();
-        let Some(renderer) = host.renderer() else {
-            return;
-        };
-        let views = renderer
-            .read_view(ViewKind::Reference)
-            .zip(renderer.read_view(ViewKind::Live));
-        match views {
-            Some(((ref_display, ref_linear), (display, linear)))
-                if ref_display.width == display.width && ref_display.height == display.height =>
-            {
-                // The reference and the live view, at the same size, are measured against each other.
-                self.session.measurement = Some(crate::metrics::measure(
-                    &ref_display,
-                    &display,
-                    Some((&ref_linear, &linear)),
-                ));
-                self.measured = self.session.reference.clone().map(|reference| Measured {
-                    live,
-                    reference,
-                    size: [display.width as u32, display.height as u32],
-                });
-                self.session.message = None;
-            }
-            _ => self.session.message = Some(tr("experiments-measure_needs_reference").to_string()),
+    fn measured(
+        &mut self,
+        result: Option<(crate::metrics::Measurement, [u32; 2])>,
+        live: &ShotState,
+    ) {
+        if let Some((metrics, size)) = result {
+            self.session.measurement = Some(metrics);
+            self.measured = self.session.reference.clone().map(|reference| Measured {
+                live: live.clone(),
+                reference,
+                size,
+            });
+            self.session.message = None;
+        } else {
+            self.session.message = Some(tr("experiments-measure_needs_reference").to_string());
         }
     }
 
-    fn apply(&mut self, asked: Asked, host: &mut dyn Host) {
+    fn apply(&mut self, asked: Asked, host: &mut FeatureUpdate<'_>) -> Option<Effect> {
         let interactive = host.interactive();
         let s = &mut self.session;
         match asked {
-            Asked::SetReference => self.set_reference(host),
+            Asked::SetReference => self.set_reference(host.state()),
             Asked::ClearReference => {
                 s.reference = None;
                 s.compare = Compare::Off;
@@ -352,14 +382,11 @@ impl Experiments {
             Asked::SwapReference if interactive => {
                 if let Some(reference) = s.reference.take() {
                     // The reference goes on screen, and the live state becomes the reference; the camera stays put.
-                    let camera = host.state().camera;
-                    let live = std::mem::replace(
-                        host.state_mut(),
-                        ShotState {
-                            camera,
-                            ..reference
-                        },
-                    );
+                    let live = host.state().clone();
+                    host.act(Change::ReplaceShot(Box::new(ShotState {
+                        camera: live.camera,
+                        ..reference
+                    })));
                     s.reference = Some(live);
                     s.measurement = None;
                 }
@@ -367,44 +394,160 @@ impl Experiments {
             Asked::SetCompare(mode) => s.compare = mode,
             Asked::SetSplit(split) => s.split = split.clamp(0.0, 1.0),
             Asked::SetGain(gain) => s.gain = gain.clamp(1.0, 64.0),
-            Asked::Measure => self.measure(host),
-            Asked::SavePreset(name) => self.save(name, false, host),
-            Asked::ReplacePreset(name) => self.save(name, true, host),
+            Asked::Measure => return Some(Effect::Measure),
+            Asked::SavePreset(name) => return Some(Effect::SaveExperiment(name, false)),
+            Asked::ReplacePreset(name) => return Some(Effect::SaveExperiment(name, true)),
             Asked::CancelPending => self.pending = None,
             Asked::SetCarry(carry) => s.carry = Some(carry),
             Asked::PauseReference(paused) => self.paused = paused,
-            Asked::LoadPreset(i) if interactive => self.load_preset(i, false, host),
-            Asked::LoadPresetDiscarding(i) if interactive => self.load_preset(i, true, host),
+            Asked::LoadPreset(i) if interactive && self.unsaved => {
+                self.pending = Some(Pending::Load(i))
+            }
+            Asked::LoadPreset(i) | Asked::LoadPresetDiscarding(i) if interactive => {
+                self.pending = None;
+                return s.presets.get(i).cloned().map(Effect::LoadExperiment);
+            }
             _ => {}
         }
-    }
-
-    /// The tab is in use: shown, or the viewer opened on it (not on a timeline).
-    fn experimenting(frame: &FrameInfo) -> bool {
-        !frame.timeline_mode && (frame.opened == Some(TAB) || frame.tab == TAB)
+        None
     }
 }
 
-impl FeatureState for Experiments {
-    fn selected(&mut self, _host: &mut dyn Host) {
-        self.session.presets = crate::experiment::presets();
-        self.used = true;
-    }
+struct TrackChanges {
+    opened_here: bool,
+}
 
-    fn update(&mut self, host: &mut dyn Host) {
-        for asked in std::mem::take(&mut self.asked) {
-            self.apply(asked, host);
+impl ExperimentModel {
+    fn track(&mut self, cx: &mut FeatureUpdate<'_>, opened_here: bool) {
+        if self.trial.opened_here != opened_here {
+            let trial = Arc::make_mut(&mut self.trial);
+            trial.opened_here = opened_here;
+            trial.used |= opened_here;
         }
-        self.track_unsaved(host);
+        if !cx.interactive() {
+            return;
+        }
+        let demo = cx.state().demo;
+        if self.trial.defaults.as_ref().is_none_or(|d| d.demo != demo) {
+            Arc::make_mut(&mut self.trial).defaults = Some(cx.default_state(demo));
+        }
+        let changed = self.trial.changed(cx.state());
+        if changed != self.trial.unsaved {
+            Arc::make_mut(&mut self.trial).unsaved = changed;
+        }
+    }
+}
+
+impl FeatureModel for ExperimentModel {
+    fn clone_box(&self) -> Box<dyn FeatureModel> {
+        Box::new(self.clone())
     }
 
-    fn unsaved(&self) -> Option<String> {
-        self.unsaved
+    fn selected(&mut self, cx: &mut FeatureUpdate<'_>) {
+        Arc::make_mut(&mut self.trial).used = true;
+        self.track(cx, self.trial.opened_here);
+        self.effect = Some(Effect::Refresh);
+    }
+
+    fn update(&mut self, msg: &FeatureMsg, cx: &mut FeatureUpdate<'_>) {
+        if let Some(asked) = msg.downcast_ref::<Asked>() {
+            self.effect = Arc::make_mut(&mut self.trial).apply(asked.clone(), cx);
+        } else if let Some(readout) = msg.downcast_ref::<Readout>() {
+            self.effect = None;
+            Arc::make_mut(&mut self.trial).readout(readout, cx);
+        } else if let Some(track) = msg.downcast_ref::<TrackChanges>() {
+            self.track(cx, track.opened_here);
+        }
+    }
+
+    fn unsaved(&self, shot: Option<&ShotState>) -> Option<String> {
+        shot.map_or(self.trial.unsaved, |shot| self.trial.changed(shot))
             .then(|| tr("experiments-discard_unsaved").to_string())
     }
 
+    fn view_state(&self, view: ViewId, live: &ShotState) -> Option<ShotState> {
+        (view == ViewId::REFERENCE)
+            .then(|| self.trial.session.reference_state(live))
+            .flatten()
+    }
+
+    /// The reference focused: the slider sets the reference's value (its camera is the live one's).
+    fn set_value(&mut self, view: ViewId, key: &'static str, value: f32) -> bool {
+        if view != ViewId::REFERENCE {
+            return false;
+        }
+        let Some(reference) = Arc::make_mut(&mut self.trial).session.reference.as_mut() else {
+            return false;
+        };
+        reference.set(key, value);
+        for (k, v) in investigation::current().linked_params(key, value) {
+            reference.set(k, v);
+        }
+        true
+    }
+
+    /// While the carry is on, the values changed so far carry over to the next demonstration; so do the
+    /// reference's: its changes from the old demonstration's defaults, over the new one's.
+    fn demo_selected(&mut self, change: &DemoChange, host: &mut FeatureUpdate<'_>) {
+        let trial = Arc::make_mut(&mut self.trial);
+        trial.opened_here = change.opened == Some(TAB);
+        trial.defaults = Some(change.defaults.clone());
+        if !trial.carries() {
+            return;
+        }
+        let carried = crate::experiment::changes(change.old, change.old_defaults);
+        let reference = trial
+            .session
+            .reference
+            .as_ref()
+            .map(|r| crate::experiment::changes(r, change.old_defaults));
+        let mut live = host.state().clone();
+        if let Err(e) = crate::experiment::apply(&mut live, &carried) {
+            trial.session.message = Some(format!("{e:#}"));
+        }
+        host.act(Change::ReplaceShot(Box::new(live)));
+        if let Some(changes) = reference {
+            let mut r = change.defaults.clone();
+            match crate::experiment::apply(&mut r, &changes) {
+                Ok(()) => trial.session.reference = Some(r),
+                Err(e) => trial.session.message = Some(format!("{e:#}")),
+            }
+            trial.session.measurement = None;
+        }
+    }
+}
+
+impl FeatureView for Experiments {
+    fn sync(&mut self, model: &dyn FeatureModel) {
+        self.trial = model
+            .downcast_ref::<ExperimentModel>()
+            .unwrap()
+            .trial
+            .clone();
+    }
+
+    fn update(&mut self, cx: &mut ViewContext<'_>) {
+        self.finish(cx);
+        for asked in std::mem::take(&mut self.asked) {
+            self.request(cx, asked);
+        }
+        let stale_defaults = self
+            .trial
+            .defaults
+            .as_ref()
+            .is_none_or(|d| d.demo != cx.state().demo);
+        if self.trial.opened_here != self.opened_here
+            || (cx.interactive()
+                && (stale_defaults || self.trial.changed(cx.state()) != self.trial.unsaved))
+        {
+            cx.send(TrackChanges {
+                opened_here: self.opened_here,
+            });
+        }
+    }
+
     fn marked(&self) -> bool {
-        self.unsaved
+        self.trial.unsaved
     }
 
     /// The wipe's line, grabbed in the viewport (src/feature/experiments/wipe.rs).
@@ -460,10 +603,10 @@ impl FeatureState for Experiments {
     /// The reference drawn while the live state is (not on a timeline, not paused), and timings while the tab
     /// is in use.
     fn frame_request(&self, state: &ShotState, frame: &FrameInfo) -> FrameAsk {
-        let s = &self.session;
+        let s = &self.trial.session;
         let compare = s
             .reference_state(state)
-            .filter(|_| !frame.timeline_mode && !self.paused)
+            .filter(|_| !frame.timeline_mode && !self.trial.paused)
             .map(|reference| CompareRequest {
                 reference,
                 mode: s.compare,
@@ -485,62 +628,12 @@ impl FeatureState for Experiments {
         self.frame_ms = frame.frame_ms;
         self.rebuilding = renderer.rebuilding();
         self.opened_here = frame.opened == Some(TAB);
-        self.used |= self.opened_here;
         self.viewport = renderer.viewport_size();
         // Each frame the reference renders counts; a frame without it starts its history over.
-        if self.session.reference.is_some() && !self.paused && !frame.timeline_mode {
+        if self.trial.session.reference.is_some() && !self.trial.paused && !frame.timeline_mode {
             self.reference_frames = self.reference_frames.saturating_add(1);
         } else {
             self.reference_frames = 0;
-        }
-    }
-
-    fn view_state(&self, view: ViewId, live: &ShotState) -> Option<ShotState> {
-        (view == ViewId::REFERENCE)
-            .then(|| self.session.reference_state(live))
-            .flatten()
-    }
-
-    /// The reference focused: the slider sets the reference's value (its camera is the live one's).
-    fn set_value(&mut self, view: ViewId, key: &'static str, value: f32) -> bool {
-        let Some(reference) = self
-            .session
-            .reference
-            .as_mut()
-            .filter(|_| view == ViewId::REFERENCE)
-        else {
-            return false;
-        };
-        reference.set(key, value);
-        for (k, v) in investigation::current().linked_params(key, value) {
-            reference.set(k, v);
-        }
-        true
-    }
-
-    /// While the carry is on, the values changed so far carry over to the next demonstration; so do the
-    /// reference's: its changes from the old demonstration's defaults, over the new one's.
-    fn demo_selected(&mut self, change: &DemoChange, host: &mut dyn Host) {
-        self.opened_here = change.opened == Some(TAB);
-        if !self.carries() {
-            return;
-        }
-        let carried = crate::experiment::changes(change.old, change.old_defaults);
-        let reference = self
-            .session
-            .reference
-            .as_ref()
-            .map(|r| crate::experiment::changes(r, change.old_defaults));
-        if let Err(e) = crate::experiment::apply(host.state_mut(), &carried) {
-            self.session.message = Some(format!("{e:#}"));
-        }
-        if let Some(changes) = reference {
-            let mut r = change.defaults.clone();
-            match crate::experiment::apply(&mut r, &changes) {
-                Ok(()) => self.session.reference = Some(r),
-                Err(e) => self.session.message = Some(format!("{e:#}")),
-            }
-            self.session.measurement = None;
         }
     }
 
@@ -550,7 +643,7 @@ impl FeatureState for Experiments {
         page: &str,
         _args: Option<&str>,
         step: usize,
-        host: &mut dyn Host,
+        host: &mut ViewContext<'_>,
     ) -> Result<Snapshot> {
         self.page_step(page, step, host)
     }
@@ -613,4 +706,57 @@ fn tools(dock: &mut Dock, ui: &mut Ui, view: &ExperimentView, asked: &mut Vec<As
             presets_group(ui, view, asked);
         },
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Defaults;
+
+    impl crate::viewer::Scenes for Defaults {
+        fn default_state(&mut self, demo: crate::shot::DemoId) -> ShotState {
+            ShotState::for_demo(demo)
+        }
+    }
+
+    #[test]
+    fn comparison_keeps_the_reference_until_cleared() {
+        investigation::scoped(crate::values::tests::test_investigation(), || {
+            let shot = ShotState::for_demo(investigation::current().demos()[0]);
+            let mut cx = FeatureUpdate {
+                shot: &shot,
+                tab: TAB,
+                interactive: true,
+                ready: true,
+                scenes: &mut Defaults,
+                actions: Vec::new(),
+            };
+            let mut model = ExperimentModel::default();
+            model.selected(&mut cx);
+            model.update(&FeatureMsg::new(Asked::SetReference), &mut cx);
+            assert_eq!(model.trial.session.compare, Compare::Wipe);
+            let saved = model.clone();
+            model.update(&FeatureMsg::new(Asked::SetCompare(Compare::Off)), &mut cx);
+            model.update(
+                &FeatureMsg::new(TrackChanges { opened_here: false }),
+                &mut cx,
+            );
+            assert_eq!(model.trial.session.compare, Compare::Off);
+            assert!(model.trial.unsaved);
+            assert_eq!(
+                model.view_state(ViewId::REFERENCE, &shot),
+                Some(shot.clone())
+            );
+            model.update(&FeatureMsg::new(Asked::ClearReference), &mut cx);
+            model.update(
+                &FeatureMsg::new(TrackChanges { opened_here: false }),
+                &mut cx,
+            );
+            assert!(!model.trial.unsaved);
+            assert!(model.view_state(ViewId::REFERENCE, &shot).is_none());
+            assert_eq!(saved.trial.session.compare, Compare::Wipe);
+            assert!(saved.trial.session.reference.is_some());
+        });
+    }
 }

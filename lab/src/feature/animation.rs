@@ -4,15 +4,19 @@
 //! buttons play the clip from there, or step to its next or last keyframe. The panel reads the clips; it does
 //! not change them.
 
-use super::{Feature, FeatureLayout, FeatureState, Host, Page, PanelUi, Snapshot};
+use super::{
+    Feature, FeatureLayout, FeatureModel, FeatureMsg, FeatureUpdate, FeatureView, Page, PanelUi,
+    Snapshot, ViewContext,
+};
 use crate::clip::{Clip, Track};
 use crate::i18n::{args, tr, tr_with};
 use crate::palette;
 use crate::shot::ShotState;
+use crate::viewer::Change;
 use anyhow::{Result, anyhow};
 use egui::{Color32, Pos2, Rect, RichText, Sense, Stroke, pos2, vec2};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::Duration;
 
 pub struct AnimationFeature;
 
@@ -53,7 +57,11 @@ impl Feature for AnimationFeature {
             .filter(|d| !d.is_empty())
     }
 
-    fn state(&self) -> Box<dyn FeatureState> {
+    fn model(&self) -> Box<dyn FeatureModel> {
+        Box::<Playback>::default()
+    }
+
+    fn view(&self) -> Box<dyn FeatureView> {
         Box::new(Dopesheet::default())
     }
 }
@@ -73,16 +81,32 @@ enum Asked {
 struct Dopesheet {
     /// The demonstration's clips, as the panel last read them.
     clips: Vec<Arc<Clip>>,
-    /// The chosen clip, and its playhead in seconds.
-    chosen: usize,
-    t: f32,
-    /// Playing the chosen clip: since when, from which time.
-    playing: Option<(Instant, f32)>,
-    /// The state the clip plays over (the demonstration's when scrubbing began), and the one last shown.
-    base: Option<ShotState>,
-    shown: Option<ShotState>,
+    playhead: Playhead,
+    last_tick: Option<Duration>,
     asked: Option<Asked>,
     report: String,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Playhead {
+    chosen: usize,
+    t: f32,
+    /// Reading of the viewer clock and clip time when playback started.
+    playing: Option<(Duration, f32)>,
+}
+
+#[derive(Clone, Default)]
+struct Playback {
+    playhead: Playhead,
+    /// Reuse the base until an edit changes the shot the clip last produced.
+    base: Option<ShotState>,
+    shown: Option<ShotState>,
+}
+
+enum PlaybackMsg {
+    Reset,
+    Control(Asked, Duration),
+    Tick(Duration),
 }
 
 /// Whether a clip runs for ever (a run of no length: an animation hook's own clip), so it has no end.
@@ -103,116 +127,126 @@ fn span(clip: &Clip, t: f32) -> f32 {
 
 impl Dopesheet {
     fn clip(&self) -> Option<&Arc<Clip>> {
-        self.clips.get(self.chosen)
-    }
-
-    /// The chosen clip at the playhead over the base state: shown in the viewport. A state changed since (a
-    /// slider, another demonstration) becomes the new base.
-    fn show(&mut self, host: &mut dyn Host) {
-        let Some(clip) = self.clip().cloned() else {
-            return;
-        };
-        if self.base.is_none() || self.shown.as_ref() != Some(host.state()) {
-            self.base = Some(host.state().clone());
-        }
-        let mut state = self.base.clone().expect("a base state");
-        crate::clip::apply(&clip, self.t, &mut state);
-        self.shown = Some(state.clone());
-        host.set_state(state);
-    }
-
-    /// The chosen clip's keyframe times, in order, its start and end among them.
-    fn marks(&self) -> Vec<f32> {
-        let Some(clip) = self.clip() else {
-            return Vec::new();
-        };
-        let mut marks: Vec<f32> = clip.tracks.iter().flat_map(|t| t.marks()).collect();
-        marks.push(0.0);
-        marks.push(clip.seconds());
-        marks.sort_by(f32::total_cmp);
-        marks.dedup();
-        marks
+        self.clips.get(self.playhead.chosen)
     }
 }
 
-impl FeatureState for Dopesheet {
-    fn selected(&mut self, host: &mut dyn Host) {
-        self.clips = crate::clip::demo_clips(host.state().demo);
+/// The chosen clip's keyframe times, in order, its start and end among them.
+fn marks(clip: &Clip) -> Vec<f32> {
+    let mut marks: Vec<f32> = clip.tracks.iter().flat_map(|t| t.marks()).collect();
+    marks.push(0.0);
+    marks.push(clip.seconds());
+    marks.sort_by(f32::total_cmp);
+    marks.dedup();
+    marks
+}
+
+impl Playhead {
+    fn control(&mut self, asked: Asked, now: Duration, clip: &Clip) {
+        match asked {
+            Asked::Scrub(row, t) => {
+                self.chosen = row;
+                self.t = t;
+                self.playing = None;
+            }
+            Asked::Toggle => {
+                if self.playing.take().is_none() {
+                    // At the end, playing starts the clip again.
+                    if !open(clip) && self.t >= clip.seconds() {
+                        self.t = 0.0;
+                    }
+                    self.playing = Some((now, self.t));
+                }
+            }
+            Asked::Step(dir) => {
+                let mut times = marks(clip).into_iter();
+                self.t = if dir > 0 {
+                    times.find(|m| *m > self.t + 1e-4).unwrap_or_else(|| {
+                        if open(clip) {
+                            self.t
+                        } else {
+                            clip.seconds()
+                        }
+                    })
+                } else {
+                    times.rfind(|m| *m < self.t - 1e-4).unwrap_or(0.0)
+                };
+                self.playing = None;
+            }
+        }
     }
 
-    fn update(&mut self, host: &mut dyn Host) {
-        // The demonstration's clips, read again when it changes.
-        let demo_clips = crate::clip::demo_clips(host.state().demo);
-        if demo_clips
+    fn advance(&mut self, now: Duration, clip: &Clip) {
+        if let Some((since, from)) = self.playing {
+            self.t = from + now.saturating_sub(since).as_secs_f32();
+            if !open(clip) && self.t >= clip.seconds() {
+                self.t = clip.seconds();
+                self.playing = None;
+            }
+        }
+    }
+}
+
+impl FeatureModel for Playback {
+    fn clone_box(&self) -> Box<dyn FeatureModel> {
+        Box::new(self.clone())
+    }
+
+    fn update(&mut self, msg: &FeatureMsg, cx: &mut FeatureUpdate<'_>) {
+        let Some(msg) = msg.downcast_ref::<PlaybackMsg>() else {
+            return;
+        };
+        let row = match msg {
+            PlaybackMsg::Reset => {
+                *self = Self::default();
+                return;
+            }
+            PlaybackMsg::Control(Asked::Scrub(row, _), _) => *row,
+            _ => self.playhead.chosen,
+        };
+        let clips = crate::clip::demo_clips(cx.state().demo);
+        let Some(clip) = clips.get(row) else { return };
+        match *msg {
+            PlaybackMsg::Control(asked, now) => self.playhead.control(asked, now, clip),
+            PlaybackMsg::Tick(now) if self.playhead.playing.is_some() => {
+                self.playhead.advance(now, clip)
+            }
+            _ => return,
+        }
+        if self.base.is_none() || self.shown.as_ref() != Some(cx.state()) {
+            self.base = Some(cx.state().clone());
+        }
+        let mut state = self.base.clone().expect("a base state");
+        crate::clip::apply(clip, self.playhead.t, &mut state);
+        self.shown = Some(state.clone());
+        cx.act(Change::SetShot(Box::new(state)));
+    }
+}
+
+impl FeatureView for Dopesheet {
+    fn sync(&mut self, model: &dyn FeatureModel) {
+        self.playhead = model.downcast_ref::<Playback>().unwrap().playhead;
+    }
+
+    fn update(&mut self, cx: &mut ViewContext<'_>) {
+        let clips = crate::clip::demo_clips(cx.state().demo);
+        if clips
             .iter()
             .map(|c| &c.name)
             .ne(self.clips.iter().map(|c| &c.name))
         {
-            *self = Dopesheet {
-                clips: demo_clips,
-                ..Default::default()
-            };
+            self.clips = clips;
+            self.asked = None;
+            cx.send(PlaybackMsg::Reset);
         }
-        // A clip that runs for ever has no end to stop or step to.
-        let length = self.clip().map_or(0.0, |c| {
-            if open(c) {
-                f32::INFINITY
-            } else {
-                c.seconds()
-            }
-        });
-        match self.asked.take() {
-            Some(Asked::Scrub(row, t)) => {
-                self.chosen = row;
-                self.t = t;
-                self.playing = None;
-                self.show(host);
-            }
-            Some(Asked::Toggle) => {
-                // At its end, playing starts the clip again.
-                self.playing = match self.playing {
-                    Some(_) => None,
-                    None if self.t >= length => {
-                        self.t = 0.0;
-                        Some((Instant::now(), 0.0))
-                    }
-                    None => Some((Instant::now(), self.t)),
-                };
-                self.show(host);
-            }
-            Some(Asked::Step(dir)) => {
-                // The next keyframe after the playhead, or the last before it.
-                let marks = self.marks();
-                let t = self.t;
-                self.t = if dir > 0 {
-                    marks
-                        .into_iter()
-                        .find(|m| *m > t + 1e-4)
-                        .unwrap_or(if length.is_finite() {
-                            length
-                        } else {
-                            t
-                        })
-                } else {
-                    marks
-                        .into_iter()
-                        .rev()
-                        .find(|m| *m < t - 1e-4)
-                        .unwrap_or(0.0)
-                };
-                self.playing = None;
-                self.show(host);
-            }
-            None => {}
+        let now = cx.elapsed();
+        if let Some(asked) = self.asked.take() {
+            cx.send(PlaybackMsg::Control(asked, now));
+        } else if self.last_tick != Some(now) && cx.model::<Playback>().playhead.playing.is_some() {
+            cx.tick(PlaybackMsg::Tick(now));
         }
-        if let Some((since, from)) = self.playing {
-            // Playing, the playhead follows the clock, and stops at the clip's end.
-            self.t = (from + since.elapsed().as_secs_f32()).min(length);
-            if self.t >= length {
-                self.playing = None;
-            }
-            self.show(host);
-        }
+        self.last_tick = Some(now);
+        self.playhead = cx.model::<Playback>().playhead;
     }
 
     fn panel(&mut self, ui: &mut PanelUi) {
@@ -228,7 +262,7 @@ impl FeatureState for Dopesheet {
         _page: &str,
         args: Option<&str>,
         step: usize,
-        host: &mut dyn Host,
+        host: &mut ViewContext<'_>,
     ) -> Result<Snapshot> {
         match step {
             0 => return Ok(Snapshot::Render),
@@ -236,7 +270,7 @@ impl FeatureState for Dopesheet {
             9.. => return Ok(Snapshot::Done(self.report.clone())),
             _ => {}
         }
-        self.selected(host);
+        self.clips = crate::clip::demo_clips(host.state().demo);
         let at = args.and_then(|a| a.split_once('@')).map(|(_, at)| at);
         let (name, t) = match at {
             Some(at) => {
@@ -270,7 +304,7 @@ impl FeatureState for Dopesheet {
             Some(c) => format!(
                 "clip {} at {:.2} s of {}, {} track(s): {}",
                 c.name,
-                self.t,
+                self.playhead.t,
                 if open(c) {
                     "a clip that runs for ever".to_string()
                 } else {
@@ -351,7 +385,7 @@ fn controls(
             ui.button(RichText::new(label).size(20.0).color(palette::text()))
         };
         let back = button(ui, tr("animation-step_back"));
-        let toggle = if sheet.playing.is_some() {
+        let toggle = if sheet.playhead.playing.is_some() {
             button(ui, tr("animation-pause"))
         } else {
             button(ui, tr("animation-play"))
@@ -367,7 +401,7 @@ fn controls(
                 *asked = Some(a);
             }
         }
-        let t = format!("{:.2}", sheet.t);
+        let t = format!("{:.2}", sheet.playhead.t);
         let time = match sheet.clip() {
             Some(c) if open(c) => tr_with("animation-time_open", args!(t = t)),
             c => tr_with(
@@ -392,8 +426,8 @@ fn clip_rows(
     asked: &mut Option<Asked>,
     widgets: &mut Vec<(String, Rect)>,
 ) {
-    let chosen = row == sheet.chosen;
-    let length = span(clip, sheet.t);
+    let chosen = row == sheet.playhead.chosen;
+    let length = span(clip, sheet.playhead.t);
     let width = ui.available_width();
     let height = HEADING + ROW * clip.tracks.len() as f32;
     let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::click_and_drag());
@@ -451,7 +485,7 @@ fn clip_rows(
     }
     if chosen {
         // The playhead, across the chosen clip's tracks.
-        let x = x_of(sheet.t);
+        let x = x_of(sheet.playhead.t);
         painter.line_segment(
             [pos2(x, rect.top() + HEADING * 0.8), pos2(x, rect.bottom())],
             Stroke::new(2.0, palette::SELECTED),
@@ -475,4 +509,35 @@ fn diamond(painter: &egui::Painter, at: Pos2, r: f32, color: Color32) {
         pos2(at.x - r, at.y),
     ];
     painter.add(egui::Shape::convex_polygon(points, color, Stroke::NONE));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn viewer_clock_stops_at_the_end_and_restarts_from_zero() {
+        let clip = Clip {
+            name: "run".into(),
+            tracks: vec![Track::Run {
+                at: 0.0,
+                seconds: 2.0,
+                animation: "test".into(),
+            }],
+        };
+        let mut head = Playhead::default();
+        let now = Duration::from_secs(10);
+        head.control(Asked::Scrub(1, 0.5), now, &clip);
+        head.control(Asked::Toggle, now, &clip);
+        head.advance(now + Duration::from_secs(1), &clip);
+        assert_eq!(head.t, 1.5);
+        head.advance(now + Duration::from_secs(3), &clip);
+        assert_eq!(head.t, 2.0);
+        assert!(head.playing.is_none());
+        head.control(Asked::Toggle, now + Duration::from_secs(4), &clip);
+        assert_eq!(head.t, 0.0);
+        head.control(Asked::Step(1), now + Duration::from_secs(5), &clip);
+        assert_eq!(head.t, 2.0);
+        assert!(head.playing.is_none());
+    }
 }

@@ -1,13 +1,43 @@
-//! The viewer's changes sent through `update` (src/viewer/model/update.rs), the features' follow-ups run with
-//! the viewer as their host, and the features' host itself.
-
+//! The runtime sends each change through the model, then runs its effects.
 use super::*;
 
 impl App {
-    /// Send `msg` through `update`, then run what it left for the features (with the viewer as their host), in
-    /// order; the outcome lists the follow-ups, already run. A refusal leaves the model as it was.
     pub(crate) fn send(&mut self, msg: Msg) -> Result<msg::Outcome, Refusal> {
-        follow_ups::send(self, msg)
+        let timeline_now = self.anchored_frame(Instant::now());
+        let App {
+            model,
+            timeline,
+            renderer,
+            features,
+            input,
+            ..
+        } = self;
+        let content = model::Content {
+            timeline: timeline.as_ref(),
+            drawn: renderer.as_ref().map(|r| r.frame_layout()),
+            overs: renderer
+                .as_ref()
+                .map_or_else(Vec::new, |r| r.last_overs.clone()),
+            timeline_now,
+            opened: self.options.tab,
+            ready: renderer.is_some(),
+            features,
+        };
+        let scenes: &mut dyn model::Scenes = match renderer.as_mut() {
+            Some(r) => r,
+            None => &mut model::NoScenes,
+        };
+        let selects = matches!(msg.change, Change::Select(_));
+        let source = msg.source.clone();
+        let outcome = model::update(model, &content, scenes, msg)?;
+        if selects {
+            input.selected();
+        }
+        self.moved.note(&source, outcome.changed);
+        for effect in &outcome.effects {
+            self.run_effect(effect);
+        }
+        Ok(outcome)
     }
 
     /// Do `action`, as the user asked it; one that would discard what a feature holds unsaved (leaving, the values
@@ -30,26 +60,6 @@ impl App {
         if let Some(a) = self.audio.as_mut() {
             a.stop();
         }
-    }
-
-    /// Tell the feature of `tab` (src/feature/) it was selected.
-    pub(super) fn select_feature(&mut self, tab: DockTab) {
-        follow_ups::select_feature(self, tab);
-    }
-
-    /// Update every feature: what its UI asked, done with the viewer.
-    pub(super) fn update_features(&mut self) {
-        self.with_features(|features, host| {
-            features.states_mut().for_each(|state| state.update(host))
-        });
-    }
-
-    /// Run `f` on the features with the viewer as their host, then apply what they asked of it.
-    pub(super) fn with_features(
-        &mut self,
-        f: impl FnOnce(&mut crate::feature::Features, &mut dyn crate::feature::Host),
-    ) {
-        follow_ups::with_features(self, f);
     }
 
     /// Set a value by key on the main view, as `values.set` does (`set_live_value`), whatever view is focused.
@@ -113,154 +123,5 @@ impl App {
                     .closing_after(8.0),
             );
         }
-    }
-}
-
-impl follow_ups::Viewer for App {
-    fn update_model(&mut self, msg: Msg) -> Result<msg::Outcome, Refusal> {
-        let timeline_now = self.anchored_frame(Instant::now());
-        let App {
-            model,
-            timeline,
-            renderer,
-            features,
-            input,
-            ..
-        } = self;
-        let content = model::Content {
-            timeline: timeline.as_ref(),
-            drawn: renderer.as_ref().map(|r| r.frame_layout()),
-            overs: renderer
-                .as_ref()
-                .map_or_else(Vec::new, |r| r.last_overs.clone()),
-            timeline_now,
-            features,
-        };
-        let scenes: &mut dyn model::Scenes = match renderer.as_mut() {
-            Some(r) => r,
-            None => &mut model::NoScenes,
-        };
-        let selects = matches!(msg.change, Change::Select(_));
-        let source = msg.source.clone();
-        let outcome = model::update(model, &content, scenes, msg)?;
-        if selects {
-            input.selected();
-        }
-        self.moved.note(&source, outcome.changed);
-        for effect in &outcome.effects {
-            self.run_effect(effect);
-        }
-        Ok(outcome)
-    }
-
-    fn features_mut(&mut self) -> &mut crate::feature::Features {
-        &mut self.features
-    }
-
-    fn take_feature_actions(&mut self) -> Vec<Change> {
-        std::mem::take(&mut self.feature_actions)
-    }
-
-    fn opened(&self) -> Option<DockTab> {
-        self.options.tab
-    }
-
-    fn features_ran(&mut self, before: crate::camera::OrbitCamera) {
-        let changed = msg::Changed {
-            main_camera: self.model.shot().camera != before,
-            ..Default::default()
-        };
-        self.moved.note(&Source::Feature(""), changed);
-    }
-}
-
-impl crate::feature::Host for App {
-    fn state(&self) -> &ShotState {
-        self.model.shot()
-    }
-
-    fn state_mut(&mut self) -> &mut ShotState {
-        self.model.shot_mut_for_features()
-    }
-
-    fn interactive(&self) -> bool {
-        !self.timeline_playing()
-    }
-
-    fn ready(&self) -> bool {
-        self.renderer.is_some() && !self.model.timeline_mode()
-    }
-
-    fn default_state(&mut self, demo: DemoId) -> ShotState {
-        App::default_state(self, demo)
-    }
-
-    fn set_state(&mut self, state: ShotState) {
-        let _ = self.send(Msg::new(
-            Source::Feature(""),
-            Change::SetShot(Box::new(state)),
-        ));
-    }
-
-    fn show(&mut self, state: ShotState) {
-        let _ = self.send(Msg::new(
-            Source::Feature(""),
-            Change::ShowShot(Box::new(state)),
-        ));
-    }
-
-    fn set_value(&mut self, key: &'static str, value: f32) {
-        let key = key.to_string();
-        let _ = self.send(Msg::new(
-            Source::Feature(""),
-            Change::SetLiveValue { key, value },
-        ));
-    }
-
-    fn renderer(&mut self) -> Option<&mut Renderer> {
-        self.renderer.as_mut()
-    }
-
-    fn act(&mut self, action: Change) {
-        self.feature_actions.push(action);
-    }
-
-    fn pointer(&mut self, at: [f32; 2], press: Option<bool>) {
-        self.cursor_moved(Vec2::from(at));
-        if let Some(pressed) = press {
-            self.mouse_button(MouseButton::Left, pressed);
-        }
-    }
-
-    fn tab(&self) -> DockTab {
-        self.model.tab()
-    }
-
-    fn timeline_chapter(&self) -> Option<u32> {
-        self.timeline
-            .as_ref()
-            .filter(|_| self.model.timeline_mode())
-            .map(|t| t.chapter_at(self.model.timeline_frame()).number)
-    }
-
-    /// Paused: the caption at or last before the frame, and the one before that.
-    fn captions(&self) -> (Option<String>, Option<String>) {
-        let Some(t) = self
-            .timeline
-            .as_ref()
-            .filter(|_| self.model.timeline_mode() && !self.model.playing())
-        else {
-            return (None, None);
-        };
-        let (_, beat) = t.beat_at(self.model.timeline_frame());
-        let at = beat
-            .captions
-            .iter()
-            .rposition(|c| c.start <= self.model.timeline_frame());
-        (
-            at.and_then(|i| i.checked_sub(1))
-                .map(|i| beat.captions[i].text.clone()),
-            at.map(|i| beat.captions[i].text.clone()),
-        )
     }
 }

@@ -7,12 +7,10 @@ use crate::ui::DockTab;
 use crate::viewer::Change;
 use crate::viewer::drift;
 use crate::viewer::effect::Effect;
-use crate::viewer::msg::After;
 use std::sync::atomic::Ordering;
 
 impl Updater<'_, '_> {
-    /// The first half of a change of demonstration: a new instance, its defaults. The features see the change
-    /// (`After::DemoSelected`) before `settle_demo` finishes it.
+    /// Features can carry values into the new demonstration before its clock resets.
     pub(super) fn select_demo(&mut self, demo: DemoId) {
         self.m.demo_instance = crate::viewer::NEXT_DEMO_INSTANCE.fetch_add(1, Ordering::Relaxed);
         self.m.intro = None;
@@ -22,15 +20,16 @@ impl Updater<'_, '_> {
         self.m.state = self.default_state(demo);
         let defaults = self.m.state.clone();
         // Every feature sees the change (the experiment may carry the changed values over).
-        self.after.push(After::DemoSelected {
-            old: Box::new(old),
-            old_defaults: Box::new(old_defaults),
-            defaults: Box::new(defaults),
-        });
-    }
-
-    /// The second half of a change of demonstration: the clock at its start, paused, the tab's panel shown.
-    pub(super) fn settle_demo(&mut self) {
+        let change = crate::feature::DemoChange {
+            old: &old,
+            old_defaults: &old_defaults,
+            defaults: &defaults,
+            opened: self.cx.opened,
+        };
+        let ids: Vec<_> = self.m.features.ids().collect();
+        for id in ids {
+            self.run_feature(id, |model, cx| model.demo_selected(&change, cx));
+        }
         self.m.demo_time = 0.0;
         self.m.drift_from = 0.0;
         self.m.playing = false;
@@ -58,12 +57,7 @@ impl Updater<'_, '_> {
             });
         }
         for action in actions {
-            // Each action applies at once, before what follows `show_tab`, the follow-ups waiting set aside; the
-            // ones it leaves join them in order.
-            let waiting = std::mem::take(&mut self.after);
             self.apply(action);
-            let left = std::mem::replace(&mut self.after, waiting);
-            self.after.extend(left);
         }
     }
 

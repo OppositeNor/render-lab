@@ -59,7 +59,11 @@ mod actions;
 mod control;
 mod effect;
 mod events;
-mod follow_ups;
+mod feature_context;
+pub use feature_context::ViewContext;
+#[cfg(test)]
+pub(crate) use model::NoScenes;
+pub(crate) use model::Scenes;
 mod frame;
 mod input;
 mod model;
@@ -194,8 +198,6 @@ pub struct App {
     error: Option<anyhow::Error>,
     /// The viewer's features (src/feature/): each one's state.
     pub features: crate::feature::Features,
-    /// What the features asked of the viewer (`Host::act`), applied once they are updated.
-    feature_actions: Vec<Change>,
     /// Opened on a tab (`ViewerOptions::tab`): its feature is told so once the scene can set up a view.
     tab_opening: bool,
 }
@@ -242,8 +244,10 @@ impl App {
         // The autotest moves a playing timeline on one frame per redraw.
         let mut clock = ClockController::new(Instant::now(), start_frame);
         clock.set_frame_by_frame(autotest.is_some());
+        let features = features();
         let model = Model::new(
             model::Opening {
+                features: crate::feature::Models::new(&features),
                 intro: intro(&state),
                 shot: state,
                 timeline: timeline.as_ref().map(model::TimelineFacts::of),
@@ -273,8 +277,7 @@ impl App {
             leaving: false,
             popups: Popups::default(),
             error: None,
-            features: features(),
-            feature_actions: Vec::new(),
+            features,
             tab_opening,
         })
     }

@@ -40,7 +40,7 @@ pub(crate) enum Source {
     Animation(u64),
     /// A snapshot page or an autotest.
     Script,
-    /// A feature (src/feature/), through `feature::Host`.
+    /// A feature (src/feature/), through its view.
     Feature(&'static str),
 }
 
@@ -93,9 +93,12 @@ pub enum Change {
     ToggleHelp,
     /// A task's layout (src/ui/windows.rs `Preset`), or the user's own again (none).
     LayoutPreset(Option<crate::ui::windows::Preset>),
-    /// The second half of `Change::SelectDemo`, once the features have seen the change of demonstration
-    /// (`After::DemoSelected`): the clock back to the start, paused, out of the timeline, the tab's panel shown.
-    SettleDemo,
+    Feature {
+        id: &'static str,
+        msg: crate::feature::FeatureMsg,
+    },
+    /// The viewer opened on a tab and its scene is ready.
+    FeatureReady,
     /// Skip a timeline this many seconds back or forward (Left and Right); presses in a row add up in the notice.
     Skip(i64),
     /// The clock moved on: a playing timeline to frame `to` (its end pauses it), or a playing demonstration's
@@ -201,12 +204,10 @@ pub(crate) enum Refusal {
     Ignored,
 }
 
-/// What `update` did, besides the model: the I/O it asks for (run first, in order), and the features' hooks it
-/// could not run itself (they need the viewer as their host), which `App::send` runs after it, in order.
+/// Effects run after the complete change, including any actions returned by features.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Outcome {
     pub effects: Vec<super::effect::Effect>,
-    pub after: Vec<After>,
     pub changed: Changed,
 }
 
@@ -241,26 +242,4 @@ impl Moved {
         }
         self.playback_started |= changed.playback_started;
     }
-}
-
-/// A follow-up of a change, run by `App::send` once `update` returns.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) enum After {
-    /// Tell the feature of the tab shown it was selected: the tab once the follow-ups before this one ran (a
-    /// change of demonstration they finish may have put another tab up).
-    SelectFeature,
-    /// The slider of a view a feature adds set that view's value.
-    FeatureValue {
-        view: ViewId,
-        key: &'static str,
-        value: f32,
-    },
-    /// Every feature sees the change of demonstration, then `Change::SettleDemo` finishes it.
-    DemoSelected {
-        old: Box<crate::shot::ShotState>,
-        old_defaults: Box<crate::shot::ShotState>,
-        defaults: Box<crate::shot::ShotState>,
-    },
-    /// A change asked while a follow-up was waiting: it runs after it, in the order it was asked.
-    Then(Change),
 }

@@ -2,14 +2,13 @@
 //! its panel, its state, the views it adds, the story panels it draws, its
 //! homepage button, its snapshot pages), declared in one place.
 //!
-//! A feature is a `Feature` (what it is) and the `FeatureState` it makes for
-//! each viewer and each recording (what it holds while they run). The viewer
-//! asks the registry (`all`) for the features of its investigation, shows a
-//! tab for each that has one, draws the current one's dock and panel, has
-//! each draw the story panels it owns (`Feature::panels`, in a recording too),
-//! and hands each its state at fixed points of a frame, with a `Host` (the
-//! viewer, as a feature may change it). Nothing in the viewer names a feature:
-//! a new one is a module of its own and an entry in `BUILT_IN`.
+//! Each feature supplies a model for choices and a view for transient UI state.
+//! The view reads the model and sends typed messages through the viewer's update.
+
+mod model;
+pub use crate::viewer::ViewContext;
+pub(crate) use model::Models;
+pub use model::{FeatureModel, FeatureMsg, FeatureUpdate};
 
 pub mod animation;
 pub mod captions;
@@ -25,9 +24,9 @@ pub mod sources;
 use crate::controls::Dock;
 use crate::investigation::Investigation;
 use crate::renderer::{CompareRequest, Renderer};
-use crate::shot::{DemoId, PanelMode, ShotState};
+use crate::shot::{PanelMode, ShotState};
 use crate::ui::{DockTab, Ink, UiInput, UiReport};
-use crate::view::ViewId;
+
 use crate::viewer::Change;
 use anyhow::Result;
 
@@ -44,7 +43,7 @@ pub trait Feature: Sync {
     fn timeline(&self) -> bool {
         false
     }
-    /// The story panels it draws (`FeatureState::story_panel`) whenever the state shows one, its tab shown
+    /// The story panels it draws (`FeatureView::story_panel`) whenever the state shows one, its tab shown
     /// or not: in the viewer and in a recording.
     fn panels(&self) -> &'static [PanelMode] {
         &[]
@@ -71,18 +70,22 @@ pub trait Feature: Sync {
     }
     /// Its tab was shown, or another was: put its panel up, or give the panel back when it is its own.
     fn show(&self, _tab: &mut ShowTab) {}
-    /// Its state for a new viewer.
-    fn state(&self) -> Box<dyn FeatureState>;
+    /// Features without durable choices use the empty model.
+    fn model(&self) -> Box<dyn FeatureModel> {
+        Box::new(())
+    }
+    /// Its presentation for a new viewer.
+    fn view(&self) -> Box<dyn FeatureView>;
 }
 
 /// How a feature's tab shares the screen.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct FeatureLayout {
-    /// The tab draws its own panel right of the viewport (`FeatureState::panel`), in the value panel's place.
+    /// The tab draws its own panel right of the viewport (`FeatureView::panel`), in the value panel's place.
     pub panel: bool,
     /// Its panel gives way to the panels that show the frame (performance, knowledge, the frame graph).
     pub yields: bool,
-    /// The tab draws beside the dock's buttons itself (`FeatureState::side`), not in the dock's scrolled groups.
+    /// The tab draws beside the dock's buttons itself (`FeatureView::side`), not in the dock's scrolled groups.
     pub side: bool,
 }
 
@@ -97,12 +100,10 @@ pub struct Page {
 
 /// What a feature holds while a viewer (or a recording) runs; `Send`, as a renderer is made on a worker
 /// thread with the states its recordings draw with. Every hook has a default that does nothing.
-pub trait FeatureState: Send {
-    /// Its tab was selected (or the viewer opened on it, once the scene can set up a view).
-    fn selected(&mut self, _host: &mut dyn Host) {}
-    /// Once a frame, before the frame's state is read, and after the UI's actions: what the UI asked of the
-    /// feature, done with the viewer.
-    fn update(&mut self, _host: &mut dyn Host) {}
+pub trait FeatureView: Send {
+    /// Refresh presentation data from the current model before drawing.
+    fn sync(&mut self, _model: &dyn FeatureModel) {}
+    fn update(&mut self, _cx: &mut ViewContext<'_>) {}
     /// Its tab's dock, right of the buttons; false: the investigation's (`Investigation::dock`).
     fn dock(&mut self, _dock: &mut Dock, _ui: &mut egui::Ui) -> bool {
         false
@@ -127,25 +128,10 @@ pub trait FeatureState: Send {
     }
     /// What it reads of the renderer once the frame's requests are made (its timings).
     fn frame_readout(&mut self, _renderer: &Renderer, _frame: &FrameInfo) {}
-    /// The state of a view it adds (src/view.rs), from the live one; none: not its view, or not shown.
-    fn view_state(&self, _view: ViewId, _live: &ShotState) -> Option<ShotState> {
-        None
-    }
-    /// A dock slider moved while its view `view` is focused: set the view's value. False: not its view.
-    fn set_value(&mut self, _view: ViewId, _key: &'static str, _value: f32) -> bool {
-        false
-    }
-    /// What leaving the viewer or resetting its values would discard of it, as the question asking whether
-    /// to (none: nothing unsaved).
-    fn unsaved(&self) -> Option<String> {
-        None
-    }
     /// Its tab's label is marked (something of it needs the user's attention: unsaved work).
     fn marked(&self) -> bool {
         false
     }
-    /// The viewer changed the demonstration: `host.state()` is the new one's defaults.
-    fn demo_selected(&mut self, _change: &DemoChange, _host: &mut dyn Host) {}
     /// One step of a snapshot page (`Feature::pages`): `page` its name, `args` what follows its `:`, `step`
     /// the step's number (0 first). The viewer does what the step returns, then asks for the next.
     fn snapshot(
@@ -153,7 +139,7 @@ pub trait FeatureState: Send {
         _page: &str,
         _args: Option<&str>,
         _step: usize,
-        _host: &mut dyn Host,
+        _host: &mut ViewContext<'_>,
     ) -> Result<Snapshot> {
         Ok(Snapshot::Done(String::new()))
     }
@@ -220,7 +206,7 @@ pub struct PanelUi<'a, 'd> {
     pub dock: &'a mut Dock<'d>,
 }
 
-/// What a story panel (`FeatureState::story_panel`, `overlay`) draws with, and what it gives back.
+/// What a story panel (`FeatureView::story_panel`, `overlay`) draws with, and what it gives back.
 pub struct StoryPanel<'a> {
     pub ctx: &'a egui::Context,
     pub ink: &'a Ink<'a>,
@@ -235,38 +221,6 @@ pub struct StoryPanel<'a> {
     pub actions: Vec<Change>,
     /// The pointer is over it: the wheel and drags are its, not the camera's.
     pub pointer: bool,
-}
-
-/// The viewer, as a feature sees it.
-pub trait Host {
-    /// The interactive state (the live view's).
-    fn state(&self) -> &ShotState;
-    fn state_mut(&mut self) -> &mut ShotState;
-    /// Not while a timeline plays (it owns the state).
-    fn interactive(&self) -> bool;
-    /// The scene can set up a view: the renderer is there, and no timeline is shown.
-    fn ready(&self) -> bool;
-    /// `demo` at its defaults (its own values and camera).
-    fn default_state(&mut self, demo: DemoId) -> ShotState;
-    /// Make `state` the live one: the animation stopped and the camera's intro cut.
-    fn set_state(&mut self, state: ShotState);
-    /// Show `state`: `set_state`, the clock at the start, and the tab's panel kept.
-    fn show(&mut self, state: ShotState);
-    /// Set a value of the live state, as its dock slider does.
-    fn set_value(&mut self, key: &'static str, value: f32);
-    /// The renderer, once it is there.
-    fn renderer(&mut self) -> Option<&mut Renderer>;
-    /// The tab shown.
-    fn tab(&self) -> DockTab;
-    /// The chapter at the timeline's frame, while the timeline is shown.
-    fn timeline_chapter(&self) -> Option<u32>;
-    /// While the timeline is shown: the caption at or last before its frame, and the one before that.
-    fn captions(&self) -> (Option<String>, Option<String>);
-    /// An action for the viewer, applied once the features are done.
-    fn act(&mut self, action: Change);
-    /// The pointer moved to `at` (the window's pixels) through the viewer's input, and the left button pressed
-    /// (true) or released there: a snapshot page's drag.
-    fn pointer(&mut self, at: [f32; 2], press: Option<bool>);
 }
 
 /// The lab's own features, in no order (`Feature::order` orders their tabs).
@@ -380,7 +334,8 @@ pub fn page(page: &str) -> Option<(&'static dyn Feature, &'static str, Option<&s
 struct Held {
     feature: &'static dyn Feature,
     available: bool,
-    state: Box<dyn FeatureState>,
+    state: Box<dyn FeatureView>,
+    shown: Option<std::sync::Weak<Box<dyn FeatureModel>>>,
 }
 
 /// A viewer's (or a recording's) features: each one's state. Every feature has one, so a story panel is drawn
@@ -399,7 +354,8 @@ impl Features {
                 .map(|feature| Held {
                     feature,
                     available: feature.available(investigation),
-                    state: feature.state(),
+                    state: feature.view(),
+                    shown: None,
                 })
                 .collect(),
         }
@@ -414,10 +370,26 @@ impl Features {
                 .map(|&feature| Held {
                     feature,
                     available: true,
-                    state: feature.state(),
+                    state: feature.view(),
+                    shown: None,
                 })
                 .collect(),
         }
+    }
+
+    /// Temporarily lend one view to its controller. The registry remains available to
+    /// nested messages, including tab changes and confirmation checks.
+    pub(crate) fn swap_view(
+        &mut self,
+        id: &str,
+        view: Box<dyn FeatureView>,
+    ) -> Box<dyn FeatureView> {
+        let held = self
+            .held
+            .iter_mut()
+            .find(|h| h.feature.id() == id)
+            .expect("registered feature");
+        std::mem::replace(&mut held.state, view)
     }
 
     /// The features the investigation has, in the order of their tabs.
@@ -431,7 +403,7 @@ impl Features {
     }
 
     /// The dock's tabs, in their order: the features' that have one, a timeline's only while it is shown; a
-    /// marked one's label ends in a dot (`FeatureState::marked`).
+    /// marked one's label ends in a dot (`FeatureView::marked`).
     pub fn tabs(&self, timeline: bool) -> Vec<(DockTab, String)> {
         self.held
             .iter()
@@ -449,7 +421,7 @@ impl Features {
     }
 
     /// The state of the feature whose id is `id`.
-    pub fn state_mut(&mut self, id: &str) -> Option<&mut (dyn FeatureState + 'static)> {
+    pub fn state_mut(&mut self, id: &str) -> Option<&mut (dyn FeatureView + 'static)> {
         self.held
             .iter_mut()
             .find(|h| h.feature.id() == id)
@@ -465,22 +437,22 @@ impl Features {
     }
 
     /// The state of the feature that draws the story panel `panel` (`Feature::panels`).
-    pub fn panel_mut(&mut self, panel: PanelMode) -> Option<&mut (dyn FeatureState + 'static)> {
+    pub fn panel_mut(&mut self, panel: PanelMode) -> Option<&mut (dyn FeatureView + 'static)> {
         self.held
             .iter_mut()
             .find(|h| h.feature.panels().contains(&panel))
             .map(|h| h.state.as_mut())
     }
 
-    pub fn states(&self) -> impl Iterator<Item = &(dyn FeatureState + 'static)> + '_ {
+    pub fn states(&self) -> impl Iterator<Item = &(dyn FeatureView + 'static)> + '_ {
         self.held.iter().map(|h| h.state.as_ref())
     }
 
-    pub fn states_mut(&mut self) -> impl Iterator<Item = &mut (dyn FeatureState + 'static)> + '_ {
+    pub fn states_mut(&mut self) -> impl Iterator<Item = &mut (dyn FeatureView + 'static)> + '_ {
         self.held.iter_mut().map(|h| h.state.as_mut())
     }
 
-    /// Something of a feature covers the viewer (`FeatureState::covers`).
+    /// Something of a feature covers the viewer (`FeatureView::covers`).
     pub fn covered(&self, state: &ShotState) -> bool {
         self.states().any(|s| s.covers(state))
     }
@@ -490,11 +462,6 @@ impl Features {
         for s in self.states_mut().filter(|s| s.covers(state)) {
             s.uncover();
         }
-    }
-
-    /// The state of view `view`, from the feature that adds it.
-    pub fn view_state(&self, view: ViewId, live: &ShotState) -> Option<ShotState> {
-        self.states().find_map(|s| s.view_state(view, live))
     }
 
     /// What the features ask of the frame about to render: the first comparison asked for, and timing if any asks.
@@ -507,6 +474,8 @@ impl Features {
             })
     }
 }
+
+impl FeatureView for () {}
 
 #[cfg(test)]
 mod tests {
@@ -524,9 +493,9 @@ mod tests {
         fn order(&self) -> i32 {
             self.1
         }
-        fn state(&self) -> Box<dyn FeatureState> {
+        fn view(&self) -> Box<dyn FeatureView> {
             struct Nothing;
-            impl FeatureState for Nothing {}
+            impl FeatureView for Nothing {}
             Box::new(Nothing)
         }
     }

@@ -43,6 +43,8 @@ impl Parts {
             overs: Vec::new(),
             timeline_now: self.timeline_now,
             features: &self.features,
+            ready: false,
+            opened: None,
         }
     }
 
@@ -81,6 +83,7 @@ fn model(facts: Option<TimelineFacts>) -> Model {
 /// The opening of the test investigation's first demonstration, without a timeline.
 fn opening() -> Opening {
     Opening {
+        features: Default::default(),
         shot: ShotState::for_demo(crate::investigation::current().demos()[0]),
         timeline: None,
         timeline_frame: 0,

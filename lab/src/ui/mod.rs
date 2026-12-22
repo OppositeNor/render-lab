@@ -448,7 +448,7 @@ impl IntoIterator for Actions {
 }
 
 /// An action held until the user confirms it: it would discard what a feature holds unsaved
-/// (`FeatureState::unsaved`), and the message asking whether to.
+/// (`FeatureModel::unsaved`), and the message asking whether to.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Confirm {
     pub action: crate::viewer::Change,

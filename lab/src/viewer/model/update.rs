@@ -9,7 +9,7 @@ use crate::shot::{DemoId, ShotState, Timeline};
 use crate::view::ViewId;
 use crate::viewer::ViewerExit;
 use crate::viewer::effect::Effect;
-use crate::viewer::msg::{After, CameraTarget, Change, Changed, Msg, Outcome, Refusal};
+use crate::viewer::msg::{CameraTarget, Change, Changed, Msg, Outcome, Refusal};
 
 mod layout;
 mod playback;
@@ -24,6 +24,8 @@ pub(crate) struct Content<'a> {
     pub overs: Vec<(ViewId, &'static str, crate::camera::OrbitCamera)>,
     /// The frame the playing timeline's clock reads now (from its anchor, which the viewer keeps).
     pub timeline_now: u64,
+    pub opened: Option<crate::ui::DockTab>,
+    pub ready: bool,
     pub features: &'a crate::feature::Features,
 }
 
@@ -48,8 +50,7 @@ impl Scenes for NoScenes {
     }
 }
 
-/// Apply `msg`'s change to `model`, or refuse it (and leave the model as it was). What the features must do after
-/// it comes back in the outcome.
+/// Apply `msg`'s change to `model`, or refuse it (and leave the model as it was).
 pub(crate) fn update(
     model: &mut Model,
     cx: &Content<'_>,
@@ -64,7 +65,6 @@ pub(crate) fn update(
         cx,
         scenes,
         effects: Vec::new(),
-        after: Vec::new(),
     };
     up.apply(msg.change);
     let changed = Changed {
@@ -74,7 +74,6 @@ pub(crate) fn update(
     };
     Ok(Outcome {
         effects: up.effects,
-        after: up.after,
         changed,
     })
 }
@@ -83,7 +82,7 @@ pub(crate) fn update(
 /// refuses an edit it owns (`apply_edit`'s guards); nothing to toggle or play without a timeline.
 pub(super) fn check(model: &Model, cx: &Content<'_>, change: &Change) -> Result<(), Refusal> {
     // None for a change a feature's unsaved work holds for the user's answer: it is held, not applied.
-    if matches!(change, Change::Confirm(_)) || holds(cx, change).is_some() {
+    if matches!(change, Change::Confirm(_)) || holds(model, change).is_some() {
         return Ok(());
     }
     let edit = match change {
@@ -155,11 +154,13 @@ fn refuse_without_timeline(model: &Model) -> Result<(), Refusal> {
 }
 
 /// The message a feature's unsaved work holds `change` with (leaving, the values reset), if it does.
-fn holds(cx: &Content<'_>, change: &Change) -> Option<String> {
+fn holds(model: &Model, change: &Change) -> Option<String> {
     if !matches!(change, Change::Home | Change::ResetParameters) {
         return None;
     }
-    cx.features.states().find_map(|s| s.unsaved())
+    model
+        .features
+        .unsaved((!model.timeline_playing()).then_some(model.shot()))
 }
 
 /// Whether the viewport shows the free camera's view: the user's free camera, which the rendered state takes,
@@ -188,17 +189,47 @@ struct Updater<'u, 'a> {
     cx: &'u Content<'a>,
     scenes: &'u mut dyn Scenes,
     effects: Vec<Effect>,
-    after: Vec<After>,
     /// The free camera the user placed as the change found it, or as a change of timeline mode left it (giving
     /// it back to the shot is not a move of it): what `Changed::free_camera` compares with.
     free_left: Option<crate::camera::FreeCamera>,
 }
 
 impl Updater<'_, '_> {
+    fn select_feature(&mut self) {
+        self.run_feature(self.m.tab.0, |model, cx| model.selected(cx));
+    }
+
+    /// Finish a feature's actions before resuming its caller. Each action observes
+    /// the preceding one's tab, shot and playback state.
+    fn run_feature(
+        &mut self,
+        id: &str,
+        f: impl FnOnce(&mut dyn crate::feature::FeatureModel, &mut crate::feature::FeatureUpdate<'_>),
+    ) {
+        let mut cx = crate::feature::FeatureUpdate {
+            shot: &self.m.state,
+            tab: self.m.tab,
+            interactive: !self.m.timeline_playing(),
+            ready: self.cx.ready && !self.m.timeline_mode,
+            scenes: self.scenes,
+            actions: Vec::new(),
+        };
+        let Some(model) = self.m.features.edit(id) else {
+            return;
+        };
+        f(model, &mut cx);
+        for action in cx.actions {
+            if check(self.m, self.cx, &action).is_ok() {
+                self.apply(action);
+            }
+        }
+    }
+
     /// The changes the clock, a script, an agent, a feature, or the pointer sends; the edits go on to `apply_edit`.
     fn apply_message(&mut self, change: Change, interactive: bool) {
         match change {
-            Change::SettleDemo => self.settle_demo(),
+            Change::FeatureReady => self.select_feature(),
+            Change::Feature { id, msg } => self.run_feature(id, |model, cx| model.update(&msg, cx)),
             Change::Skip(seconds) => self.skip(seconds),
             Change::Advance { to, dt } => self.advance(to, dt),
             Change::EndIntro => self.end_intro(),
@@ -270,12 +301,8 @@ impl Updater<'_, '_> {
     }
 
     /// Do `action`; one that would discard what a feature holds unsaved (leaving, the values reset) waits for
-    /// the user's answer instead (`Change::Confirm`). Asked while a follow-up waits, it runs after that.
+    /// the user's answer instead (`Change::Confirm`).
     fn apply(&mut self, action: Change) {
-        if !self.after.is_empty() {
-            self.after.push(After::Then(action));
-            return;
-        }
         if let Change::Confirm(yes) = action {
             // The held action is done on yes, dropped on no.
             if let Some(confirm) = self.m.confirm.take()
@@ -285,7 +312,7 @@ impl Updater<'_, '_> {
             }
             return;
         }
-        if let Some(message) = holds(self.cx, &action) {
+        if let Some(message) = holds(self.m, &action) {
             self.m.confirm = Some(crate::ui::Confirm { action, message });
             return;
         }
@@ -293,10 +320,6 @@ impl Updater<'_, '_> {
     }
 
     fn apply_now(&mut self, action: Change) {
-        if !self.after.is_empty() {
-            self.after.push(After::Then(action));
-            return;
-        }
         let interactive = !self.m.timeline_playing();
         match action {
             Change::SelectDemo(d) => self.select_demo(d),
@@ -327,7 +350,7 @@ impl Updater<'_, '_> {
             Change::SelectTab(tab) => {
                 self.m.tab = tab;
                 self.show_tab();
-                self.after.push(After::SelectFeature);
+                self.select_feature();
             }
             Change::Home => {
                 self.stop_audio();
@@ -419,13 +442,13 @@ impl Updater<'_, '_> {
                 if interactive
                     && self.m.focus != ViewId::MAIN
                     && self
-                        .cx
+                        .m
                         .features
                         .view_state(self.m.focus, &self.m.state)
                         .is_some() =>
             {
                 let view = self.m.focus;
-                self.after.push(After::FeatureValue { view, key, value });
+                self.m.features.set_value(view, key, value);
             }
             // A view stacked over the main one focused: the slider sets that view's value (src/view.rs).
             Change::SetParam(name, value)

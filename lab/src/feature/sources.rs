@@ -1,6 +1,6 @@
 //! The Sources tab: the engine source the demonstration's claims rest on, listed beside the dock's buttons.
 
-use super::{Feature, FeatureLayout, FeatureState};
+use super::{Feature, FeatureLayout, FeatureView};
 use crate::i18n::tr;
 use crate::ui::{Ink, UiInput};
 
@@ -26,14 +26,14 @@ impl Feature for SourcesFeature {
         }
     }
 
-    fn state(&self) -> Box<dyn FeatureState> {
+    fn view(&self) -> Box<dyn FeatureView> {
         Box::new(Sources)
     }
 }
 
 struct Sources;
 
-impl FeatureState for Sources {
+impl FeatureView for Sources {
     fn side(&mut self, ink: &Ink, rect: egui::Rect, input: &UiInput) {
         crate::ui::draw_source_list(ink, rect, input.state.demo);
     }

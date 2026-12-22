@@ -14,6 +14,7 @@ fn model() -> Model {
     let demo = crate::investigation::current().demos()[0];
     Model::new(
         Opening {
+            features: Default::default(),
             shot: ShotState::for_demo(demo),
             timeline: None,
             timeline_frame: 0,

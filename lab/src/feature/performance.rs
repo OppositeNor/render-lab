@@ -2,7 +2,7 @@
 //! the GPU time of each pass, measured as the frame renders (src/timing.rs), the passes `highlight` names
 //! called out. No tab of its own.
 
-use super::{Feature, FeatureState, Host, Page, Snapshot, StoryPanel};
+use super::{Feature, FeatureView, Page, Snapshot, StoryPanel, ViewContext};
 use crate::shot::PanelMode;
 use anyhow::Result;
 
@@ -36,7 +36,7 @@ impl Feature for PerformanceFeature {
         args
     }
 
-    fn state(&self) -> Box<dyn FeatureState> {
+    fn view(&self) -> Box<dyn FeatureView> {
         Box::new(Performance::default())
     }
 }
@@ -47,7 +47,7 @@ struct Performance {
     report: String,
 }
 
-impl FeatureState for Performance {
+impl FeatureView for Performance {
     fn story_panel(&mut self, panel: &mut StoryPanel) {
         let input = panel.input;
         if !input.layout.panel_shown {
@@ -67,13 +67,13 @@ impl FeatureState for Performance {
         _page: &str,
         _args: Option<&str>,
         step: usize,
-        host: &mut dyn Host,
+        host: &mut ViewContext<'_>,
     ) -> Result<Snapshot> {
         match step {
             0 => {
-                let defaults = host.default_state(host.state().demo);
-                *host.state_mut() = defaults;
-                host.state_mut().panel = PanelMode::Performance;
+                let mut defaults = host.default_state(host.state().demo);
+                defaults.panel = PanelMode::Performance;
+                host.act(crate::viewer::Change::ReplaceShot(Box::new(defaults)));
                 Ok(Snapshot::Settle)
             }
             1..60 => Ok(Snapshot::Settle),
@@ -87,7 +87,7 @@ impl FeatureState for Performance {
                     .max_by(|a, b| a.1.total_cmp(&b.1))
                     .map(|p| p.0.clone());
                 if let Some(name) = &top {
-                    host.state_mut().highlight = vec![name.clone()];
+                    host.act(crate::viewer::Change::SetHighlight(vec![name.clone()]));
                 }
                 let list: Vec<String> = passes
                     .iter()

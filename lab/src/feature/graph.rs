@@ -3,7 +3,7 @@
 //! and the inspector (a resource right after a node, in an inset); the dock describes the hovered or
 //! selected pass.
 
-use super::{Feature, FeatureState, Host, Page, ShowTab, Snapshot, StoryPanel};
+use super::{Feature, FeatureView, Page, ShowTab, Snapshot, StoryPanel, ViewContext};
 use crate::controls::Dock;
 use crate::i18n::{args, tr, tr_with};
 use crate::investigation;
@@ -197,7 +197,7 @@ impl Feature for GraphFeature {
         }
     }
 
-    fn state(&self) -> Box<dyn FeatureState> {
+    fn view(&self) -> Box<dyn FeatureView> {
         Box::new(Graph::default())
     }
 }
@@ -389,12 +389,14 @@ impl PassList {
     }
 }
 
-impl FeatureState for Graph {
+impl FeatureView for Graph {
     /// What a click asked the inspector; leaving the tab, or the panel leaving the graph, closes the full-screen
     /// view (so that it never opens later by itself).
-    fn update(&mut self, host: &mut dyn Host) {
-        if let Some(key) = self.inspect.take().filter(|_| host.interactive()) {
-            inspect(host.state_mut(), key);
+    fn update(&mut self, host: &mut ViewContext<'_>) {
+        if let Some(key) = self.inspect.take().filter(|_| host.interactive())
+            && let Some(change) = inspection_change(key)
+        {
+            host.act(change);
         }
         let on_tab = host.tab() == TAB;
         if (self.on_tab && !on_tab) || !full_screen_panel(host.state().panel) {
@@ -544,15 +546,15 @@ impl FeatureState for Graph {
         page: &str,
         args: Option<&str>,
         step: usize,
-        host: &mut dyn Host,
+        host: &mut ViewContext<'_>,
     ) -> Result<Snapshot> {
         let graph = crate::graph::FrameGraph::current(&[]);
         match step {
             0 => {
                 self.page = PageArgs::parse(page, args)?;
-                let defaults = host.default_state(host.state().demo);
-                *host.state_mut() = defaults;
-                host.state_mut().panel = self.page.panel.unwrap_or(PanelMode::Graph);
+                let mut defaults = host.default_state(host.state().demo);
+                defaults.panel = self.page.panel.unwrap_or(PanelMode::Graph);
+                host.act(Change::ReplaceShot(Box::new(defaults)));
                 self.full_screen = self.page.full_screen;
                 self.source = self.page.source;
                 if let Some(unknown) = self.page.highlight.iter().find(|h| graph.node(h).is_none())
@@ -606,8 +608,8 @@ impl FeatureState for Graph {
                 if let Some(show) = &show {
                     crate::graph::Show::from_key(show).map_err(|e| anyhow!(e))?;
                 }
-                let state = host.state_mut();
-                self::inspect(state, Some(key.clone()));
+                let mut state = host.state().clone();
+                self::inspect(&mut state, Some(key.clone()));
                 // The page's call-outs over the inspector's.
                 if !self.page.highlight.is_empty() {
                     state.highlight = self.page.highlight.clone();
@@ -623,6 +625,7 @@ impl FeatureState for Graph {
                     *s = show;
                     *p = params;
                 }
+                host.act(Change::ReplaceShot(Box::new(state)));
                 self.report = format!(
                     "{} nodes, {} resources; inspecting {key}",
                     graph.nodes.len(),
@@ -634,4 +637,22 @@ impl FeatureState for Graph {
             _ => Ok(Snapshot::Done(self.report.clone())),
         }
     }
+}
+
+fn inspection_change(key: Option<String>) -> Option<Change> {
+    if let Some(key) = &key {
+        crate::graph::FrameGraph::current(&[]).inspected(key).ok()?;
+    }
+    Some(Change::Inspect(key))
+}
+
+#[cfg(test)]
+#[test]
+fn inspection_requires_an_edge_of_the_current_graph() {
+    investigation::scoped(crate::values::tests::test_investigation(), || {
+        assert_eq!(inspection_change(None), Some(Change::Inspect(None)));
+        assert!(inspection_change(Some("overlay.unknown".into())).is_none());
+        assert!(inspection_change(Some("composite.frame".into())).is_none());
+        assert!(inspection_change(Some("composite.hdr".into())).is_some());
+    });
 }

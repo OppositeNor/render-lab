@@ -24,6 +24,7 @@ fn anchored_frame(anchor: (Instant, u64), fps: f64, speed: f32, now: Instant) ->
 pub(crate) struct ClockController {
     /// When the last frame was measured from.
     last_tick: Instant,
+    elapsed: Duration,
     /// The seconds every frame advances the clocks by, instead of the wall clock's (offscreen snapshots), so a
     /// snapshot draws the same frame on every run; the frame-time readout still measures the wall clock.
     fixed_dt: Option<f32>,
@@ -46,6 +47,7 @@ impl ClockController {
     pub fn new(now: Instant, frame: u64) -> ClockController {
         ClockController {
             last_tick: now,
+            elapsed: Duration::ZERO,
             fixed_dt: None,
             frame_by_frame: false,
             anchor: (now, frame),
@@ -80,6 +82,10 @@ impl ClockController {
         self.frame_by_frame = on;
     }
 
+    pub fn elapsed(&self) -> Duration {
+        self.elapsed
+    }
+
     /// A frame at `now`: its step, at most 0.1 s of the wall clock (or the fixed step), its time recorded.
     pub fn frame(&mut self, now: Instant) -> f32 {
         let elapsed = (now - self.last_tick).as_secs_f32();
@@ -88,6 +94,7 @@ impl ClockController {
         if self.frame_times.len() > FRAME_TIMES {
             self.frame_times.pop_front();
         }
+        self.elapsed += Duration::from_secs_f32(self.fixed_dt.unwrap_or(elapsed));
         self.fixed_dt.unwrap_or(elapsed.min(0.1))
     }
 
