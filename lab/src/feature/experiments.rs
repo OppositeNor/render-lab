@@ -492,6 +492,7 @@ impl FeatureModel for ExperimentModel {
     fn demo_selected(&mut self, change: &DemoChange, host: &mut FeatureUpdate<'_>) {
         let trial = Arc::make_mut(&mut self.trial);
         trial.opened_here = change.opened == Some(TAB);
+        trial.defaults = Some(change.defaults.clone());
         if !trial.carries() {
             return;
         }
