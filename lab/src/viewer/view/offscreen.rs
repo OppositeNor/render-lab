@@ -16,11 +16,11 @@ impl Offscreen {
         }
     }
 
-    pub fn draw(&self, app: &mut App) -> Result<()> {
+    pub fn draw(&self, app: &mut Viewer) -> Result<()> {
         app.redraw(Some(&self.buffer))
     }
 
-    pub fn read(&self, app: &App) -> Image {
+    pub fn read(&self, app: &Viewer) -> Image {
         let gpu = &app.renderer().gpu;
         Image {
             rgba: readback::read_rgba(&gpu.device, &gpu.queue, &self.buffer, self.size),
@@ -36,28 +36,23 @@ impl Offscreen {
         gpu: Gpu,
         options: ViewerOptions,
         demo: Option<&str>,
-    ) -> Result<(App, [u32; 2])> {
+    ) -> Result<(Viewer, [u32; 2])> {
         let size = [options.width.max(64), options.height.max(64)];
-        let mut app = App::new(ViewerOptions {
+        let mut app = Viewer::new(ViewerOptions {
             audio: None,
             ..options
         })?;
         app.apply_scripted(Change::CancelIntro);
-        app.clock.set_fixed_dt(Some(1.0 / 60.0));
+        script::set_fixed_dt(&mut app, 1.0 / 60.0);
         if let Some(key) = demo {
             let demo = *investigation::current()
                 .demos()
                 .iter()
                 .find(|d| d.key() == key)
                 .ok_or_else(|| anyhow::anyhow!("no demonstration `{key}`"))?;
-            let _ = app.send(Msg::new(Source::Script, Change::SetDemo(demo)));
+            app.apply_scripted(Change::SetDemo(demo));
         }
-        let scene = investigation::current().demo_scene(app.model.shot().demo);
-        let mut renderer = Loading::start(investigation::current(), gpu, scene, size).wait()?;
-        renderer.ui_scale = app.options.ui_scale;
-        app.renderer = Some(renderer);
-        // The scene is loaded: the clocks start now, as the windowed viewer's do.
-        app.clock.reset_tick(std::time::Instant::now());
+        script::wait_loaded(&mut app, gpu, size)?;
         Ok((app, size))
     }
 }

@@ -12,7 +12,7 @@ use crate::rpc::backend::{Lab, session_error};
 use crate::rpc::host::Context;
 use crate::rpc::host::HostKind;
 use crate::rpc::hub::{ConnId, Hub};
-use crate::viewer::App;
+use crate::viewer::Viewer;
 use crate::viewer::Controller;
 use crate::viewer::query::SessionError;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -148,11 +148,11 @@ impl RemoteControl {
 
     /// Runs the calls that came in on the viewer `app`, before it draws its frame; the buffer it is to read the frame
     /// back into, when a call waits for that (then `drawn` after the redraw).
-    pub fn poll_viewer(&mut self, app: &mut App) -> Option<wgpu::Buffer> {
+    pub fn poll_viewer(&mut self, app: &mut Viewer) -> Option<wgpu::Buffer> {
         self.poll(Some(app))
     }
 
-    fn poll(&mut self, app: Option<&mut App>) -> Option<wgpu::Buffer> {
+    fn poll(&mut self, app: Option<&mut Viewer>) -> Option<wgpu::Buffer> {
         let Remote {
             service,
             events,
@@ -234,7 +234,7 @@ fn clear_if_unnamed(lab: &mut Lab) {
 
 impl RemoteControl {
     /// After a redraw that read the frame back: the reads waiting for it are answered.
-    pub fn drawn(&mut self, app: &mut App) {
+    pub fn drawn(&mut self, app: &mut Viewer) {
         let Some(Remote {
             service,
             controller: Controller { hub, lab, state },

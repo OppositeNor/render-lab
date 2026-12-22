@@ -108,19 +108,12 @@ impl Offscreen {
     /// Press and release the primary button on a control; None if the page
     /// has no such control, else what the click chose.
     pub(super) fn click(&mut self, home: &mut Home, name: &str) -> Option<Option<Choice>> {
-        let at = home.view.widgets().iter().find(|w| w.0 == name)?.1.center();
-        let press = |pressed| egui::Event::PointerButton {
-            pos: at,
-            button: egui::PointerButton::Primary,
-            pressed,
-            modifiers: Default::default(),
-        };
-        self.frame(home, vec![egui::Event::PointerMoved(at)]);
+        let [hover, down, up, leave] = crate::viewer::script::click(home.view.widgets(), name)?;
+        self.frame(home, vec![hover]);
         self.hovers_heard += home.view.take_click() as usize;
-        self.frame(home, vec![press(true)]);
-        let choice = self.frame(home, vec![press(false)]);
-        // One more pass, so the page shows (and lists the controls of) what was selected.
-        self.frame(home, vec![egui::Event::PointerGone]);
+        self.frame(home, vec![down]);
+        let choice = self.frame(home, vec![up]);
+        self.frame(home, vec![leave]);
         self.clicks += 1;
         self.heard += home.view.take_click() as usize;
         Some(choice)

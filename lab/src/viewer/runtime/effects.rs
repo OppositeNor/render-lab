@@ -1,10 +1,10 @@
 //! The runtime sends each change through the model, then runs its effects.
-use super::*;
+use crate::viewer::*;
 
-impl App {
+impl Viewer {
     pub(crate) fn send(&mut self, msg: Msg) -> Result<msg::Outcome, Refusal> {
         let timeline_now = self.anchored_frame(Instant::now());
-        let App {
+        let Viewer {
             model,
             timeline,
             renderer,
@@ -48,7 +48,7 @@ impl App {
 
     /// Do `action` as a script's (a `ViewerTest`'s, a snapshot page's): what it refuses is dropped.
     pub fn apply_scripted(&mut self, action: Change) {
-        let _ = self.send(Msg::new(Source::Script, action));
+        let _ = script::send(self, action);
     }
 
     /// Open `demo` at its defaults, paused, as its key does (`source` asking).
@@ -85,7 +85,7 @@ impl App {
     }
 }
 
-impl App {
+impl Viewer {
     /// Do what a change asked beyond the model: the narration's player, and the clock's anchor and notices.
     fn run_effect(&mut self, effect: &Effect) {
         match *effect {

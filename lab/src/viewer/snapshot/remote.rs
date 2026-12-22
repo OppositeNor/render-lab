@@ -81,7 +81,7 @@ fn client(name: EndpointName, calls: Vec<Value>) -> Result<Vec<Value>> {
 /// every frame read back for the remote, base64-encoded as `read` sends it.
 fn serve(
     remote: &mut crate::remote::live::RemoteControl,
-    app: &mut App,
+    app: &mut Viewer,
     buffer: &wgpu::Buffer,
     client: &std::thread::JoinHandle<Result<Vec<Value>>>,
 ) -> Result<Vec<String>> {
@@ -200,13 +200,9 @@ pub fn snapshot_remote(options: ViewerOptions, png: &std::path::Path) -> Result<
         },
         None,
     )?;
-    let defaults = app.default_state(app.model.shot().demo);
-    let _ = app.send(Msg::new(
-        Source::Script,
-        Change::ReplaceShot(Box::new(defaults)),
-    ));
+    script::defaults(&mut app);
     let buffer = readback_buffer(&gpu.device, size[0], size[1]);
-    settle(&mut app, &buffer, 2)?;
+    script::wait_frames(&mut app, &buffer, 2)?;
     let mut runtime = Runtime::default();
     let remote = &mut runtime.remote;
     remote.set_enabled(true);
@@ -245,15 +241,12 @@ pub fn snapshot_remote(options: ViewerOptions, png: &std::path::Path) -> Result<
 }
 
 /// A read between redraws must leave the graph inset bound to the image the viewer presented.
-fn check_inspector_capture(app: &mut App, buffer: &wgpu::Buffer) -> Result<()> {
+fn check_inspector_capture(app: &mut Viewer, buffer: &wgpu::Buffer) -> Result<()> {
     use crate::feature::graph::{INSPECTOR, inspect};
-    let mut shot = app.model.shot().clone();
+    let mut shot = app.model().shot().clone();
     inspect(&mut shot, Some("composite.hdr".to_owned()));
-    let _ = app.send(Msg::new(
-        Source::Script,
-        Change::ReplaceShot(Box::new(shot)),
-    ));
-    settle(app, buffer, 1)?;
+    app.apply_scripted(Change::ReplaceShot(Box::new(shot)));
+    script::wait_frames(app, buffer, 1)?;
     let before = app
         .renderer()
         .read_inspection(INSPECTOR)

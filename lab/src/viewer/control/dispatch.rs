@@ -2,10 +2,10 @@
 //! each event, and what it answers done: its messages sent through `update`, its intents run (an inset's
 //! click handler, a scene's pick, Esc's close and uncover).
 
-use super::*;
+use crate::viewer::*;
 use control::input::{InputOut, InputView, Intent};
 
-impl App {
+impl Viewer {
     /// The viewer as input reads it. Without a renderer it has no views, so the pointer is over nothing.
     fn input_view(&self) -> InputView<'_> {
         let renderer = self.renderer.as_ref();
@@ -82,17 +82,17 @@ impl App {
     }
 
     /// One frame of the fly camera: `dt` seconds of the held keys' motion.
-    pub(super) fn fly_step(&mut self, dt: f32) {
+    pub(in crate::viewer) fn fly_step(&mut self, dt: f32) {
         self.with_input(None, |input, v| input.fly(dt, v));
     }
 
     /// Keys for a number field being typed into (a slider's value).
-    pub(super) fn egui_key(&mut self, event: &winit::event::KeyEvent) {
+    pub(in crate::viewer) fn egui_key(&mut self, event: &winit::event::KeyEvent) {
         self.input.egui_key(event);
     }
 
     /// A view stacked over the main one (src/view.rs): its name and its camera as last drawn.
-    pub(super) fn over_camera(
+    pub(in crate::viewer) fn over_camera(
         &self,
         view: ViewId,
     ) -> Option<(&'static str, crate::camera::OrbitCamera)> {
@@ -105,7 +105,7 @@ impl App {
     }
 
     /// The selected entity's gizmo under `at` (src/viewer/control/input.rs `gizmo_shape`).
-    pub(super) fn gizmo_shape(
+    pub(in crate::viewer) fn gizmo_shape(
         &self,
         at: Vec2,
     ) -> Option<(crate::gizmo::Shape, crate::entity::Entity, Vec2)> {

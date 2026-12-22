@@ -8,8 +8,8 @@ use super::protocol::{RpcError, code};
 use crate::home::AgentOpen;
 use crate::investigation::Investigation;
 use crate::shot::DemoId;
-use crate::viewer::App;
 use crate::viewer::Runtime;
+use crate::viewer::Viewer;
 use crate::viewer::query::{self, Image, OpenInfo, ReloadReport, SessionError};
 use serde_json::{Value, json};
 
@@ -119,7 +119,7 @@ pub struct Asked {
 }
 
 impl Asked {
-    fn now(app: &App, viewer: u64) -> Self {
+    fn now(app: &Viewer, viewer: u64) -> Self {
         Self {
             frame: app.presented(),
             instance: app.demo_instance(),
@@ -136,7 +136,7 @@ impl Asked {
         Some(result)
     }
 
-    fn gone(self, app: Option<&App>, viewer: u64) -> bool {
+    fn gone(self, app: Option<&Viewer>, viewer: u64) -> bool {
         self.viewer != viewer || app.is_some_and(|app| app.demo_instance() != self.instance)
     }
 }
@@ -167,11 +167,11 @@ impl Waits {
     }
 
     /// The buffer the next redraw of `app` reads its frame back into, when a read waits for one.
-    fn readback(&mut self, app: &App) -> Option<&wgpu::Buffer> {
+    fn readback(&mut self, app: &Viewer) -> Option<&wgpu::Buffer> {
         if self.reads == 0 {
             return None;
         }
-        let renderer = app.renderer.as_ref()?;
+        let renderer = app.loaded_renderer()?;
         let size = [renderer.width, renderer.height];
         // A buffer of the frame's size, made again when the window is resized.
         if self.buffer.as_ref().is_none_or(|(_, made)| *made != size) {
@@ -182,8 +182,8 @@ impl Waits {
     }
 
     /// After a redraw of `app` that read the frame back: its pixels, for the reads waiting.
-    pub fn drawn(&mut self, app: &App) {
-        let (Some((buffer, size)), Some(renderer)) = (self.buffer.as_ref(), app.renderer.as_ref())
+    pub fn drawn(&mut self, app: &Viewer) {
+        let (Some((buffer, size)), Some(renderer)) = (self.buffer.as_ref(), app.loaded_renderer())
         else {
             return;
         };
@@ -239,7 +239,7 @@ fn demo_of(
 
 /// What `open` answers once `wanted` is on screen in `app`: the headless answer, with the window's size, and the
 /// parameters a window does not take.
-fn opened(app: &App, wanted: &Wanted) -> Value {
+fn opened(app: &Viewer, wanted: &Wanted) -> Value {
     let investigation = wanted.investigation;
     let size = app.target_size();
     let mut answer = open_json(&OpenInfo {
@@ -285,7 +285,7 @@ fn subject_gone(what: &str) -> RpcError {
 }
 
 /// The part of `drawn` (a frame of `app`) that `target` names.
-fn crop(app: &App, drawn: &Drawn, target: &Target) -> Result<Image, SessionError> {
+fn crop(app: &Viewer, drawn: &Drawn, target: &Target) -> Result<Image, SessionError> {
     match target {
         Target::Viewport => query::crop_view(app, &drawn.rgba, drawn.size, None),
         Target::View(name) => query::crop_view(app, &drawn.rgba, drawn.size, Some(name)),
@@ -304,13 +304,13 @@ fn crop(app: &App, drawn: &Drawn, target: &Target) -> Result<Image, SessionError
 pub enum Context<'a> {
     Stepped(&'a mut Runtime),
     Clock {
-        app: Option<&'a mut App>,
+        app: Option<&'a mut Viewer>,
         state: &'a mut Waits,
     },
 }
 
 impl<'a> Context<'a> {
-    pub fn clock(app: Option<&'a mut App>, state: &'a mut Waits) -> Self {
+    pub fn clock(app: Option<&'a mut Viewer>, state: &'a mut Waits) -> Self {
         Self::Clock { app, state }
     }
 
@@ -359,7 +359,7 @@ impl<'a> Context<'a> {
         }
     }
 
-    pub fn app(&mut self) -> Result<&mut App, SessionError> {
+    pub fn app(&mut self) -> Result<&mut Viewer, SessionError> {
         match self {
             Self::Stepped(runtime) => runtime.app_mut(),
             Self::Clock { app, .. } => app
@@ -393,7 +393,7 @@ impl<'a> Context<'a> {
         let asked = match app.as_deref_mut() {
             Some(app)
                 if !app.is_loading()
-                    && !app.leaving
+                    && !app.leaving()
                     && !navigating
                     && same(crate::investigation::current(), investigation) =>
             {
@@ -588,7 +588,7 @@ impl<'a> Context<'a> {
 }
 
 impl Wanted {
-    fn complete(&self, app: Option<&App>, navigating: bool) -> Option<Result<Value, RpcError>> {
+    fn complete(&self, app: Option<&Viewer>, navigating: bool) -> Option<Result<Value, RpcError>> {
         if let Some(why) = &self.failed {
             let error = RpcError::app(
                 code::APP_LOAD_FAILED,
@@ -609,7 +609,7 @@ impl Wanted {
             )));
         };
         // A viewer that is leaving (for this `open`'s navigation, or another) is not the one it opens.
-        if app.is_loading() || app.leaving {
+        if app.is_loading() || app.leaving() {
             return None;
         }
         let matches = same(crate::investigation::current(), self.investigation)

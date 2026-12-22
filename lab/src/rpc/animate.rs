@@ -4,7 +4,7 @@
 //! moves (the user's drag, another agent's `camera.set`) is let go: the viewer says who moved what (`Moved`).
 
 use crate::camera::{FreeCamera, OrbitCamera};
-use crate::viewer::App;
+use crate::viewer::Viewer;
 use crate::viewer::{Moved, Source};
 use std::time::Instant;
 
@@ -317,7 +317,7 @@ impl Animations {
         self.end(ended);
     }
 
-    /// What the viewer says moved since it was last asked (`App::take_moved`), on `investigation`'s demonstration
+    /// What the viewer says moved since it was last asked (`Viewer::take_moved`), on `investigation`'s demonstration
     /// `instance`: playback started first (it takes the values and the main camera, as `playback_started`), then
     /// every camera track lets go of a camera another source moved. Read before a start, so that moves made
     /// before it do not end the new track.
@@ -346,7 +346,7 @@ impl Animations {
     /// Moves each animation of `investigation` and demonstration `instance` to where it is at `now` on `app`;
     /// the others, and the finished, end. What moved since the last tick is observed first, and what each
     /// animation's steps moved before the next one steps (a later track lets go of a camera an earlier one moved).
-    pub fn tick(&mut self, app: &mut App, investigation: &str, instance: u64, now: Instant) {
+    pub fn tick(&mut self, app: &mut Viewer, investigation: &str, instance: u64, now: Instant) {
         self.observe(&app.take_moved(), investigation, instance);
         let mut ended = Vec::new();
         let mut index = 0;
@@ -375,7 +375,7 @@ impl Animations {
 impl Animation {
     /// Moves this animation to where it is at `now` on `app`: how it ended, if it has (finished, or moved: the
     /// cameras it moved were all let go; interrupted, when the playback took its main camera).
-    fn step(&mut self, app: &mut App, now: Instant) -> Option<&'static str> {
+    fn step(&mut self, app: &mut Viewer, now: Instant) -> Option<&'static str> {
         let elapsed = now.saturating_duration_since(self.started).as_secs_f32();
         let t = if self.seconds > 0.0 {
             (elapsed / self.seconds).min(1.0)
@@ -816,7 +816,7 @@ mod tests {
         animations.observe(&playback, "p/a", 1);
         assert_eq!(animations.outcome(id), None);
         crate::investigation::scoped(crate::values::tests::test_investigation(), || {
-            let mut app = App::for_clock_test();
+            let mut app = Viewer::for_clock_test();
             animations.tick(&mut app, "p/a", 1, Instant::now());
             assert_eq!(animations.outcome(id), Some("moved"));
         });

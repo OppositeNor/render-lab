@@ -284,7 +284,7 @@ fn lit(color: Color32, on: bool) -> Color32 {
 }
 
 /// The selected entity's gizmo over the view on screen (`content` its frame), as the viewer's input finds
-/// its handles (src/viewer/input.rs).
+/// its handles (src/viewer/control/dispatch.rs).
 pub(super) fn draw_gizmo(
     ink: &Ink,
     input: &UiInput,

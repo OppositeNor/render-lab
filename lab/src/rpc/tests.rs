@@ -6,7 +6,7 @@ use super::methods;
 use super::protocol::{self, RpcError, code};
 use super::server::serve;
 use crate::viewer::query::SessionError;
-use crate::viewer::{App, Runtime};
+use crate::viewer::{Runtime, Viewer};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::io::{Cursor, Read, Write};
@@ -315,7 +315,7 @@ fn shutdown_runs_when_the_client_leaves() {
     let dispatch = Mock::default();
     let mut runtime =
         crate::investigation::scoped(crate::values::tests::test_investigation(), || {
-            Runtime::for_rpc_test(App::for_clock_test())
+            Runtime::for_rpc_test(Viewer::for_clock_test())
         });
     let dispatch_down = dispatch.shut_down.clone();
     serve(
@@ -738,7 +738,7 @@ fn a_refused_camera_animation_leaves_the_users_move_for_the_next_tick() {
             default_package: None,
             listen: false,
         });
-        let mut runtime = Runtime::for_rpc_test(App::for_clock_test());
+        let mut runtime = Runtime::for_rpc_test(Viewer::for_clock_test());
         let mut host = Context::stepped(&mut runtime);
         let start = |lab: &mut super::backend::Lab, host: &mut Context<'_>| {
             let params = json!({"main":{"yaw":75}, "seconds":10, "wait":true});

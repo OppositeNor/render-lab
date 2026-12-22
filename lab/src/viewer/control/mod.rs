@@ -4,4 +4,7 @@
 pub(crate) mod clock;
 pub(crate) mod input;
 pub(crate) mod rpc;
+pub(crate) mod script;
 pub(crate) mod watcher;
+
+mod dispatch;

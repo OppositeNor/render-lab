@@ -1,11 +1,11 @@
 //! The window: opened, its loading page drawn while the scene loads, and its
 //! events.
 
-use super::*;
+use crate::viewer::*;
 
-impl App {
+impl Viewer {
     /// Create the window and the GPU, and start loading the scene (once per run).
-    pub(super) fn open(&mut self, event_loop: &ActiveEventLoop) {
+    pub(in crate::viewer) fn open(&mut self, event_loop: &ActiveEventLoop) {
         if self.window.surface.is_some() || self.window.pending.is_some() || self.error.is_some() {
             return;
         }
@@ -51,7 +51,7 @@ impl App {
     }
 
     /// Draws the loading page, and opens the scene once its renderer is ready.
-    pub(super) fn loading_frame(&mut self) -> Result<()> {
+    pub(in crate::viewer) fn loading_frame(&mut self) -> Result<()> {
         let pending = self.window.pending.as_mut().expect("loading");
         if let Some(renderer) = pending.loading.poll() {
             let mut renderer = renderer?;
@@ -107,7 +107,7 @@ impl App {
     }
 
     /// The window's events while its scene loads.
-    pub(super) fn loading_event(
+    pub(in crate::viewer) fn loading_event(
         &mut self,
         remote: &mut crate::remote::live::RemoteControl,
         event_loop: &ActiveEventLoop,
@@ -183,7 +183,10 @@ impl ApplicationHandler for Runtime {
             WindowEvent::Resized(size) => {
                 app.configure(size);
                 if let Some(t) = app.autotest.as_mut() {
-                    t.resized(size.width, size.height);
+                    t.on_event(&Event::Resized {
+                        width: size.width,
+                        height: size.height,
+                    });
                 }
             }
             WindowEvent::CursorMoved { position, .. } => {
@@ -242,15 +245,7 @@ impl ApplicationHandler for Runtime {
                     event_loop.exit();
                     return;
                 }
-                if app.autotest.is_some() {
-                    let mut test = app.autotest.take().unwrap();
-                    let done = test.tick(app);
-                    app.autotest = Some(test);
-                    if done {
-                        event_loop.exit();
-                    }
-                }
-                if app.leaving {
+                if script::tick(app) || app.leaving {
                     event_loop.exit();
                 }
             }
