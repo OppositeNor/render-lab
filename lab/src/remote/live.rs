@@ -137,15 +137,13 @@ impl RemoteControl {
         self.poll(None);
         let (enabled, local) = draw();
         self.set_enabled(enabled);
-        if local.is_some() {
-            return (local, None);
-        }
-        (
-            None,
-            self.remote
-                .as_mut()
-                .and_then(|r| r.controller.state.home_message()),
-        )
+        // Consume even a superseded navigation so it cannot reopen after the local viewer exits.
+        let agent = self
+            .remote
+            .as_mut()
+            .and_then(|r| r.controller.state.home_message());
+        let agent = agent.filter(|_| local.is_none());
+        (local, agent)
     }
 
     /// Runs the calls that came in on the viewer `app`, before it draws its frame; the buffer it is to read the frame

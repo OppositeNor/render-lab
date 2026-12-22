@@ -63,7 +63,9 @@ impl HomeApp<'_> {
         })();
         match result {
             Ok(s) => {
-                self.started = Instant::now();
+                if self.home.model.settings().trial.is_none() {
+                    self.started = Instant::now();
+                }
                 self.shown_fullscreen = self.home.model.applied().fullscreen;
                 // The new window draws with a new egui context: textures of the last one are gone.
                 self.home.view.icons.clear();
@@ -263,6 +265,7 @@ pub fn run(options: HomeOptions) -> Result<()> {
         .then(|| AudioPlayer::new(resources::get(CLICK).path(), &options.manifest_dir))
         .flatten();
     let mut next = None;
+    let mut started = Instant::now();
     loop {
         let to = if let Some(request) = next.take() {
             // An agent leaving one viewer can open the next without a homepage window.
@@ -283,7 +286,7 @@ pub fn run(options: HomeOptions) -> Result<()> {
                 surface: None,
                 events: Vec::new(),
                 cursor: Pos2::ZERO,
-                started: Instant::now(),
+                started,
                 shown_fullscreen: false,
                 screenshot: false,
                 navigate: None,
@@ -300,6 +303,7 @@ pub fn run(options: HomeOptions) -> Result<()> {
                 .take()
                 .unwrap_or_else(|| Navigate::user(Choice::Quit));
             size = app.size;
+            started = app.started;
             drop(app);
             if let Some(m) = music.as_mut() {
                 m.stop();

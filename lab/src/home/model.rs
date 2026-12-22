@@ -275,7 +275,7 @@ impl HomeModel {
     fn restore_settings(&mut self, effects: &mut Vec<HomeEffect>) {
         if let Some(trial) = self.settings.trial.take() {
             effects.push(HomeEffect::Restored);
-            self.applied = trial.before;
+            self.applied = self.applied.with_render_of(&trial.before);
             self.settings.pending = self.settings.saved.clone();
         }
     }
@@ -435,6 +435,8 @@ mod tests {
                     home_update(&mut m, HomeMsg::Saved(config, String::new()));
                 }
             }
+            let narration = Volume::new(31);
+            home_update(&mut m, HomeMsg::Returned(narration, Box::default()));
             assert!(matches!(
                 home_update(&mut m, revert).as_slice(),
                 [HomeEffect::Restored]
@@ -443,6 +445,7 @@ mod tests {
             assert!(m.settings().trial.is_none());
             assert!(!m.applied().fullscreen);
             assert_eq!(m.applied().music, volume);
+            assert_eq!(m.applied().narration, narration);
             assert_eq!(m.applied(), &m.settings().pending);
             assert_eq!(m.applied(), &m.settings().saved);
         }
