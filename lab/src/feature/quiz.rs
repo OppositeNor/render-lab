@@ -2,7 +2,7 @@
 //! and once one is picked, whether it was right and why; at the end, the score. The viewport at the left shows
 //! the question's view and stays interactive. The homepage's Take the quiz button opens it.
 
-use super::{Feature, FeatureLayout, FeatureState, Host, Page, PanelUi, Snapshot};
+use super::{Feature, FeatureLayout, FeatureView, Page, PanelUi, Snapshot, ViewContext};
 use crate::i18n::{args, tr, tr_with};
 use crate::investigation;
 use crate::palette;
@@ -49,8 +49,12 @@ impl Feature for QuizFeature {
         }]
     }
 
-    fn state(&self) -> Box<dyn FeatureState> {
-        Box::new(Session::default())
+    fn model(&self) -> Box<dyn super::FeatureModel> {
+        Box::new(QuizModel::default())
+    }
+
+    fn view(&self) -> Box<dyn FeatureView> {
+        Box::new(Panel::default())
     }
 }
 
@@ -67,17 +71,22 @@ pub enum Asked {
 
 /// The viewer's quiz: the one opened, how far it has been taken, and what its panel asked last.
 #[derive(Clone, Debug, Default)]
-pub struct Session {
+struct QuizModel {
     pub quiz: Option<Quiz>,
     pub view: QuizView,
+}
+
+#[derive(Default)]
+struct Panel {
+    view: QuizView,
     asked: Option<Asked>,
     /// A snapshot page's report line.
     report: String,
 }
 
-impl Session {
+impl QuizModel {
     /// Open the investigation's first quiz at its first question; a quiz that does not read is said in the panel.
-    fn open(&mut self, host: &mut dyn Host) {
+    fn open(&mut self, host: &mut super::FeatureUpdate<'_>) {
         let current = investigation::current();
         let package = current.package().unwrap_or("render_lab");
         let opened = ids(current)
@@ -103,7 +112,7 @@ impl Session {
 
     /// Show question `i`: its demonstration at its defaults, then its camera and values (the score past the last
     /// question keeps the view).
-    fn go(&mut self, i: usize, host: &mut dyn Host) {
+    fn go(&mut self, i: usize, host: &mut super::FeatureUpdate<'_>) {
         let Some(quiz) = self.quiz.clone() else {
             return;
         };
@@ -117,7 +126,7 @@ impl Session {
             Ok(state)
         });
         match shown {
-            Ok(state) => host.show(state),
+            Ok(state) => host.act(Change::ShowShot(Box::new(state))),
             Err(e) => self.view.error = Some(format!("{e:#}")),
         }
     }
@@ -131,15 +140,19 @@ impl Session {
     }
 }
 
-impl FeatureState for Session {
-    fn selected(&mut self, host: &mut dyn Host) {
+impl super::FeatureModel for QuizModel {
+    fn clone_box(&self) -> Box<dyn super::FeatureModel> {
+        Box::new(self.clone())
+    }
+
+    fn selected(&mut self, host: &mut super::FeatureUpdate<'_>) {
         if self.quiz.is_none() {
             self.open(host);
         }
     }
 
-    fn update(&mut self, host: &mut dyn Host) {
-        let Some(asked) = self.asked.take() else {
+    fn update(&mut self, msg: &super::FeatureMsg, host: &mut super::FeatureUpdate<'_>) {
+        let Some(&asked) = msg.downcast_ref::<Asked>() else {
             return;
         };
         if !host.interactive() {
@@ -152,6 +165,18 @@ impl FeatureState for Session {
                 self.view.answers.iter_mut().for_each(|a| *a = None);
                 self.go(0, host);
             }
+        }
+    }
+}
+
+impl FeatureView for Panel {
+    fn sync(&mut self, model: &dyn super::FeatureModel) {
+        self.view
+            .clone_from(&model.downcast_ref::<QuizModel>().unwrap().view);
+    }
+    fn update(&mut self, cx: &mut ViewContext<'_>) {
+        if let Some(asked) = self.asked.take() {
+            cx.send(asked);
         }
     }
 
@@ -169,7 +194,7 @@ impl FeatureState for Session {
         _page: &str,
         args: Option<&str>,
         step: usize,
-        host: &mut dyn Host,
+        host: &mut ViewContext<'_>,
     ) -> Result<Snapshot> {
         match step {
             0 => return Ok(Snapshot::Render),
@@ -206,13 +231,13 @@ impl FeatureState for Session {
         let count = self.view.questions.len();
         if question >= count {
             for i in 0..count {
-                self.go(i, host);
-                self.answer(0);
+                host.send(Asked::Go(i));
+                host.send(Asked::Answer(0));
             }
         }
-        self.go(question.min(count), host);
+        host.send(Asked::Go(question.min(count)));
         if let Some(c) = choice {
-            self.answer(c);
+            host.send(Asked::Answer(c));
         }
         let at = if question >= count {
             "the score".to_string()
@@ -221,7 +246,8 @@ impl FeatureState for Session {
         };
         self.report = format!(
             "{at}{}",
-            self.view
+            host.model::<QuizModel>()
+                .view
                 .error
                 .as_ref()
                 .map(|e| format!("; {e}"))
@@ -448,4 +474,28 @@ fn score(
         }
     });
     home
+}
+
+#[cfg(test)]
+#[test]
+fn first_answer_counts_until_restart() {
+    use super::{FeatureModel, FeatureMsg, FeatureUpdate};
+    investigation::scoped(crate::values::tests::test_investigation(), || {
+        let shot = crate::shot::ShotState::for_demo(investigation::current().demos()[0]);
+        let mut cx = FeatureUpdate {
+            shot: &shot,
+            tab: Default::default(),
+            interactive: true,
+            ready: false,
+            scenes: &mut crate::viewer::NoScenes,
+            actions: vec![],
+        };
+        let mut m = QuizModel::default();
+        m.view.answers.push(None);
+        m.update(&FeatureMsg::new(Asked::Answer(1)), &mut cx);
+        m.update(&FeatureMsg::new(Asked::Answer(2)), &mut cx);
+        assert_eq!(m.view.answers, [Some(1)]);
+        m.update(&FeatureMsg::new(Asked::Restart), &mut cx);
+        assert_eq!(m.view.answers, [None]);
+    });
 }
