@@ -22,10 +22,20 @@ fn hint(ui: &mut egui::Ui, text: &str) {
 /// What the Config page's settings are edited with: the settings, the page's controls, whether a trial disables
 /// them, and the Language option's outline's strength while it is outlined.
 struct Editing<'a> {
-    settings: &'a mut Settings,
+    settings: Draft<'a>,
     widgets: &'a mut Vec<(String, Rect)>,
     trying: bool,
     flash: Option<f32>,
+}
+
+/// Widgets edit a local copy of the current tab and its controls. The theme
+/// catalogue and saved values are only read while laying out the page.
+struct Draft<'a> {
+    category: Category,
+    pending: Config,
+    saved: &'a Config,
+    themes: &'a [theme::Entry],
+    theme_errors: &'a [String],
 }
 
 impl Home {
@@ -39,14 +49,15 @@ impl Home {
         time: f32,
     ) {
         if self
-            .settings
+            .model
+            .settings()
             .trial
             .as_ref()
             .is_some_and(|trial| time - trial.started >= TRIAL_SECONDS)
         {
-            self.restore_settings();
+            self.send(HomeMsg::RevertTrial);
         }
-        let trying = self.settings.trial.is_some();
+        let trying = self.model.settings().trial.is_some();
         ink.text(
             pos2(40.0, 20.0),
             Align2::LEFT_TOP,
@@ -70,7 +81,8 @@ impl Home {
         );
         let inner = card.shrink2(vec2(48.0, 34.0));
         let flash = self
-            .settings
+            .model
+            .settings()
             .flash
             .map(|start| 1.0 - (time - start) / FLASH_SECONDS)
             .filter(|a| *a > 0.0);
@@ -86,16 +98,27 @@ impl Home {
                 spacing.icon_width_inner = 18.0;
                 spacing.icon_spacing = 14.0;
                 ui.add_enabled_ui(!trying, |ui| {
-                    let Home {
-                        settings, widgets, ..
-                    } = self;
+                    let settings = self.model.settings();
                     let mut editing = Editing {
-                        settings,
-                        widgets,
+                        settings: Draft {
+                            category: settings.category,
+                            pending: settings.pending.clone(),
+                            saved: &settings.saved,
+                            themes: &settings.themes,
+                            theme_errors: &settings.theme_errors,
+                        },
+                        widgets: &mut self.view.widgets,
                         trying,
                         flash,
                     };
                     editing.settings_card(ui, inner.width());
+                    let draft = editing.settings;
+                    if draft.pending != self.model.settings().pending
+                        || draft.category != self.model.settings().category
+                    {
+                        let change = HomeMsg::SetSetting(draft.category, Box::new(draft.pending));
+                        self.send(change);
+                    }
                     self.config_buttons(ui, inner.width(), trying, time);
                 });
             });
@@ -127,7 +150,7 @@ impl Home {
     /// Save and Apply (or Return), Discard, and Restore Defaults, `width` wide, and what the page says under them.
     fn config_buttons(&mut self, ui: &mut egui::Ui, width: f32, trying: bool, time: f32) {
         ui.add_space(12.0);
-        let changed = self.settings.pending != self.settings.saved;
+        let changed = self.model.settings().pending != self.model.settings().saved;
         let [first, discard, reset] = ui
             .horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 18.0;
@@ -145,34 +168,28 @@ impl Home {
                 ]
                 .map(|(name, label)| {
                     let r = glass_button(ui, size, label, 30.0, !trying);
-                    self.widgets.push((name.into(), r.rect));
+                    self.view.widgets.push((name.into(), r.rect));
                     r.clicked()
                 })
             })
             .inner;
         if first && changed {
-            self.try_settings(time);
+            self.send(HomeMsg::ApplySettings(time));
         }
-        if first && !changed {
-            self.page = Page::Title;
-            self.settings.message = None;
-            self.settings.flash = None;
-        }
-        if discard {
-            self.discard_settings();
+        if (first && !changed) || discard {
+            self.send(HomeMsg::Back);
         }
         if reset {
-            self.settings.pending = Config::default();
-            self.settings.message = Some(tr("home-defaults_shown").to_string());
+            self.send(HomeMsg::Defaults);
         }
         ui.add_space(24.0);
-        if self.settings.pending != self.settings.saved {
+        if self.model.settings().pending != self.model.settings().saved {
             ui.label(RichText::new(tr("home-unsaved_changes")).color(palette::accent()));
         }
-        if let Some(message) = &self.settings.message {
+        if let Some(message) = &self.model.settings().message {
             ui.add(egui::Label::new(RichText::new(message).color(palette::text_dim())).wrap());
         }
-        let stored = match &self.settings.path {
+        let stored = match &self.model.settings().path {
             Some(path) => format!("{} {}", tr("home-stored_in"), path.display()),
             None => tr("home-no_config_dir").to_string(),
         };
@@ -181,7 +198,7 @@ impl Home {
 
     /// The countdown popup over a trial of settings: Apply keeps them, Restore puts the previous ones back.
     fn trial_popup(&mut self, ctx: &egui::Context, canvas: Vec2, time: f32) {
-        let Some(started) = self.settings.trial.as_ref().map(|t| t.started) else {
+        let Some(started) = self.model.settings().trial.as_ref().map(|t| t.started) else {
             return;
         };
         let left = (TRIAL_SECONDS - (time - started)).ceil().max(1.0) as u32;
@@ -237,17 +254,17 @@ impl Home {
                     |ui| {
                         ui.spacing_mut().item_spacing.x = 24.0;
                         let apply = glass_button(ui, size, tr("home-apply"), 32.0, true);
-                        self.widgets.push(("trial:apply".into(), apply.rect));
+                        self.view.widgets.push(("trial:apply".into(), apply.rect));
                         keep = apply.clicked();
                         let back = glass_button(ui, size, tr("home-restore"), 32.0, true);
-                        self.widgets.push(("trial:restore".into(), back.rect));
+                        self.view.widgets.push(("trial:restore".into(), back.rect));
                         restore = back.clicked();
                     },
                 );
                 if keep {
-                    self.keep_settings();
+                    self.send(HomeMsg::KeepTrial);
                 } else if restore {
-                    self.restore_settings();
+                    self.send(HomeMsg::RevertTrial);
                 }
             });
     }
@@ -270,7 +287,7 @@ impl Editing<'_> {
                 } = self;
                 let trying = *trying;
                 for category in Category::ALL {
-                    let edited = settings.pending.differs_in(&settings.saved, category);
+                    let edited = settings.pending.differs_in(settings.saved, category);
                     let r = tab_button(
                         ui,
                         vec2(tabs, 64.0),
@@ -430,10 +447,10 @@ impl Editing<'_> {
         let defaults = Config::default();
         let trying = self.trying;
         let widgets = &mut *self.widgets;
-        let settings = &mut *self.settings;
+        let settings = &mut self.settings;
         let pending = &mut settings.pending;
         heading(ui, tr("home-theme"));
-        let themes = &settings.themes;
+        let themes = settings.themes;
         let name = |id: &str| {
             themes
                 .iter()
@@ -481,7 +498,7 @@ impl Editing<'_> {
             .join("\n");
         ui.add(egui::Label::new(RichText::new(folders).color(palette::text_faint())).wrap());
         ui.add_space(24.0);
-        for error in &settings.theme_errors {
+        for error in settings.theme_errors {
             ui.add(egui::Label::new(RichText::new(error).color(palette::text_faint())).wrap());
         }
     }

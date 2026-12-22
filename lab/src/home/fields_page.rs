@@ -43,19 +43,8 @@ impl Home {
             palette::text_faint(),
         );
         if let Some(n) = picked {
-            self.open_field(n);
+            self.send(HomeMsg::PickField(n));
         }
-    }
-
-    /// The selection page of field `n` (of `investigations::fields()`), its first engine and feature chosen, unless
-    /// it is the field chosen already.
-    pub(super) fn open_field(&mut self, n: usize) {
-        if n != self.field {
-            self.field = n;
-            (self.engine, self.feature, self.part, self.open) = (0, 0, 0, false);
-            self.edition = None;
-        }
-        self.page = Page::Select;
     }
 
     /// "RENDER LAB" and the page's `heading` at the top left, and Back at the top right (as Esc: back one page).
@@ -89,9 +78,9 @@ impl Home {
             .constrain(false)
             .show(ctx, |ui| {
                 let back = glass_button(ui, back_size, tr("home-back"), 28.0, true);
-                self.widgets.push(("back".into(), back.rect));
+                self.view.widgets.push(("back".into(), back.rect));
                 if back.clicked() {
-                    self.back();
+                    self.send(HomeMsg::Back);
                 }
             });
     }
@@ -110,7 +99,7 @@ impl Home {
                 response = Some(r);
             });
         let response = response.expect("the area shows its contents");
-        self.widgets.push((format!("field:{id}"), rect));
+        self.view.widgets.push((format!("field:{id}"), rect));
         let hot = response.hovered();
         let painter = ink.painter;
         glass_panel(painter, rect, 28, true);

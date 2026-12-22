@@ -7,14 +7,21 @@ use super::*;
 impl Home {
     /// Draw the page on a canvas of `canvas` points; returns the choice made.
     /// `time`: the page's clock in seconds (the Config popup counts down on it).
-    pub fn draw(&mut self, ctx: &egui::Context, canvas: Vec2, time: f32) -> Option<Choice> {
-        self.widgets.clear();
+    pub(super) fn draw(
+        &mut self,
+        ctx: &egui::Context,
+        canvas: Vec2,
+        time: f32,
+    ) -> Option<Navigate> {
+        self.view.widgets.clear();
         // Any enabled control: the glass buttons, the lists, the checkbox. Only set here
         // (a frame may take more than one pass, and only the first sees the click).
-        self.clicked |= ctx.viewport(|v| v.interact_widgets.clicked.is_some());
+        if ctx.viewport(|v| v.interact_widgets.clicked.is_some()) {
+            self.send(HomeMsg::Click);
+        }
         let painter = ctx.layer_painter(egui::LayerId::background());
         let ink = ui::Ink::new(&painter);
-        let choice = match self.page {
+        let choice = match self.model.page() {
             Page::Title => self.draw_title(ctx, &ink, canvas, time),
             Page::Fields => {
                 self.draw_fields(ctx, &ink, canvas);
@@ -27,30 +34,27 @@ impl Home {
             }
             Page::Packages => self.draw_packages(ctx, &ink, canvas),
         };
-        if self.knowledge
-            && self.page == Page::Select
+        if self.model.knowledge()
+            && self.model.page() == Page::Select
             && crate::ui::draw_knowledge_overlay(
                 ctx,
                 canvas,
                 &crate::ui::KnowledgeContext::default(),
             )
         {
-            self.knowledge = false;
+            self.send(HomeMsg::Knowledge(false));
         }
-        let choice = if self.pse {
+        let choice = if self.model.pse() {
             self.draw_pse(ctx, canvas).or(choice)
         } else {
             choice
         };
         self.draw_install(ctx, canvas);
-        self.popups.draw(ctx, canvas);
+        self.view.popups.draw(ctx, canvas);
         crate::remote::tag::draw(ctx, canvas);
         crate::remote::caption::draw_home(ctx, canvas);
-        self.min_text = self.min_text.min(ink.min_size.get());
-        if choice.is_some() {
-            self.error = None;
-        }
-        choice
+        self.view.min_text = self.view.min_text.min(ink.min_size.get());
+        choice.and_then(|choice| self.send(HomeMsg::Choose(choice)))
     }
 
     /// The title page: the name, Play, Config, Packages, and Quit on a glass card, the language, and the credits.
@@ -92,7 +96,7 @@ impl Home {
             .constrain(false)
             .show(ctx, |ui| self.title_buttons(ui, button))
             .inner;
-        if !self.pse {
+        if !self.model.pse() {
             // The credits wait until the opaque warning is closed: under it, their text (the version) changes how the
             // warning's glyphs are drawn.
             ink.text(
@@ -108,7 +112,7 @@ impl Home {
         // The language, at the top right: the globe and the language's name. It opens the
         // Config page with the Language option outlined.
         let globe = self.icon(ctx, GLOBE);
-        let name = self.applied.language.name();
+        let name = self.model.applied().language.name();
         let icon = 44.0;
         let size = vec2(
             20.0 + icon + 14.0 + ink.measure(name, 28.0, ui::bold()).x + 24.0,
@@ -144,10 +148,9 @@ impl Home {
                     FontId::new(28.0, ui::bold()),
                     color,
                 );
-                self.widgets.push(("language".into(), r.rect));
+                self.view.widgets.push(("language".into(), r.rect));
                 if r.on_hover_text(tr("home-language_hint")).clicked() {
-                    self.open_config(Category::Interface);
-                    self.settings.flash = Some(time);
+                    self.send(HomeMsg::Config(Some(time)));
                 }
             });
         choice
@@ -157,13 +160,13 @@ impl Home {
     fn title_buttons(&mut self, ui: &mut egui::Ui, button: Vec2) -> Option<Choice> {
         ui.spacing_mut().item_spacing = vec2(0.0, 16.0);
         if self.title_button(ui, button, tr("home-play"), "play") {
-            self.page = Page::Fields;
+            self.send(HomeMsg::GoTo(Page::Fields));
         }
         if self.title_button(ui, button, tr("home-config"), "config") {
-            self.open_config(Category::Interface);
+            self.send(HomeMsg::Config(None));
         }
         if self.title_button(ui, button, tr("home-packages"), "packages") {
-            self.page = Page::Packages;
+            self.send(HomeMsg::GoTo(Page::Packages));
         }
         if self.title_button(ui, button, tr("home-quit"), "quit") {
             return Some(Choice::Quit);
@@ -175,7 +178,7 @@ impl Home {
     /// was clicked.
     fn title_button(&mut self, ui: &mut egui::Ui, size: Vec2, label: &str, widget: &str) -> bool {
         let button = glass_button(ui, size, label, 40.0, true);
-        self.widgets.push((widget.into(), button.rect));
+        self.view.widgets.push((widget.into(), button.rect));
         button.clicked()
     }
 
@@ -248,7 +251,7 @@ impl Home {
                             font,
                             palette::text(),
                         );
-                        self.widgets.push(("pse:exit".into(), r.rect));
+                        self.view.widgets.push(("pse:exit".into(), r.rect));
                         if r.clicked() {
                             choice = Some(Choice::Quit);
                         }
@@ -260,9 +263,9 @@ impl Home {
                         .layout(egui::Layout::left_to_right(egui::Align::Center)),
                     |ui| {
                         let r = glass_button(ui, size, tr("home-pse_continue"), 32.0, true);
-                        self.widgets.push(("pse:continue".into(), r.rect));
+                        self.view.widgets.push(("pse:continue".into(), r.rect));
                         if r.clicked() {
-                            self.pse = false;
+                            self.send(HomeMsg::Warning(false));
                         }
                     },
                 );

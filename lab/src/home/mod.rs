@@ -76,7 +76,11 @@ mod app;
 mod autotest;
 mod config_page;
 mod fields_page;
+mod model;
 mod narration;
+mod runtime;
+use model::{HomeModel, home_update};
+use viewer::Source;
 mod packages_page;
 mod pages;
 mod painter;
@@ -308,47 +312,28 @@ fn parts_of(series: &crate::packages::Series) -> Vec<&'static dyn Investigation>
         .collect()
 }
 
-/// The homepage's state: the page, the selection, and what the chosen
-/// feature's timelines hold.
+/// The homepage runtime. Timeline files and download workers outlive a single draw.
 pub struct Home {
     manifest_dir: PathBuf,
-    pub page: Page,
-    /// The settings in use this session: the saved ones, then tried ones.
-    pub applied: Config,
-    settings: Settings,
-    /// The field (of `investigations::fields()`), its engine, and the engine's feature, by index.
-    field: usize,
-    engine: usize,
-    feature: usize,
-    /// The part chosen when the feature is a series.
-    part: usize,
-    /// The chosen series is open: the Feature column lists its parts.
-    open: bool,
-    /// Per investigation (by `investigations::all()` index), per timeline.
+    model: HomeModel,
+    view: HomeView,
     timelines: Vec<Option<Vec<Result<TimelineSummary, String>>>>,
-    /// The timeline (edition) picked on the selection page, by index; until
-    /// one is, the one in the language (`preferred_edition`).
-    edition: Option<usize>,
+    worker: Option<crate::install::Install>,
+}
+
+struct HomeView {
     /// The icons drawn so far (the title's globe, the fields'), by resource key, once loaded (None if one could not
     /// be).
     icons: Vec<(&'static str, Option<egui::TextureHandle>)>,
-    /// An error from the last viewer run, shown until the next choice.
-    pub error: Option<String>,
     /// Canvas rectangle of every control, by name (for the autotest).
-    pub widgets: Vec<(String, Rect)>,
+    widgets: Vec<(String, Rect)>,
     /// The smallest text size drawn (points at the 1080p reference).
-    pub min_text: f32,
+    min_text: f32,
     /// Whether a control was clicked since the window last played a click.
-    pub clicked: bool,
+    clicked: bool,
     /// Messages over the page (src/popup.rs), such as where a screenshot went.
-    pub popups: Popups,
-    /// The photosensitivity warning is up: at start, and again when a saved
-    /// setting changes the language, over the page until Continue.
-    pub pse: bool,
-    /// The chosen feature's knowledge graph is up, full screen (src/knowledge.rs).
-    pub knowledge: bool,
-    /// A narration package being downloaded and installed (narration.rs).
-    pub install: Option<crate::install::Install>,
+    popups: Popups,
+    music: Option<Volume>,
 }
 
 impl Home {
@@ -382,84 +367,27 @@ impl Home {
         let message = theme::apply(&saved.theme).err().map(|e| format!("{e:#}"));
         let mut home = Home {
             manifest_dir,
-            page: Page::Title,
-            applied: saved,
-            settings,
-            field: 0,
-            engine: 0,
-            feature: 0,
-            part: 0,
-            open: false,
+            model: HomeModel::new(settings),
             timelines: investigations::all().iter().map(|_| None).collect(),
-            edition: None,
-            icons: Vec::new(),
-            error: None,
-            widgets: Vec::new(),
-            min_text: f32::INFINITY,
-            clicked: false,
-            popups: Popups::default(),
-            pse: true,
-            knowledge: false,
-            install: None,
+            worker: None,
+            view: HomeView {
+                icons: Vec::new(),
+                widgets: Vec::new(),
+                min_text: f32::INFINITY,
+                clicked: false,
+                music: None,
+                popups: Popups::default(),
+            },
         };
-        if message.is_some() {
-            home.settings.message = message;
+        if let Some(error) = message {
+            home.send(HomeMsg::Message(error));
         }
         // Start on the investigation chosen on the command line.
         let current = investigation::current().path();
         if let Some(chosen) = investigations::find(&current) {
-            home.select(chosen);
+            home.send(HomeMsg::Select(chosen));
         }
         home
-    }
-
-    /// The chosen field.
-    fn field(&self) -> investigations::Field {
-        let fields = investigations::fields();
-        fields[self.field.min(fields.len() - 1)]
-    }
-
-    /// The chosen field's engines.
-    fn engines(&self) -> Vec<&'static investigation::Engine> {
-        investigations::engines(self.field())
-    }
-
-    /// The chosen engine's Feature column, in the chosen field: its investigations, a series in place of its parts
-    /// (where the first of them would be).
-    fn features(&self) -> Vec<Feature> {
-        let field = self.field();
-        let engines = self.engines();
-        let engine = engines[self.engine.min(engines.len() - 1)].id;
-        let mut features: Vec<Feature> = Vec::new();
-        for i in investigations::all()
-            .iter()
-            .copied()
-            .filter(|i| i.engine().id == engine && investigations::field_of(*i).is(field))
-        {
-            match i.package().and_then(crate::resources::part_of) {
-                Some((series, _)) => {
-                    if !features
-                        .iter()
-                        .any(|f| matches!(f, Feature::Series(s) if std::ptr::eq(*s, series)))
-                    {
-                        features.push(Feature::Series(series));
-                    }
-                }
-                None => features.push(Feature::One(i)),
-            }
-        }
-        features
-    }
-
-    fn selected(&self) -> &'static dyn Investigation {
-        let features = self.features();
-        match features[self.feature.min(features.len() - 1)] {
-            Feature::One(i) => i,
-            Feature::Series(series) => {
-                let parts = parts_of(series);
-                parts[self.part.min(parts.len() - 1)]
-            }
-        }
     }
 
     fn timeline_rows(&mut self, chosen: &'static dyn Investigation) -> Vec<TimelineRow> {
@@ -500,155 +428,10 @@ impl Home {
             .collect()
     }
 
-    /// Esc: tried settings are put back; the Config page discards its edits
-    /// and, like the fields page, returns to the title; the selection page
-    /// closes an open series, else returns to the fields. False on the title.
-    pub fn back(&mut self) -> bool {
-        // The full-screen knowledge graph closes first.
-        if self.knowledge {
-            self.knowledge = false;
-            return true;
-        }
-        match self.page {
-            Page::Title => false,
-            Page::Config if self.settings.trial.is_some() => {
-                self.restore_settings();
-                true
-            }
-            Page::Config => {
-                self.discard_settings();
-                true
-            }
-            Page::Fields | Page::Packages => {
-                self.page = Page::Title;
-                true
-            }
-            Page::Select if self.open => {
-                self.open = false;
-                true
-            }
-            Page::Select => {
-                self.page = Page::Fields;
-                true
-            }
-        }
-    }
-
-    /// The Config page, at `category`; the themes are read again.
-    fn open_config(&mut self, category: Category) {
-        self.page = Page::Config;
-        self.settings.category = category;
-        (self.settings.themes, self.settings.theme_errors) = theme::list();
-    }
-
-    /// Use `config` this session: its language, its theme, and the rest
-    /// (which the window and the viewer read from `applied`).
-    fn apply(&mut self, config: Config) {
-        // The warning again, in the language just chosen.
-        self.pse |= config.language != self.applied.language;
-        i18n::set(config.language);
-        crate::pseudocode::set_style(config.listing_style);
-        if config.theme != self.applied.theme
-            && let Err(e) = theme::apply(&config.theme)
-        {
-            self.settings.message = Some(format!("{e:#}"));
-        }
-        self.applied = config;
-    }
-
-    /// Write `config` to the settings file; the message says where, or why not.
-    fn save(&mut self, config: Config) {
-        self.settings.message = Some(match &self.settings.path {
-            Some(path) => match config.save(path) {
-                Ok(()) => {
-                    self.settings.saved = config;
-                    format!("{} {}", tr("home-saved_to"), path.display())
-                }
-                Err(e) => format!("{} {e:#}", tr("home-applied_but_not_saved")),
-            },
-            None => {
-                self.settings.saved = config;
-                tr("home-applied_for_session").to_string()
-            }
-        });
-    }
-
-    /// Save and Apply: the interface's and the audio's settings are applied
-    /// and written at once; changed render settings are tried until they
-    /// are kept or put back.
-    fn try_settings(&mut self, time: f32) {
-        let pending = self.settings.pending.clone();
-        self.settings.message = None;
-        self.apply(pending.with_render_of(&self.applied));
-        // A theme that did not load says so over where the file went.
-        let theme_error = self.settings.message.take();
-        let kept = pending.with_render_of(&self.settings.saved);
-        if kept != self.settings.saved {
-            self.save(kept);
-        }
-        if pending.differs_in(&self.applied, Category::Render) {
-            self.settings.trial = Some(Trial {
-                started: time,
-                before: self.applied.clone(),
-            });
-            self.apply(pending);
-        }
-        if theme_error.is_some() {
-            self.settings.message = theme_error;
-        }
-    }
-
-    /// The popup's Apply: keep the tried settings and write them to the file.
-    fn keep_settings(&mut self) {
-        if self.settings.trial.take().is_some() {
-            self.save(self.settings.pending.clone());
-        }
-    }
-
-    /// The popup's Restore, or the time running out: put the previous render settings back.
-    fn restore_settings(&mut self) {
-        if let Some(trial) = self.settings.trial.take() {
-            self.apply(trial.before);
-            self.settings.pending = self.settings.saved.clone();
-            self.settings.message = Some(tr("home-restored_the_previous_settings").to_string());
-        }
-    }
-
-    /// Discard: forget the edits and leave the page.
-    fn discard_settings(&mut self) {
-        self.settings.pending = self.settings.saved.clone();
-        self.settings.message = None;
-        self.settings.flash = None;
-        self.page = Page::Title;
-    }
-
-    /// The narration's volume as the viewer's dock left it: in use, and
-    /// written to the settings file (the Config page has no edits then).
-    /// The layout the viewer was left with (it wrote the file as each drag ended).
-    fn keep_layout(&mut self, layout: crate::config::ViewerLayout) {
-        self.applied.layout = layout;
-        self.settings.saved.layout = layout;
-        self.settings.pending.layout = layout;
-    }
-
-    fn keep_narration(&mut self, narration: Volume) {
-        if narration == self.applied.narration {
-            return;
-        }
-        self.applied.narration = narration;
-        self.settings.saved.narration = narration;
-        self.settings.pending.narration = narration;
-        if let Some(path) = &self.settings.path
-            && let Err(e) = self.settings.saved.save(path)
-        {
-            self.settings.message = Some(format!("{} {e:#}", tr("home-applied_but_not_saved")));
-        }
-    }
-
     /// The texture of the icon resource `key` (a PNG), loaded on first use; None if it cannot be read, which is
     /// logged once.
     fn icon(&mut self, ctx: &egui::Context, key: &'static str) -> Option<egui::TextureId> {
-        if let Some((_, texture)) = self.icons.iter().find(|(k, _)| *k == key) {
+        if let Some((_, texture)) = self.view.icons.iter().find(|(k, _)| *k == key) {
             return texture.as_ref().map(egui::TextureHandle::id);
         }
         let image = resources::find(key)
@@ -667,7 +450,70 @@ impl Home {
             }
         };
         let id = texture.as_ref().map(egui::TextureHandle::id);
-        self.icons.push((key, texture));
+        self.view.icons.push((key, texture));
         id
+    }
+}
+
+/// The desktop RPC controller sends this to Home when a viewer must open.
+pub(crate) struct AgentOpen {
+    pub source: Source,
+    pub investigation: &'static dyn Investigation,
+    pub demo: crate::shot::DemoId,
+}
+
+struct Navigate {
+    source: Source,
+    choice: Choice,
+    demo: Option<crate::shot::DemoId>,
+}
+
+enum HomeMsg {
+    GoTo(Page),
+    Back,
+    PickField(usize),
+    PickEngine(usize),
+    PickFeature(usize),
+    Select(&'static dyn Investigation),
+    CloseSeries,
+    Edition(usize),
+    Knowledge(bool),
+    Warning(bool),
+    Config(Option<f32>),
+    Themes(Vec<theme::Entry>, Vec<String>),
+    SetSetting(Category, Box<Config>),
+    Defaults,
+    ApplySettings(f32),
+    KeepTrial,
+    RevertTrial,
+    Saved(Box<Config>, String),
+    Message(String),
+    Install(Option<(String, crate::install::Status)>),
+    ConfirmInstall,
+    Click,
+    Choose(Choice),
+    Open(AgentOpen),
+    Returned(Volume, Box<crate::config::ViewerLayout>),
+    ViewerError(String),
+}
+
+enum HomeEffect {
+    ListThemes,
+    Interface(bool),
+    Save(Box<Config>),
+    WriteNarration,
+    Restored,
+    ConfirmInstall,
+    Click,
+    Music(Volume),
+    Navigate(Navigate),
+}
+
+impl HomeView {
+    fn take_click(&mut self) -> bool {
+        std::mem::take(&mut self.clicked)
+    }
+    fn widgets(&self) -> &[(String, Rect)] {
+        &self.widgets
     }
 }

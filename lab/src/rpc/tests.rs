@@ -372,7 +372,7 @@ fn a_waiting_answer_comes_on_a_later_poll() {
     assert!(hub.take_out().is_empty(), "nothing is ready yet");
     assert!(hub.busy());
     mock.ready.insert(9);
-    assert!(waits.take_navigation().is_some());
+    assert!(waits.home_message().is_some());
     waits.left_viewer(Some("test failure"));
     let mut host = Context::clock(None, &mut waits);
     hub.poll(&mut mock, &mut host, None);

@@ -1,15 +1,16 @@
 //! The desktop lab's remote control: while the setting is on (`Config::remote`, `home --remote`), the service
 //! listens and its calls run on the window the user watches. The homepage and the viewer poll it once per redraw
-//! (`poll_home`, `poll_viewer`), lending it what they show; a call that waits for the window (a frame drawn, a
+//! (`home_frame`, `poll_viewer`), lending it what they show; a call that waits for the window (a frame drawn, a
 //! scene loaded) is answered on a later poll. Each agent names itself (`hello`, src/rpc/agents.rs); the agent tag
 //! (src/remote/tag.rs) lists them while any is connected and lets the user disconnect one or all. Once none is
 //! connected, their caption and animations end.
 
 use super::{Event, Service};
+use crate::home::AgentOpen;
 use crate::rpc::Options;
 use crate::rpc::backend::{Lab, session_error};
+use crate::rpc::host::Context;
 use crate::rpc::host::HostKind;
-use crate::rpc::host::{Context, Navigate};
 use crate::rpc::hub::{ConnId, Hub};
 use crate::viewer::App;
 use crate::viewer::Controller;
@@ -125,9 +126,23 @@ pub fn disconnect(conn: Option<ConnId>) {
 }
 
 impl RemoteControl {
-    /// Runs the calls that came in on the homepage, where no viewer is open.
-    pub fn poll_home(&mut self) {
+    /// Run calls before drawing. Config can turn the service off during the draw,
+    /// and a local choice takes precedence over a simultaneous agent opening.
+    pub(crate) fn home_frame<T>(
+        &mut self,
+        enabled: bool,
+        draw: impl FnOnce() -> (bool, Option<T>),
+    ) -> (Option<T>, Option<AgentOpen>) {
+        self.set_enabled(enabled);
         self.poll(None);
+        let (enabled, local) = draw();
+        self.set_enabled(enabled);
+        // Consume even a superseded navigation so it cannot reopen after the local viewer exits.
+        let agent = self
+            .remote
+            .as_mut()
+            .and_then(|r| r.controller.state.choose_navigation(local.is_some()));
+        (local, agent)
     }
 
     /// Runs the calls that came in on the viewer `app`, before it draws its frame; the buffer it is to read the frame
@@ -234,16 +249,11 @@ impl RemoteControl {
         }
     }
 
-    /// Where an agent's `open` asked the homepage to go, once.
-    pub fn take_navigation(&mut self) -> Option<Navigate> {
-        self.remote.as_mut()?.controller.state.take_navigation()
-    }
-
     /// The viewer closed: the calls waiting for its frames wait for the next one's. When it `failed` to open, the
     /// `open`s waiting for it are refused with why.
-    pub fn left_viewer(&mut self, failed: Option<&str>) {
-        if let Some(remote) = self.remote.as_mut() {
-            remote.controller.state.left_viewer(failed);
-        }
+    pub(crate) fn left_viewer(&mut self, failed: Option<&str>) -> Option<AgentOpen> {
+        let state = &mut self.remote.as_mut()?.controller.state;
+        state.left_viewer(failed);
+        state.home_message()
     }
 }

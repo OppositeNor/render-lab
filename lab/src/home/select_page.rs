@@ -28,11 +28,14 @@ impl Home {
         ink: &ui::Ink,
         canvas: Vec2,
     ) -> Option<Choice> {
-        let chosen = self.selected();
+        let chosen = self.model.selected();
         // The chrome's strings follow the chosen feature.
         investigation::set(chosen);
         let painter = ink.painter;
-        let heading = tr_with("home-select_heading", args!(field = self.field().title()));
+        let heading = tr_with(
+            "home-select_heading",
+            args!(field = self.model.field().title()),
+        );
         self.page_header(ctx, ink, canvas, &heading);
         let top = 130.0;
         let bottom = canvas.y - 90.0;
@@ -45,7 +48,7 @@ impl Home {
         }
 
         // Engines.
-        let engines = self.engines();
+        let engines = self.model.engines();
         let mut new_engine = None;
         self.column_area(
             ctx,
@@ -56,7 +59,7 @@ impl Home {
         );
 
         // Features of the chosen engine, with the version each was read from.
-        let features = self.features();
+        let features = self.model.features();
         let mut new_feature = None;
         self.column_area(
             ctx,
@@ -69,8 +72,9 @@ impl Home {
         // The chosen feature: what it covers, how to open it, its chapters and demonstrations.
         let rows = self.timeline_rows(chosen);
         let edition = self
-            .edition
-            .unwrap_or_else(|| preferred_edition(&rows, self.applied.language))
+            .model
+            .edition()
+            .unwrap_or_else(|| preferred_edition(&rows, self.model.applied().language))
             .min(rows.len().saturating_sub(1));
         let mut picks = DetailPicks::default();
         self.column_area(
@@ -91,58 +95,24 @@ impl Home {
         );
 
         if let Some(e) = new_engine {
-            self.engine = e;
-            (self.feature, self.part, self.open) = (0, 0, false);
-            self.edition = None;
+            self.send(HomeMsg::PickEngine(e));
         }
         match new_feature {
-            Some(FeaturePick::Feature(f)) => {
-                // A feature chosen: a series opens, on its first part or on the part it was left on.
-                if f != self.feature {
-                    self.part = 0;
-                }
-                self.feature = f;
-                self.open = matches!(features[f], Feature::Series(_));
-                self.edition = None;
+            Some(FeaturePick::Feature(i)) => {
+                self.send(HomeMsg::PickFeature(i));
             }
-            Some(FeaturePick::Part(part)) => self.select(part),
-            Some(FeaturePick::Close) => self.open = false,
+            Some(FeaturePick::Part(part)) => {
+                self.send(HomeMsg::Select(part));
+            }
+            Some(FeaturePick::Close) => {
+                self.send(HomeMsg::CloseSeries);
+            }
             None => {}
         }
         if let Some(e) = picks.edition {
-            self.edition = Some(e);
+            self.send(HomeMsg::Edition(e));
         }
         picks.choice
-    }
-
-    /// Select `investigation` on the selection page (its field, engine, and feature; its series opened).
-    pub(super) fn select(&mut self, investigation: &'static dyn Investigation) {
-        let field = investigations::field_of(investigation);
-        self.field = investigations::fields()
-            .iter()
-            .position(|f| f.is(field))
-            .unwrap_or(0);
-        self.engine = self
-            .engines()
-            .iter()
-            .position(|e| e.id == investigation.engine().id)
-            .unwrap_or(0);
-        let path = investigation.path();
-        let features = self.features();
-        let (feature, part) = features
-            .iter()
-            .enumerate()
-            .find_map(|(n, f)| match f {
-                Feature::One(i) => (i.path() == path).then_some((n, 0)),
-                Feature::Series(s) => parts_of(s)
-                    .iter()
-                    .position(|p| p.path() == path)
-                    .map(|k| (n, k)),
-            })
-            .unwrap_or((0, 0));
-        (self.feature, self.part) = (feature, part);
-        self.open = matches!(features.get(feature), Some(Feature::Series(_)));
-        self.edition = None;
     }
 
     /// The engines, the chosen one's summary under it: the engine clicked.
@@ -151,16 +121,18 @@ impl Home {
         for (i, engine) in engines.iter().enumerate() {
             let r = ui.add(
                 egui::Button::selectable(
-                    i == self.engine,
+                    i == self.model.engine(),
                     RichText::new(engine.name).font(FontId::new(30.0, ui::bold())),
                 )
                 .min_size(vec2(ui.available_width(), 56.0)),
             );
-            self.widgets.push((format!("engine:{}", engine.id), r.rect));
+            self.view
+                .widgets
+                .push((format!("engine:{}", engine.id), r.rect));
             if r.clicked() {
                 new_engine = Some(i);
             }
-            if i == self.engine {
+            if i == self.model.engine() {
                 ui.add_space(4.0);
                 ui.add(
                     egui::Label::new(RichText::new(engine.summary).color(palette::text_dim()))
@@ -176,8 +148,8 @@ impl Home {
     /// from; or, while a series is open, its parts: what was clicked.
     fn features_column(&mut self, ui: &mut egui::Ui, features: &[Feature]) -> Option<FeaturePick> {
         // An open series lists its parts in place of the engine's features.
-        if self.open
-            && let Some(Feature::Series(series)) = features.get(self.feature)
+        if self.model.open()
+            && let Some(Feature::Series(series)) = features.get(self.model.feature())
         {
             return self.series_folder(ui, series);
         }
@@ -187,19 +159,19 @@ impl Home {
             let (title, widget, first) = match feature {
                 Feature::One(f) => (f.title().to_string(), format!("feature:{}", f.path()), *f),
                 Feature::Series(s) => (
-                    format!("{}  ›", s.title_in(self.applied.language.code())),
+                    format!("{}  ›", s.title_in(self.model.applied().language.code())),
                     format!("series:{}", s.key),
                     parts_of(s)[0],
                 ),
             };
             let r = ui.add(
                 egui::Button::selectable(
-                    i == self.feature,
+                    i == self.model.feature(),
                     RichText::new(title).font(FontId::new(30.0, ui::bold())),
                 )
                 .min_size(vec2(ui.available_width(), 56.0)),
             );
-            self.widgets.push((widget, r.rect));
+            self.view.widgets.push((widget, r.rect));
             if r.clicked() {
                 new_feature = Some(FeaturePick::Feature(i));
             }
@@ -222,7 +194,7 @@ impl Home {
         ui: &mut egui::Ui,
         series: &'static crate::packages::Series,
     ) -> Option<FeaturePick> {
-        let language = self.applied.language.code();
+        let language = self.model.applied().language.code();
         let mut picked = None;
         let close = ui
             .add(
@@ -236,7 +208,7 @@ impl Home {
                 .min_size(vec2(ui.available_width(), 56.0)),
             )
             .on_hover_text(series.summary_in(language));
-        self.widgets.push(("series-close".into(), close.rect));
+        self.view.widgets.push(("series-close".into(), close.rect));
         if close.clicked() {
             picked = Some(FeaturePick::Close);
         }
@@ -252,10 +224,11 @@ impl Home {
             let label = RichText::new(format!("{}  {}", k + 1, investigation.title()))
                 .font(FontId::new(30.0, ui::bold()));
             let r = ui.add(
-                egui::Button::selectable(k == self.part, label)
+                egui::Button::selectable(k == self.model.part(), label)
                     .min_size(vec2(ui.available_width(), 56.0)),
             );
-            self.widgets
+            self.view
+                .widgets
                 .push((format!("part:{}", investigation.path()), r.rect));
             if r.clicked() {
                 picked = Some(FeaturePick::Part(investigation));
@@ -278,7 +251,7 @@ impl Home {
         let mut picks = DetailPicks::default();
         self.detail_header(ui, chosen);
         ui.add_space(14.0);
-        let error = self.error.clone();
+        let error = self.model.error().map(str::to_owned);
         if let Some(e) = &error {
             ui.add(egui::Label::new(RichText::new(e).color(palette::HISTORY_REJECT)).wrap());
             ui.add_space(10.0);
@@ -329,7 +302,7 @@ impl Home {
     fn detail_header(&mut self, ui: &mut egui::Ui, chosen: &'static dyn Investigation) {
         // A part of a series (src/packages.rs, `Series`): its place in the story, whose parts the Feature column lists.
         if let Some((series, index)) = chosen.package().and_then(crate::resources::part_of) {
-            let language = self.applied.language.code();
+            let language = self.model.applied().language.code();
             let heading = tr_with(
                 "home-part_of",
                 args!(
@@ -387,7 +360,7 @@ impl Home {
                 WatchButton::Restart => (tr("home-restart_to_watch").to_string(), true),
             };
             let watch = glass_button(ui, button, &label, 26.0, enabled);
-            self.widgets.push(("watch".into(), watch.rect));
+            self.view.widgets.push(("watch".into(), watch.rect));
             match (watch.clicked(), offer, first) {
                 (true, WatchButton::Watch, Some(row)) => {
                     choice = Some(Choice::Watch {
@@ -411,7 +384,7 @@ impl Home {
                 26.0,
                 true,
             );
-            self.widgets.push(("explore".into(), explore.rect));
+            self.view.widgets.push(("explore".into(), explore.rect));
             if explore.clicked() {
                 choice = Some(Choice::Explore {
                     investigation: chosen,
@@ -429,7 +402,7 @@ impl Home {
                 ui.spacing_mut().item_spacing.x = 16.0;
                 for (feature, label) in row {
                     let pressed = glass_button(ui, button, label, 26.0, feature.available(chosen));
-                    self.widgets.push((feature.id().into(), pressed.rect));
+                    self.view.widgets.push((feature.id().into(), pressed.rect));
                     if pressed.clicked() {
                         choice = Some(Choice::Feature {
                             investigation: chosen,
@@ -471,9 +444,9 @@ impl Home {
                 let open = ui
                     .button(RichText::new(tr("home-knowledge_graph")).size(24.0))
                     .on_hover_text(tr("home-knowledge_graph_hint"));
-                self.widgets.push(("knowledge".into(), open.rect));
+                self.view.widgets.push(("knowledge".into(), open.rect));
                 if open.clicked() {
-                    self.knowledge = true;
+                    self.send(HomeMsg::Knowledge(true));
                 }
             });
             ui.add(
@@ -517,7 +490,8 @@ impl Home {
                     i == edition,
                     RichText::new(name).font(FontId::new(24.0, ui::bold())),
                 );
-                self.widgets
+                self.view
+                    .widgets
                     .push((format!("edition:{}", row.info.id), r.rect));
                 if r.clicked() {
                     picked = Some(i);
@@ -553,7 +527,9 @@ impl Home {
                             .frame(false)
                             .truncate(),
                     );
-                    self.widgets.push((format!("chapter:{number}"), r.rect));
+                    self.view
+                        .widgets
+                        .push((format!("chapter:{number}"), r.rect));
                     if r.clicked() {
                         choice = Some(Choice::Watch {
                             investigation: chosen,

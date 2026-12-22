@@ -128,7 +128,7 @@ impl Home {
         let width = (canvas.x - 2.0 * MARGIN).min(WIDTH);
         let top = 130.0;
         let height = canvas.y - top - 100.0;
-        let language = self.applied.language.code();
+        let language = self.model.applied().language.code();
         let mut choice = None;
         egui::Area::new(egui::Id::unique("home-packages"))
             .fixed_pos(pos2((canvas.x - width) / 2.0, top))
@@ -196,7 +196,8 @@ impl Home {
                 Entry::Refused(_, error) => error_line(ui, error),
             }
         });
-        self.widgets
+        self.view
+            .widgets
             .push((format!("package:{}", entry.name()), row.response.rect));
         choice
     }
@@ -273,7 +274,8 @@ impl Home {
                 let size = vec2(ink.measure(&label, 24.0, ui::bold()).x + 48.0, 46.0);
                 ui.add_space(16.0);
                 let button = glass_button(ui, size, &label, 24.0, enabled);
-                self.widgets
+                self.view
+                    .widgets
                     .push((format!("download:{}", package.name), button.rect));
                 match (button.clicked(), offer) {
                     (true, WatchButton::Download(url)) => self.start_install(&package.name, url),

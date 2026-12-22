@@ -155,7 +155,7 @@ impl Painter {
         input: PageInput,
         home: &mut Home,
         readback: Option<(&wgpu::Texture, &wgpu::Buffer)>,
-    ) -> Option<Choice> {
+    ) -> Option<Navigate> {
         let PageInput {
             ui_scale,
             events,

@@ -20,7 +20,7 @@ fn on_the_homepage_what_needs_a_viewer_is_not_open() {
         assert_eq!(error.code, code::APP_NOT_OPEN);
     }
     assert!(host.complete_open(0).is_none());
-    assert!(state.take_navigation().is_none());
+    assert!(state.home_message().is_none());
 }
 
 #[test]
@@ -108,7 +108,7 @@ fn an_open_left_behind_by_the_window_is_refused_but_navigation_still_waits() {
     assert_eq!(error.data.unwrap()["kind"], "moved-on");
     host.forget_open(first);
     assert!(host.complete_open(next).is_none());
-    assert!(state.take_navigation().is_some());
+    assert!(state.home_message().is_some());
     let error = Context::clock(None, &mut state)
         .complete_open(next)
         .unwrap()
@@ -120,7 +120,7 @@ fn an_open_left_behind_by_the_window_is_refused_but_navigation_still_waits() {
 fn a_failed_open_reports_the_load_error() {
     let mut state = Waits::default();
     let generation = request_open(&mut state);
-    state.take_navigation();
+    state.home_message();
     state.left_viewer(Some("test failure"));
     let error = Context::clock(None, &mut state)
         .complete_open(generation)
@@ -137,6 +137,28 @@ fn stepped_frames_have_to_be_requested() {
     let error = host.wait_frames(1, json!({})).err().unwrap();
     assert_eq!(error.code, code::APP_UNAVAILABLE);
     assert!(host.unavailable("reload").is_none());
+}
+
+#[test]
+fn a_local_viewer_failure_does_not_belong_to_the_displaced_request() {
+    let mut state = Waits::default();
+    let displaced = request_open(&mut state);
+    assert!(state.choose_navigation(true).is_none());
+    state.left_viewer(Some("local viewer failed"));
+    let error = Context::clock(None, &mut state)
+        .complete_open(displaced)
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(error.data.unwrap()["kind"], "moved-on");
+    assert!(!error.message.contains("local viewer failed"));
+    let next = request_open(&mut state);
+    assert!(state.choose_navigation(false).is_some());
+    state.left_viewer(Some("agent viewer failed"));
+    let error = Context::clock(None, &mut state)
+        .complete_open(next)
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(error.code, code::APP_LOAD_FAILED);
 }
 
 #[test]
