@@ -166,6 +166,17 @@ impl Waits {
         self.navigate.take()
     }
 
+    pub(crate) fn choose_navigation(&mut self, local: bool) -> Option<AgentOpen> {
+        let navigation = self.home_message()?;
+        if local {
+            // The local viewer owns its own load result. Finish the displaced request as moved on.
+            self.generation += 1;
+            self.wanted = None;
+            return None;
+        }
+        Some(navigation)
+    }
+
     /// The buffer the next redraw of `app` reads its frame back into, when a read waits for one.
     fn readback(&mut self, app: &Viewer) -> Option<&wgpu::Buffer> {
         if self.reads == 0 {
@@ -520,7 +531,7 @@ impl<'a> Context<'a> {
             return None;
         };
         if generation != state.generation {
-            return Some(Err(moved_on("a later `open` replaced it")));
+            return Some(Err(moved_on("another navigation took precedence")));
         }
         let wanted = state.wanted.as_ref()?;
         let answer = wanted.complete(app.as_deref(), state.navigate.is_some())?;

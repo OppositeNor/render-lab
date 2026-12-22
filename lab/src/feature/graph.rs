@@ -652,6 +652,7 @@ fn inspection_requires_an_edge_of_the_current_graph() {
     investigation::scoped(crate::values::tests::test_investigation(), || {
         assert_eq!(inspection_change(None), Some(Change::Inspect(None)));
         assert!(inspection_change(Some("overlay.unknown".into())).is_none());
+        assert!(inspection_change(Some("composite.frame".into())).is_none());
         assert!(inspection_change(Some("composite.hdr".into())).is_some());
     });
 }

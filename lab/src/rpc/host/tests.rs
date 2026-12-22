@@ -138,3 +138,60 @@ fn stepped_frames_have_to_be_requested() {
     assert_eq!(error.code, code::APP_UNAVAILABLE);
     assert!(host.unavailable("reload").is_none());
 }
+
+#[test]
+fn a_local_viewer_failure_does_not_belong_to_the_displaced_request() {
+    let mut state = Waits::default();
+    let displaced = request_open(&mut state);
+    assert!(state.choose_navigation(true).is_none());
+    state.left_viewer(Some("local viewer failed"));
+    let error = Context::clock(None, &mut state)
+        .complete_open(displaced)
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(error.data.unwrap()["kind"], "moved-on");
+    assert!(!error.message.contains("local viewer failed"));
+    let next = request_open(&mut state);
+    assert!(state.choose_navigation(false).is_some());
+    state.left_viewer(Some("agent viewer failed"));
+    let error = Context::clock(None, &mut state)
+        .complete_open(next)
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(error.code, code::APP_LOAD_FAILED);
+}
+
+#[test]
+fn waiting_clients_share_the_next_frame_until_the_last_read_finishes() {
+    crate::investigation::scoped(crate::values::tests::test_investigation(), || {
+        let mut app = Viewer::for_clock_test();
+        let mut state = Waits::default();
+        let asked = Asked::now(&app, state.viewer);
+        state.reads = 2;
+        let request = read("frame");
+        state.drawn = Some(Drawn {
+            rgba: vec![0; 4],
+            size: [1, 1],
+            frame: asked.frame,
+        });
+        for _ in 0..2 {
+            assert!(
+                Context::clock(Some(&mut app), &mut state)
+                    .complete_read(asked, &request)
+                    .is_none()
+            );
+        }
+        assert_eq!(state.reads, 2);
+        state.drawn.as_mut().unwrap().frame += 1;
+        for remaining in [1, 0] {
+            let result = Context::clock(Some(&mut app), &mut state)
+                .complete_read(asked, &request)
+                .unwrap()
+                .unwrap();
+            assert_eq!(result["frame"], asked.frame + 1);
+            assert_eq!(result["width"], 1);
+            assert_eq!(state.reads, remaining);
+            assert_eq!(state.drawn.is_some(), remaining != 0);
+        }
+    });
+}

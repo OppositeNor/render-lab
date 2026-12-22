@@ -485,7 +485,10 @@ pub(crate) fn draw_graph_panel(panel: &GraphPanel) -> Option<GraphPick> {
         .collect();
     // A panel without the pointer (a recording's, or the window's under the full-screen one) takes no input.
     let responses = if panel.interactive {
-        interact_rects(panel, "graph-grid", &rects)
+        interact_rects(panel, "graph-grid", &rects, |i| {
+            // The final frame can be read directly but has no per-pass inspector.
+            view.resources[cells[i].1].name != "frame"
+        })
     } else {
         Vec::new()
     };
@@ -833,7 +836,7 @@ pub(super) fn graph_header(panel: &GraphPanel, place: GraphPlace) -> (f32, Optio
                 button
             })
             .collect();
-        let responses = interact_rects(panel, ("graph-header", place as u8), &rects);
+        let responses = interact_rects(panel, ("graph-header", place as u8), &rects, |_| true);
         for ((label, active, action), (button, response)) in
             buttons.into_iter().zip(rects.iter().zip(&responses))
         {
@@ -903,6 +906,7 @@ fn interact_rects(
     panel: &GraphPanel,
     salt: impl std::hash::Hash + std::fmt::Debug,
     rects: &[Rect],
+    clickable: impl Fn(usize) -> bool,
 ) -> Vec<egui::Response> {
     let Some(bounds) = rects.iter().copied().reduce(|a, b| a.union(b)) else {
         return Vec::new();
@@ -920,7 +924,14 @@ fn interact_rects(
             rects
                 .iter()
                 .enumerate()
-                .map(|(i, r)| ui.interact(*r, ui.scope_id().with(i), egui::Sense::click()))
+                .map(|(i, r)| {
+                    let sense = if clickable(i) {
+                        egui::Sense::click()
+                    } else {
+                        egui::Sense::hover()
+                    };
+                    ui.interact(*r, ui.scope_id().with(i), sense)
+                })
                 .collect()
         });
     // Painted on a layer of the same order (the full-screen overlay), the panel stays under its places, even
