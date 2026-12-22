@@ -57,10 +57,10 @@ use winit::window::{Window, WindowId};
 mod control;
 mod effect;
 mod feature_context;
-pub use feature_context::ViewContext;
 #[cfg(test)]
-pub(crate) use model::NoScenes;
-pub(crate) use model::Scenes;
+pub(crate) use effect::NoScenes;
+pub(crate) use effect::Scenes;
+pub use feature_context::ViewContext;
 mod model;
 mod msg;
 mod runtime;

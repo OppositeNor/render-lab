@@ -4,7 +4,7 @@
 use super::*;
 use crate::camera::OrbitCamera;
 use crate::viewer::ViewerExit;
-use crate::viewer::effect::Effect;
+use crate::viewer::effect::{Effect, NoScenes};
 use crate::viewer::msg::{Change, Msg, Refusal, Source};
 
 mod clock;

@@ -9,7 +9,7 @@ use std::panic::AssertUnwindSafe;
 use std::time::{Duration, Instant};
 
 /// What runs the calls: the method table (`backend::Lab`), or a test's own.
-pub trait Dispatch {
+pub(crate) trait Dispatch {
     fn call(
         &mut self,
         host: &mut Context<'_>,
@@ -44,16 +44,16 @@ pub trait Dispatch {
 pub struct ConnId(pub u64);
 
 /// The connection of `render-lab rpc`'s stdin and stdout.
-pub const STDIO: ConnId = ConnId(0);
+pub(crate) const STDIO: ConnId = ConnId(0);
 
 /// A method's answer: now, or once what it waits for has happened.
-pub enum Reply {
+pub(crate) enum Reply {
     Now(Value),
     Later(Pending),
 }
 
 /// What an answer waits for.
-pub enum Pending {
+pub(crate) enum Pending {
     /// A clock-driven viewer must still show the same demonstration when it presents these frames.
     Frames {
         asked: Asked,
@@ -79,7 +79,7 @@ struct Waiting {
 
 /// The queue, the waiting answers, the connections, and the lines to write.
 #[derive(Default)]
-pub struct Hub {
+pub(crate) struct Hub {
     queue: VecDeque<(ConnId, Call)>,
     waiting: Vec<Waiting>,
     connections: BTreeSet<ConnId>,
@@ -169,6 +169,7 @@ impl Hub {
     }
 
     /// The connections open now.
+    #[cfg(test)]
     pub fn connections(&self) -> usize {
         self.connections.len()
     }
@@ -179,6 +180,7 @@ impl Hub {
     }
 
     /// Whether calls are queued or answers wait (a live host polls again soon).
+    #[cfg(test)]
     pub fn busy(&self) -> bool {
         !self.queue.is_empty() || !self.waiting.is_empty()
     }
@@ -354,7 +356,7 @@ fn forget(pending: &Pending, dispatch: &mut dyn Dispatch, host: &mut Context<'_>
 }
 
 /// A panic payload as text.
-pub fn panic_message(panic: &(dyn std::any::Any + Send)) -> String {
+pub(crate) fn panic_message(panic: &(dyn std::any::Any + Send)) -> String {
     panic
         .downcast_ref::<String>()
         .cloned()

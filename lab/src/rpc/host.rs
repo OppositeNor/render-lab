@@ -32,7 +32,7 @@ impl HostKind {
 }
 
 /// What `open` asks for.
-pub struct OpenRequest {
+pub(crate) struct OpenRequest {
     pub investigation: &'static dyn Investigation,
     pub demo: Option<String>,
     pub width: u32,
@@ -44,7 +44,7 @@ pub struct OpenRequest {
 
 /// What `read` reads.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Target {
+pub(crate) enum Target {
     /// The whole frame.
     Frame,
     /// The scene area.
@@ -88,7 +88,7 @@ impl Target {
 
 /// A `read` call: the target as given, what it names, and how to encode the image.
 #[derive(Clone, Debug)]
-pub struct ReadRequest {
+pub(crate) struct ReadRequest {
     pub name: String,
     pub target: Target,
     pub format: Format,
@@ -112,7 +112,7 @@ struct Wanted {
 /// A `read`, `step`, or `wait` counts frames from one demonstration. Replacing the viewer
 /// or switching demonstrations makes the answer `moved-on`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Asked {
+pub(crate) struct Asked {
     frame: u64,
     instance: u64,
     viewer: u64,
@@ -151,7 +151,7 @@ struct Drawn {
 /// The controller keeps the current navigation and a shared readback for all clients. Each call's
 /// frame and demonstration are stored with the waiting answer in the hub.
 #[derive(Default)]
-pub struct Waits {
+pub(crate) struct Waits {
     viewer: u64,
     generation: u64,
     wanted: Option<Wanted>,
@@ -301,7 +301,7 @@ fn crop(app: &Viewer, drawn: &Drawn, target: &Target) -> Result<Image, SessionEr
 }
 
 /// What a poll can drive. The homepage borrows only the controller's waits.
-pub enum Context<'a> {
+pub(crate) enum Context<'a> {
     Stepped(&'a mut Runtime),
     Clock {
         app: Option<&'a mut Viewer>,
@@ -635,7 +635,7 @@ impl Wanted {
 }
 
 /// What `open` answers.
-pub fn open_json(info: &OpenInfo) -> Value {
+pub(crate) fn open_json(info: &OpenInfo) -> Value {
     json!({
         "investigation": {"package": info.package, "path": info.path, "title": info.title, "engine": info.engine},
         "demo": {"key": info.demo, "title": info.demo_title},
@@ -649,7 +649,11 @@ pub fn open_json(info: &OpenInfo) -> Value {
 }
 
 /// What `read` answers for `image`, read when the host's frame count was `frame`.
-pub fn read_json(request: &ReadRequest, image: &Image, frame: u64) -> Result<Value, RpcError> {
+pub(crate) fn read_json(
+    request: &ReadRequest,
+    image: &Image,
+    frame: u64,
+) -> Result<Value, RpcError> {
     let (data, size) = image::encode(&image.rgba, image.size, request.format, request.max_side)
         .map_err(|e| {
             RpcError::app(
@@ -674,7 +678,7 @@ pub fn read_json(request: &ReadRequest, image: &Image, frame: u64) -> Result<Val
 }
 
 /// What `reload` answers.
-pub fn reload_json(report: ReloadReport) -> Value {
+pub(crate) fn reload_json(report: ReloadReport) -> Value {
     let cooked = report.cooked.map(|report| {
         json!({
             "produced": report.produced,

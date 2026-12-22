@@ -1,7 +1,23 @@
 //! What a change asks of the world beyond the model (src/viewer/model/update.rs returns it; the viewer runs it):
 //! the narration's player, the clock's notices, the settings file, and leaving, which `update` itself never touches.
 
-/// A piece of I/O a change asks for, run in order once `update` returns, before the features' follow-ups.
+use crate::shot::{DemoId, ShotState};
+
+/// Scene defaults are a synchronous effect. The next edit may depend on the scene's values.
+pub(crate) trait Scenes {
+    fn default_state(&mut self, demo: DemoId) -> ShotState;
+}
+
+/// No scene loaded (no GPU, or still loading): a demonstration's defaults are its own.
+pub(crate) struct NoScenes;
+
+impl Scenes for NoScenes {
+    fn default_state(&mut self, demo: DemoId) -> ShotState {
+        ShotState::for_demo(demo)
+    }
+}
+
+/// A piece of I/O a change asks for, run in order once `update` returns.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Effect {
     /// Start the narration at timeline frame `frame`, at `speed`, and anchor the timeline's clock there (later by

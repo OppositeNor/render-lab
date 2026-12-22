@@ -1,6 +1,12 @@
 //! The runtime sends each change through the model, then runs its effects.
 use crate::viewer::*;
 
+impl Scenes for Renderer {
+    fn default_state(&mut self, demo: DemoId) -> ShotState {
+        Renderer::default_state(self, demo)
+    }
+}
+
 impl Viewer {
     pub(crate) fn send(&mut self, msg: Msg) -> Result<msg::Outcome, Refusal> {
         let timeline_now = self.anchored_frame(Instant::now());
@@ -23,9 +29,9 @@ impl Viewer {
             ready: renderer.is_some(),
             features,
         };
-        let scenes: &mut dyn model::Scenes = match renderer.as_mut() {
+        let scenes: &mut dyn Scenes = match renderer.as_mut() {
             Some(r) => r,
-            None => &mut model::NoScenes,
+            None => &mut effect::NoScenes,
         };
         let selects = matches!(msg.change, Change::Select(_));
         let source = msg.source.clone();
