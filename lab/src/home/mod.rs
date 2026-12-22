@@ -76,7 +76,6 @@ mod app;
 mod autotest;
 mod config_page;
 mod fields_page;
-mod headless;
 mod narration;
 mod packages_page;
 mod pages;
@@ -109,7 +108,7 @@ pub struct HomeOptions {
     pub config_path: Option<PathBuf>,
     /// `--remote`: remote control on or off this run, over the settings' `remote`.
     pub remote: Option<bool>,
-    /// `--window`: in a window, or headless (src/home/headless.rs).
+    /// `--window`: in a window, or headless (src/home/app.rs).
     pub window: crate::window::WindowMode,
 }
 

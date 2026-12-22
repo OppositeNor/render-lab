@@ -6,7 +6,7 @@
 //! With `--listen` it also serves agents on the remote endpoint (`crate::remote`), one hub (`hub`) feeding the one
 //! session; the desktop lab serves the same methods on its own window (a live `host`).
 //!
-//! The protocol lives here; the viewer session it drives is `crate::viewer::session`. No new crate is needed:
+//! The protocol lives here; the viewer it drives is `crate::viewer::Runtime`. No new crate is needed:
 //! JSON is `serde_json`, PNGs the `png` crate the lab already uses, and base64 a function of its own.
 //!
 //! The interface is generic: methods take package, investigation, demo, and value names as strings and read
@@ -27,7 +27,7 @@ mod server;
 mod tests;
 
 use backend::Lab;
-use host::{HostKind, headless::Headless};
+use host::HostKind;
 
 /// How `render-lab rpc` starts.
 pub struct Options {
@@ -45,7 +45,7 @@ pub fn run(options: Options) -> anyhow::Result<()> {
         std::io::stdin(),
         std::io::stdout(),
         lab,
-        Headless::new(),
+        &mut crate::viewer::Runtime::default(),
         |sink| {
             if !options.listen {
                 return Ok(None);

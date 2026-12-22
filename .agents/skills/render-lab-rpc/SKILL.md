@@ -166,8 +166,9 @@ A refused call changes nothing (`tools/rpc_properties.py` checks this).
 ## 6. Changing the interface
 
 The methods live in `lab/src/rpc/methods.rs` (the table, `describe`, the errors) and `lab/src/rpc/methods/`
-(`session.rs`, `demo.rs`, `jobs.rs`). The hub is `lab/src/rpc/hub.rs`, the hosts are `lab/src/rpc/host/headless.rs`
-and `lab/src/rpc/host/live.rs`, and the transport is `lab/src/rpc/server.rs` and `lab/src/remote/`.
+(`session.rs`, `demo.rs`, `jobs.rs`). The hub is `lab/src/rpc/hub.rs` and `lab/src/rpc/host.rs` borrows the
+viewer runtime for a poll. The controller in `lab/src/viewer/control/rpc.rs` holds the hub, dispatch and pending
+frame waits. The transports live in `lab/src/rpc/server.rs` and `lab/src/remote/`.
 - **Contract:** each method's schema is a public contract. `describe` must accept exactly what the handler accepts,
   because `tools/rpc_properties.py` sends what the schema refuses and expects `-32602`.
 - **A new refusal:** a new code goes into `lab/src/rpc/protocol.rs`; every new kind (a new code's, or another kind

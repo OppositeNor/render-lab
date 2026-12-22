@@ -65,39 +65,8 @@ pub(super) fn offscreen_app(
     demo: Option<&str>,
 ) -> Result<(App, Gpu, [u32; 2])> {
     let gpu = Gpu::new(gpu::instance(None), None)?;
-    let (app, size) = load_app(gpu.clone(), options, demo)?;
+    let (app, size) = view::offscreen::Offscreen::load(gpu.clone(), options, demo)?;
     Ok((app, gpu, size))
-}
-
-/// The viewer without a window, on `demo` (its key) or the first demonstration, on `gpu` (the RPC session
-/// keeps one device; a snapshot makes its own): its scene loaded, the clocks ready. The caller settles it.
-pub(super) fn load_app(
-    gpu: Gpu,
-    options: ViewerOptions,
-    demo: Option<&str>,
-) -> Result<(App, [u32; 2])> {
-    let size = [options.width.max(64), options.height.max(64)];
-    let mut app = App::new(ViewerOptions {
-        audio: None,
-        ..options
-    })?;
-    app.apply_scripted(Change::CancelIntro);
-    app.clock.set_fixed_dt(Some(1.0 / 60.0));
-    if let Some(key) = demo {
-        let demo = *investigation::current()
-            .demos()
-            .iter()
-            .find(|d| d.key() == key)
-            .ok_or_else(|| anyhow::anyhow!("no demonstration `{key}`"))?;
-        let _ = app.send(Msg::new(Source::Script, Change::SetDemo(demo)));
-    }
-    let scene = investigation::current().demo_scene(app.model.shot().demo);
-    let mut renderer = Loading::start(investigation::current(), gpu, scene, size).wait()?;
-    renderer.ui_scale = app.options.ui_scale;
-    app.renderer = Some(renderer);
-    // The scene is loaded: the clocks start now, as the windowed viewer's do.
-    app.clock.reset_tick(std::time::Instant::now());
-    Ok((app, size))
 }
 
 /// The viewer offscreen on a feature's tab (src/feature/), as its homepage button opens it, at a snapshot page
@@ -663,11 +632,11 @@ pub fn snapshot_page(
         // The page's values go in as the dock would set them once the viewer has settled, and settle again, so
         // the page is the same still the RPC session draws after `values.set` and `step`.
         let map: serde_json::Map<String, serde_json::Value> = values.iter().cloned().collect();
-        let resolved = super::session::resolve_values(&map).map_err(|e| anyhow::anyhow!("{e}"))?;
+        let resolved = super::query::resolve_values(&map).map_err(|e| anyhow::anyhow!("{e}"))?;
         // A playing timeline refuses them, as it refuses `values.set`: the page fails with that error.
         let set = Msg::new(Source::Script, Change::SetValues(resolved));
         if let Err(Refusal::Playing { what }) = app.send(set) {
-            anyhow::bail!("{}", super::session::SessionError::Playing { what });
+            anyhow::bail!("{}", super::query::SessionError::Playing { what });
         }
         settle(&mut app, &buffer, SETTLE_FRAMES)?;
     }

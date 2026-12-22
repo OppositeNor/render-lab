@@ -9,7 +9,7 @@ use crate::rpc::backend::{refusal_error, session_error};
 use crate::rpc::hub::{Pending, Reply};
 use crate::rpc::protocol::{RpcError, code};
 use crate::shot::PanelMode;
-use crate::viewer::session::{self as viewer_session, SessionError};
+use crate::viewer::query::{self, SessionError};
 use crate::viewer::{Change, Edit, Msg, refuse_while_playing};
 use serde_json::{Map, Value, json};
 use std::time::{Duration, Instant};
@@ -107,7 +107,7 @@ pub(super) fn values_animate_handler(
     };
     let (seconds, easing, wait) = timing(map)?;
     let investigation = investigation_id(cx)?;
-    let resolved = viewer_session::resolve_values(values).map_err(session_error)?;
+    let resolved = query::resolve_values(values).map_err(session_error)?;
     if resolved.is_empty() {
         return Err(RpcError::invalid_params(
             "`values` must name at least one value",
@@ -180,8 +180,7 @@ pub(super) fn camera_animate_handler(
         refuse_while_playing(app.model(), Edit::MainCamera).map_err(refusal_error)?;
     }
     let instance = app.demo_instance();
-    let (to_main, to_free) =
-        viewer_session::camera_targets(app, main, free).map_err(session_error)?;
+    let (to_main, to_free) = query::camera_targets(app, main, free).map_err(session_error)?;
     let moved = app.take_moved();
     // Each camera starts from what the window shows, and is let go if the user moves it before the first step.
     let shown_free = app.free_camera_shown();

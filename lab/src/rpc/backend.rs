@@ -4,13 +4,13 @@
 use super::Options;
 use super::agents::Agents;
 use super::animate::Animations;
-use super::host::Host;
+use super::host::Context;
 use super::hub::{ConnId, Dispatch, Reply};
 use super::jobs::Jobs;
 use super::methods::{self, Ctx};
 use super::protocol::{RpcError, code};
 use crate::investigation::Investigation;
-use crate::viewer::session::SessionError;
+use crate::viewer::query::SessionError;
 use serde_json::{Value, json};
 
 pub struct Lab {
@@ -38,7 +38,7 @@ impl Lab {
     /// the host cannot run is `unavailable`.
     pub fn call(
         &mut self,
-        host: &mut dyn Host,
+        host: &mut Context<'_>,
         conn: ConnId,
         method: &str,
         params: Option<&Value>,
@@ -119,7 +119,7 @@ impl Lab {
 
     /// The `--package` value a job uses: its parameter, or the host's open investigation's (`<package>:<path>`
     /// when the package holds several), or `--package`.
-    pub fn package_arg(&self, host: &dyn Host, given: Option<&str>) -> Option<String> {
+    pub fn package_arg(&self, host: &Context<'_>, given: Option<&str>) -> Option<String> {
         if let Some(given) = given {
             return Some(given.to_string());
         }
@@ -133,7 +133,7 @@ impl Lab {
 impl Dispatch for Lab {
     fn call(
         &mut self,
-        host: &mut dyn Host,
+        host: &mut Context<'_>,
         conn: ConnId,
         method: &str,
         params: Option<&Value>,
@@ -164,7 +164,7 @@ impl Dispatch for Lab {
         self.animations.forget(token);
     }
 
-    fn tick(&mut self, host: &mut dyn Host) {
+    fn tick(&mut self, host: &mut Context<'_>) {
         // An animation moves only the viewer of the investigation it was started on.
         let Some(investigation) = host.investigation().filter(|_| !self.animations.is_empty())
         else {

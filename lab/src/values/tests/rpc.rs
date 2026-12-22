@@ -14,16 +14,14 @@ fn a_map_with_one_refused_value_resolves_none_of_its_keys() {
         ] {
             let named = refused.to_string();
             assert!(
-                crate::viewer::session::resolve_values(&values(refused)).is_err(),
+                crate::viewer::query::resolve_values(&values(refused)).is_err(),
                 "{named}"
             );
         }
         // The good key alone resolves.
         assert_eq!(
-            crate::viewer::session::resolve_values(&values(
-                serde_json::json!({"probe.count": 4.0})
-            ))
-            .unwrap(),
+            crate::viewer::query::resolve_values(&values(serde_json::json!({"probe.count": 4.0})))
+                .unwrap(),
             vec![("probe.count".to_string(), 4.0)]
         );
     })

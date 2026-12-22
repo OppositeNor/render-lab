@@ -1,10 +1,7 @@
-//! The hub between the transports and the hosts: calls arrive from any connection (stdin's, or the remote
-//! endpoint's) into one queue, run in order on whichever host owns the session (the headless one, or the desktop
-//! lab the user watches), and their answers go back to the connection that asked. An answer may wait for the
-//! host (`Reply::Later`): the frames a live window draws, a read of its next frame, a scene loading; the hub keeps
-//! it and asks the host on each poll whether it is ready.
+//! The hub runs calls in order and returns each answer to the connection that asked. A call that waits
+//! for navigation, frames or pixels stays in the queue of waiting answers until the runtime delivers them.
 
-use super::host::Host;
+use super::host::{Asked, Context, ReadRequest};
 use super::protocol::{self, Call, RpcError};
 use serde_json::Value;
 use std::collections::{BTreeSet, VecDeque};
@@ -15,7 +12,7 @@ use std::time::{Duration, Instant};
 pub trait Dispatch {
     fn call(
         &mut self,
-        host: &mut dyn Host,
+        host: &mut Context<'_>,
         conn: ConnId,
         method: &str,
         params: Option<&Value>,
@@ -37,7 +34,7 @@ pub trait Dispatch {
     /// The call waiting for `token` is gone.
     fn forget(&mut self, _token: u64) {}
     /// Moves what runs on its own (animations) before the calls of a poll.
-    fn tick(&mut self, _host: &mut dyn Host) {}
+    fn tick(&mut self, _host: &mut Context<'_>) {}
     /// The session ends: stop any job.
     fn shutdown(&mut self) {}
 }
@@ -57,12 +54,18 @@ pub enum Reply {
 
 /// What an answer waits for.
 pub enum Pending {
-    /// The host's frame count to reach `until`; the answer is `result` with `frame` set to the count.
-    Frames { until: u64, result: Value },
+    /// A clock-driven viewer must still show the same demonstration when it presents these frames.
+    Frames {
+        asked: Asked,
+        frames: u64,
+        result: Value,
+    },
+    /// The next frame read back from that demonstration.
+    Read { asked: Asked, request: ReadRequest },
+    /// Only the newest navigation can succeed.
+    Open { generation: u64 },
     /// The clock to reach `until`; the answer is `result`.
     Seconds { until: Instant, result: Value },
-    /// The host's own work, which it names by `token` (a read of the next frame, a scene loading).
-    Host { token: u64 },
     /// The dispatcher's own work, which it names by `token` (an animation ending).
     Dispatch { token: u64 },
 }
@@ -103,7 +106,7 @@ impl Hub {
     }
 
     /// A client left: its queued calls and waiting answers are dropped; nothing it started is cancelled.
-    pub fn close(&mut self, conn: ConnId, dispatch: &mut dyn Dispatch, host: &mut dyn Host) {
+    pub fn close(&mut self, conn: ConnId, dispatch: &mut dyn Dispatch, host: &mut Context<'_>) {
         let was_open = self.connections.remove(&conn);
         // Closing a connection twice (a disconnect, then its reader's `Closed`) changes nothing.
         if !was_open && self.is_closed(conn) {
@@ -126,7 +129,7 @@ impl Hub {
 
     /// A connection's last event (its reader's `Closed`): it is closed if it is still open, and then forgotten, as
     /// no event of its own comes after this one.
-    pub fn ended(&mut self, conn: ConnId, dispatch: &mut dyn Dispatch, host: &mut dyn Host) {
+    pub fn ended(&mut self, conn: ConnId, dispatch: &mut dyn Dispatch, host: &mut Context<'_>) {
         self.close(conn, dispatch, host);
         self.closed.remove(&conn);
     }
@@ -137,7 +140,7 @@ impl Hub {
         &mut self,
         cutoff: ConnId,
         dispatch: &mut dyn Dispatch,
-        host: &mut dyn Host,
+        host: &mut Context<'_>,
     ) {
         for conn in self.ids() {
             if conn != STDIO && conn < cutoff {
@@ -216,7 +219,7 @@ impl Hub {
     pub fn poll(
         &mut self,
         dispatch: &mut dyn Dispatch,
-        host: &mut dyn Host,
+        host: &mut Context<'_>,
         budget: Option<Duration>,
     ) {
         dispatch.tick(host);
@@ -258,22 +261,20 @@ impl Hub {
     }
 
     /// Answers every waiting call whose condition holds.
-    pub fn complete(&mut self, dispatch: &mut dyn Dispatch, host: &mut dyn Host) {
+    pub fn complete(&mut self, dispatch: &mut dyn Dispatch, host: &mut Context<'_>) {
         let mut still = Vec::new();
         for waiting in std::mem::take(&mut self.waiting) {
             let done = match &waiting.pending {
-                Pending::Frames { until, result } => {
-                    let frame = host.frame_count();
-                    (frame >= *until).then(|| {
-                        let mut result = result.clone();
-                        result["frame"] = Value::from(frame);
-                        Ok(result)
-                    })
-                }
+                Pending::Frames {
+                    asked,
+                    frames,
+                    result,
+                } => host.complete_step(*asked, *frames, result),
+                Pending::Read { asked, request } => host.complete_read(*asked, request),
+                Pending::Open { generation } => host.complete_open(*generation),
                 Pending::Seconds { until, result } => {
                     (Instant::now() >= *until).then(|| Ok(result.clone()))
                 }
-                Pending::Host { token } => host.complete(*token),
                 Pending::Dispatch { token } => dispatch.complete(*token),
             };
             match done {
@@ -287,7 +288,13 @@ impl Hub {
     }
 
     /// Runs one call, answering it now or keeping it until it is ready; a panic is an internal error.
-    fn run(&mut self, dispatch: &mut dyn Dispatch, host: &mut dyn Host, conn: ConnId, call: Call) {
+    fn run(
+        &mut self,
+        dispatch: &mut dyn Dispatch,
+        host: &mut Context<'_>,
+        conn: ConnId,
+        call: Call,
+    ) {
         let outcome = std::panic::catch_unwind(AssertUnwindSafe(|| {
             dispatch.call(host, conn, &call.method, call.params.as_ref())
         }));
@@ -327,7 +334,7 @@ impl Hub {
         &mut self,
         error: &RpcError,
         dispatch: &mut dyn Dispatch,
-        host: &mut dyn Host,
+        host: &mut Context<'_>,
     ) {
         for waiting in std::mem::take(&mut self.waiting) {
             forget(&waiting.pending, dispatch, host);
@@ -337,9 +344,10 @@ impl Hub {
 }
 
 /// Tells whoever names `pending`'s work that no call waits for it any more.
-fn forget(pending: &Pending, dispatch: &mut dyn Dispatch, host: &mut dyn Host) {
+fn forget(pending: &Pending, dispatch: &mut dyn Dispatch, host: &mut Context<'_>) {
     match pending {
-        Pending::Host { token } => host.forget(*token),
+        Pending::Open { generation } => host.forget_open(*generation),
+        Pending::Read { .. } => host.finish_read(),
         Pending::Dispatch { token } => dispatch.forget(*token),
         Pending::Frames { .. } | Pending::Seconds { .. } => {}
     }
