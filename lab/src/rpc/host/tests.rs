@@ -20,7 +20,7 @@ fn on_the_homepage_what_needs_a_viewer_is_not_open() {
         assert_eq!(error.code, code::APP_NOT_OPEN);
     }
     assert!(host.complete_open(0).is_none());
-    assert!(state.take_navigation().is_none());
+    assert!(state.home_message().is_none());
 }
 
 #[test]
@@ -108,7 +108,7 @@ fn an_open_left_behind_by_the_window_is_refused_but_navigation_still_waits() {
     assert_eq!(error.data.unwrap()["kind"], "moved-on");
     host.forget_open(first);
     assert!(host.complete_open(next).is_none());
-    assert!(state.take_navigation().is_some());
+    assert!(state.home_message().is_some());
     let error = Context::clock(None, &mut state)
         .complete_open(next)
         .unwrap()
@@ -120,7 +120,7 @@ fn an_open_left_behind_by_the_window_is_refused_but_navigation_still_waits() {
 fn a_failed_open_reports_the_load_error() {
     let mut state = Waits::default();
     let generation = request_open(&mut state);
-    state.take_navigation();
+    state.home_message();
     state.left_viewer(Some("test failure"));
     let error = Context::clock(None, &mut state)
         .complete_open(generation)

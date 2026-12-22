@@ -5,6 +5,7 @@ use super::backend::session_error;
 use super::hub::{Pending, Reply};
 use super::image::{self, Format};
 use super::protocol::{RpcError, code};
+use crate::home::AgentOpen;
 use crate::investigation::Investigation;
 use crate::shot::DemoId;
 use crate::viewer::App;
@@ -94,13 +95,6 @@ pub struct ReadRequest {
     pub max_side: Option<u32>,
 }
 
-/// Where the homepage's loop is to go next: a demonstration of an investigation, opened by an agent.
-#[derive(Clone, Copy)]
-pub struct Navigate {
-    pub investigation: &'static dyn Investigation,
-    pub demo: DemoId,
-}
-
 /// How many frames a loaded viewer may show another demonstration than an `open` asked for before the `open` is
 /// refused: the user went elsewhere.
 const MOVED_ON_AFTER: u64 = 30;
@@ -161,14 +155,14 @@ pub struct Waits {
     viewer: u64,
     generation: u64,
     wanted: Option<Wanted>,
-    navigate: Option<Navigate>,
+    navigate: Option<AgentOpen>,
     reads: usize,
     buffer: Option<(wgpu::Buffer, [u32; 2])>,
     drawn: Option<Drawn>,
 }
 
 impl Waits {
-    pub fn take_navigation(&mut self) -> Option<Navigate> {
+    pub(crate) fn home_message(&mut self) -> Option<AgentOpen> {
         self.navigate.take()
     }
 
@@ -410,7 +404,8 @@ impl<'a> Context<'a> {
                 if let Some(app) = app {
                     app.leave();
                 }
-                state.navigate = Some(Navigate {
+                state.navigate = Some(AgentOpen {
+                    source: request.source,
                     investigation,
                     demo,
                 });

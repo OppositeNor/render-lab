@@ -66,20 +66,22 @@ impl Offscreen {
     pub(super) fn frame(&mut self, home: &mut Home, events: Vec<egui::Event>) -> Option<Choice> {
         self.frames += 1;
         let time = self.time();
-        self.painter.paint(
-            &mut self.backdrop,
-            PageTarget {
-                view: &self.view,
-                size: self.size,
-            },
-            PageInput {
-                ui_scale: self.ui_scale,
-                events,
-                time,
-            },
-            home,
-            None,
-        )
+        self.painter
+            .paint(
+                &mut self.backdrop,
+                PageTarget {
+                    view: &self.view,
+                    size: self.size,
+                },
+                PageInput {
+                    ui_scale: self.ui_scale,
+                    events,
+                    time,
+                },
+                home,
+                None,
+            )
+            .map(|to| to.choice)
     }
 
     pub(super) fn capture(&mut self, home: &mut Home) -> Vec<u8> {
@@ -106,7 +108,7 @@ impl Offscreen {
     /// Press and release the primary button on a control; None if the page
     /// has no such control, else what the click chose.
     pub(super) fn click(&mut self, home: &mut Home, name: &str) -> Option<Option<Choice>> {
-        let at = home.widgets.iter().find(|w| w.0 == name)?.1.center();
+        let at = home.view.widgets().iter().find(|w| w.0 == name)?.1.center();
         let press = |pressed| egui::Event::PointerButton {
             pos: at,
             button: egui::PointerButton::Primary,
@@ -114,13 +116,13 @@ impl Offscreen {
             modifiers: Default::default(),
         };
         self.frame(home, vec![egui::Event::PointerMoved(at)]);
-        self.hovers_heard += std::mem::take(&mut home.clicked) as usize;
+        self.hovers_heard += home.view.take_click() as usize;
         self.frame(home, vec![press(true)]);
         let choice = self.frame(home, vec![press(false)]);
         // One more pass, so the page shows (and lists the controls of) what was selected.
         self.frame(home, vec![egui::Event::PointerGone]);
         self.clicks += 1;
-        self.heard += std::mem::take(&mut home.clicked) as usize;
+        self.heard += home.view.take_click() as usize;
         Some(choice)
     }
 }
@@ -147,13 +149,14 @@ fn snapshot_page(
     png: &Path,
 ) -> Result<()> {
     let mut home = Home::new(options.manifest_dir.clone(), options.config_path.clone());
-    home.page = page;
-    home.pse = pse;
+    home.send(HomeMsg::GoTo(page));
+    home.send(HomeMsg::Warning(pse));
     if trial {
-        home.page = Page::Config;
-        home.settings.category = Category::Render;
-        home.settings.pending.fullscreen = true;
-        home.try_settings(0.0);
+        home.send(HomeMsg::GoTo(Page::Config));
+        let mut pending = home.model.settings().pending.clone();
+        pending.fullscreen = true;
+        home.send(HomeMsg::SetSetting(Category::Render, Box::new(pending)));
+        home.send(HomeMsg::ApplySettings(0.0));
     }
     let mut offscreen = Offscreen::new(options, true)?;
     // egui sizes the areas on the first pass.
@@ -165,7 +168,7 @@ fn snapshot_page(
         png.display(),
         offscreen.size[0],
         offscreen.size[1],
-        home.min_text
+        home.view.min_text
     );
     Ok(())
 }
@@ -174,9 +177,9 @@ fn snapshot_page(
 /// screen over it (`home --snapshot … --page select-knowledge`).
 pub fn snapshot_knowledge(options: &HomeOptions, png: &Path) -> Result<()> {
     let mut home = Home::new(options.manifest_dir.clone(), options.config_path.clone());
-    home.page = Page::Select;
-    home.pse = false;
-    home.knowledge = true;
+    home.send(HomeMsg::GoTo(Page::Select));
+    home.send(HomeMsg::Warning(false));
+    home.send(HomeMsg::Knowledge(true));
     let mut offscreen = Offscreen::new(options, true)?;
     offscreen.frame(&mut home, Vec::new());
     let rgba = offscreen.capture(&mut home);
@@ -186,7 +189,7 @@ pub fn snapshot_knowledge(options: &HomeOptions, png: &Path) -> Result<()> {
         png.display(),
         offscreen.size[0],
         offscreen.size[1],
-        home.min_text
+        home.view.min_text
     );
     Ok(())
 }
@@ -196,9 +199,10 @@ pub fn snapshot_knowledge(options: &HomeOptions, png: &Path) -> Result<()> {
 /// is confirmed and installed (`select-download-install`: a real download into the packages folder).
 pub fn snapshot_download(options: &HomeOptions, install: bool, png: &Path) -> Result<()> {
     let mut home = Home::new(options.manifest_dir.clone(), options.config_path.clone());
-    home.page = Page::Select;
-    home.pse = false;
+    home.send(HomeMsg::GoTo(Page::Select));
+    home.send(HomeMsg::Warning(false));
     let package = home
+        .model
         .selected()
         .package()
         .ok_or_else(|| anyhow::anyhow!("the investigation has no package"))?;
@@ -210,16 +214,16 @@ pub fn snapshot_download(options: &HomeOptions, install: bool, png: &Path) -> Re
     home.start_install(package, url);
     let mut offscreen = Offscreen::new(options, true)?;
     offscreen.frame(&mut home, Vec::new());
-    if install && let Some(i) = home.install.as_mut() {
-        i.download.start();
+    if install {
+        home.send(HomeMsg::ConfirmInstall);
     }
     // Installing: frames until it is installed or fails (whose popup the page shows), at most ten minutes.
     let started = std::time::Instant::now();
     while install
         && home
-            .install
-            .as_ref()
-            .is_some_and(|i| i.status() != crate::install::Status::Installed)
+            .model
+            .install()
+            .is_some_and(|(_, status)| *status != crate::install::Status::Installed)
     {
         if started.elapsed().as_secs() > 600 {
             anyhow::bail!("the download took more than ten minutes");
@@ -235,7 +239,7 @@ pub fn snapshot_download(options: &HomeOptions, install: bool, png: &Path) -> Re
         png.display(),
         offscreen.size[0],
         offscreen.size[1],
-        home.min_text
+        home.view.min_text
     );
     Ok(())
 }
@@ -287,7 +291,7 @@ pub fn snapshot_timeline_at(
     let current = investigation::current();
     let rows = home.timeline_rows(current);
     let row = rows
-        .get(preferred_edition(&rows, home.applied.language))
+        .get(preferred_edition(&rows, home.model.applied().language))
         .with_context(|| format!("{} has no timeline", current.path()))?;
     let choice = Choice::Watch {
         investigation: current,
@@ -382,7 +386,7 @@ pub fn snapshot_viewer_page(
     let choice = if timeline {
         let rows = home.timeline_rows(current);
         let row = rows
-            .get(preferred_edition(&rows, home.applied.language))
+            .get(preferred_edition(&rows, home.model.applied().language))
             .with_context(|| format!("{} has no timeline", current.path()))?;
         Choice::Watch {
             investigation: current,

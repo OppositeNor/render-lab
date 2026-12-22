@@ -34,16 +34,16 @@ impl Home {
     /// The narration download of `package`, as a button: Download when it is missing and published (on a release
     /// binary), its progress or Restart while it is installed, else Watch (no download to offer).
     pub(super) fn download_button(&self, package: &'static str) -> WatchButton {
-        if let Some(install) = self.install.as_ref() {
+        if let Some((current, status)) = self.model.install() {
             // One download at a time: another investigation's leaves this one's button disabled.
-            if install.package != package {
+            if current != package {
                 return WatchButton::Busy(tr("home-download_narration").into());
             }
-            return match install.status() {
+            return match status {
                 Status::Installed => WatchButton::Restart,
                 Status::Downloading(bytes) => WatchButton::Busy(tr_with(
                     "home-downloading",
-                    args!(megabytes = format!("{:.0}", bytes as f64 / 1e6)),
+                    args!(megabytes = format!("{:.0}", *bytes as f64 / 1e6)),
                 )),
                 Status::Unpacking => WatchButton::Busy(tr("home-unpacking").into()),
                 _ => WatchButton::Busy(tr("home-download_narration").into()),
@@ -59,8 +59,14 @@ impl Home {
     /// Asks to download `package`'s narration package from `url`: the confirmation shows next.
     pub(super) fn start_install(&mut self, package: &str, url: &str) {
         match Install::new(package, url, &resources::packages_dir()) {
-            Ok(install) => self.install = Some(install),
-            Err(e) => self.popups.push(
+            Ok(install) => {
+                self.send(HomeMsg::Install(Some((
+                    install.package.clone(),
+                    install.status(),
+                ))));
+                self.worker = Some(install);
+            }
+            Err(e) => self.view.popups.push(
                 Popup::new(tr("home-download_failed"), format!("{e:#}"))
                     .button(tr("popup-close"), popup::Action::Close),
             ),
@@ -69,21 +75,31 @@ impl Home {
 
     /// Each frame: the installation moved on, its confirmation drawn while it waits, and a failure shown.
     pub(super) fn draw_install(&mut self, ctx: &egui::Context, canvas: Vec2) {
-        let Some(install) = self.install.as_mut() else {
+        let Some(install) = self.worker.as_mut() else {
             return;
         };
         install.poll(&resources::packages_dir());
         install.download.draw_confirmation(ctx, canvas);
-        match install.status() {
-            Status::Cancelled => self.install = None,
+        let state = (install.package.clone(), install.status());
+        if self.model.install() == Some(&state) {
+            return;
+        }
+        match state.1 {
+            Status::Cancelled => {
+                self.worker = None;
+                self.send(HomeMsg::Install(None));
+            }
             Status::Failed(e) => {
-                self.install = None;
-                self.popups.push(
+                self.worker = None;
+                self.send(HomeMsg::Install(None));
+                self.view.popups.push(
                     Popup::new(tr("home-download_failed"), e)
                         .button(tr("popup-close"), popup::Action::Close),
                 );
             }
-            _ => {}
+            _ => {
+                self.send(HomeMsg::Install(Some(state)));
+            }
         }
     }
 }

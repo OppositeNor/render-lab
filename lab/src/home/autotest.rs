@@ -79,14 +79,14 @@ impl Autotest<'_> {
 
     /// Esc, then a pass, so the page lists the controls of where it went: whether Esc went anywhere.
     fn esc(&mut self) -> bool {
-        let went = self.home.back();
+        let went = self.home.send(HomeMsg::Back).is_none();
         self.offscreen.frame(&mut self.home, Vec::new());
         went
     }
 
     /// Whether the page has the control `name`.
     fn has(&self, name: &str) -> bool {
-        self.home.widgets.iter().any(|w| w.0 == name)
+        self.home.view.widgets().iter().any(|w| w.0 == name)
     }
 
     /// The settings file as written (render settings are tried, then kept or put back; only Apply writes them).
@@ -99,7 +99,8 @@ impl Autotest<'_> {
     /// The colours of the theme `id` the Config page offers.
     fn colors(&self, id: &str) -> Option<palette::Theme> {
         self.home
-            .settings
+            .model
+            .settings()
             .themes
             .iter()
             .find(|t| t.id == id)
@@ -116,7 +117,7 @@ impl Autotest<'_> {
         // The photosensitivity warning first, over the title, until Continue.
         self.check(
             "the photosensitivity warning is up at start, in the configured language",
-            self.home.pse
+            self.home.model.pse()
                 && self.has("pse:continue")
                 && tr("home-pse_title") == "Photosensitivity warning",
             tr("home-pse_title").to_string(),
@@ -130,17 +131,21 @@ impl Autotest<'_> {
         self.click("pse:continue");
         self.check(
             "Continue closes the warning",
-            !self.home.pse && !self.has("pse:continue"),
+            !self.home.model.pse() && !self.has("pse:continue"),
             String::new(),
         );
         self.click("config");
         self.check(
             "the title's Config opens the Config page at the Interface tab",
-            self.home.page == Page::Config
-                && self.home.settings.category == Category::Interface
+            self.home.model.page() == Page::Config
+                && self.home.model.settings().category == Category::Interface
                 && self.has("option:language:zh-CN")
                 && !self.has("option:fullscreen"),
-            format!("{:?}, {:?}", self.home.page, self.home.settings.category),
+            format!(
+                "{:?}, {:?}",
+                self.home.model.page(),
+                self.home.model.settings().category
+            ),
         );
         self.check(
             "with nothing changed, the first button is Return, and no option is marked",
@@ -151,23 +156,24 @@ impl Autotest<'_> {
         self.click("option:remote");
         self.check(
             "unticking Remote Control marks it with its Restore, without changing the lab yet",
-            !self.home.settings.pending.remote
-                && self.home.applied.remote
+            !self.home.model.settings().pending.remote
+                && self.home.model.applied().remote
                 && self.has("restore:remote"),
-            format!("pending {:?}", self.home.settings.pending),
+            format!("pending {:?}", self.home.model.settings().pending),
         );
         self.click("restore:remote");
         self.check(
             "its Restore puts the default (on) back",
-            self.home.settings.pending.remote && self.has("return") && !self.has("save"),
-            format!("pending {:?}", self.home.settings.pending),
+            self.home.model.settings().pending.remote && self.has("return") && !self.has("save"),
+            format!("pending {:?}", self.home.model.settings().pending),
         );
         self.click("category:interface");
         self.click("category:render");
         self.check(
             "the Render tab shows Full Screen",
-            self.home.settings.category == Category::Render && self.has("option:fullscreen"),
-            format!("{:?}", self.home.settings.category),
+            self.home.model.settings().category == Category::Render
+                && self.has("option:fullscreen"),
+            format!("{:?}", self.home.model.settings().category),
         );
         self.click("option:fullscreen");
         self.check(
@@ -177,36 +183,39 @@ impl Autotest<'_> {
         );
         self.check(
             "ticking Full Screen changes nothing until it is applied",
-            self.home.settings.pending.fullscreen
-                && !self.home.applied.fullscreen
+            self.home.model.settings().pending.fullscreen
+                && !self.home.model.applied().fullscreen
                 && self.stored().is_none(),
             format!(
                 "pending {:?}, fullscreen {}",
-                self.home.settings.pending, self.home.applied.fullscreen
+                self.home.model.settings().pending,
+                self.home.model.applied().fullscreen
             ),
         );
         self.click("save");
-        let trying = self.home.settings.trial.is_some() && self.home.applied.fullscreen;
+        let trying =
+            self.home.model.settings().trial.is_some() && self.home.model.applied().fullscreen;
         self.check(
             "Save and Apply tries a render setting without writing it",
             trying && self.stored().is_none(),
             format!(
                 "trial {}, fullscreen {}, file {:?}",
-                self.home.settings.trial.is_some(),
-                self.home.applied.fullscreen,
+                self.home.model.settings().trial.is_some(),
+                self.home.model.applied().fullscreen,
                 self.stored()
             ),
         );
         self.click("trial:restore");
         self.check(
             "the popup's Restore puts the previous settings back",
-            self.home.settings.trial.is_none()
-                && !self.home.applied.fullscreen
-                && !self.home.settings.pending.fullscreen
+            self.home.model.settings().trial.is_none()
+                && !self.home.model.applied().fullscreen
+                && !self.home.model.settings().pending.fullscreen
                 && self.stored().is_none(),
             format!(
                 "fullscreen {}, pending {:?}",
-                self.home.applied.fullscreen, self.home.settings.pending
+                self.home.model.applied().fullscreen,
+                self.home.model.settings().pending
             ),
         );
     }
@@ -219,12 +228,12 @@ impl Autotest<'_> {
         self.offscreen.frame(&mut self.home, Vec::new());
         self.check(
             "after ten seconds without Apply, the previous settings come back",
-            self.home.settings.trial.is_none()
-                && !self.home.applied.fullscreen
+            self.home.model.settings().trial.is_none()
+                && !self.home.model.applied().fullscreen
                 && self.stored().is_none(),
             format!(
                 "fullscreen {}, file {:?}",
-                self.home.applied.fullscreen,
+                self.home.model.applied().fullscreen,
                 self.stored()
             ),
         );
@@ -233,7 +242,7 @@ impl Autotest<'_> {
         self.click("trial:apply");
         self.check(
             "the popup's Apply keeps the settings and writes the file",
-            self.home.applied.fullscreen
+            self.home.model.applied().fullscreen
                 && self.stored()
                     == Some(Config {
                         fullscreen: true,
@@ -241,7 +250,7 @@ impl Autotest<'_> {
                     }),
             format!(
                 "fullscreen {}, file {:?}",
-                self.home.applied.fullscreen,
+                self.home.model.applied().fullscreen,
                 self.stored()
             ),
         );
@@ -253,8 +262,8 @@ impl Autotest<'_> {
         self.click("restore:fullscreen");
         self.check(
             "an option's Restore shows its default without applying it",
-            !self.home.settings.pending.fullscreen
-                && self.home.applied.fullscreen
+            !self.home.model.settings().pending.fullscreen
+                && self.home.model.applied().fullscreen
                 && self.has("save")
                 && !self.has("restore:fullscreen")
                 && self.stored()
@@ -264,15 +273,16 @@ impl Autotest<'_> {
                     }),
             format!(
                 "pending {:?}, fullscreen {}",
-                self.home.settings.pending, self.home.applied.fullscreen
+                self.home.model.settings().pending,
+                self.home.model.applied().fullscreen
             ),
         );
         self.click("option:fullscreen");
         self.click("defaults");
         self.check(
             "Restore Defaults shows the defaults without applying them",
-            self.home.settings.pending == Config::default()
-                && self.home.applied.fullscreen
+            self.home.model.settings().pending == Config::default()
+                && self.home.model.applied().fullscreen
                 && self.stored()
                     == Some(Config {
                         fullscreen: true,
@@ -280,24 +290,27 @@ impl Autotest<'_> {
                     }),
             format!(
                 "pending {:?}, fullscreen {}",
-                self.home.settings.pending, self.home.applied.fullscreen
+                self.home.model.settings().pending,
+                self.home.model.applied().fullscreen
             ),
         );
         self.click("discard");
         self.check(
             "Discard drops the edits and returns to the title",
-            self.home.page == Page::Title && self.home.settings.pending == self.home.settings.saved,
+            self.home.model.page() == Page::Title
+                && self.home.model.settings().pending == self.home.model.settings().saved,
             format!(
                 "{:?}, pending {:?}",
-                self.home.page, self.home.settings.pending
+                self.home.model.page(),
+                self.home.model.settings().pending
             ),
         );
         self.click("config");
         self.click("return");
         self.check(
             "Return goes back to the title",
-            self.home.page == Page::Title,
-            format!("{:?}", self.home.page),
+            self.home.model.page() == Page::Title,
+            format!("{:?}", self.home.model.page()),
         );
     }
 
@@ -307,27 +320,27 @@ impl Autotest<'_> {
         self.click("language");
         self.check(
             "the title's globe opens the Config page with the Language option outlined",
-            self.home.page == Page::Config
-                && self.home.settings.flash.is_some()
+            self.home.model.page() == Page::Config
+                && self.home.model.settings().flash.is_some()
                 && self.has("option:language:zh-CN"),
-            format!("{:?}", self.home.page),
+            format!("{:?}", self.home.model.page()),
         );
         self.click("option:language:zh-CN");
         self.check(
             "picking a language changes nothing until it is saved",
-            self.home.settings.pending.language == self.zh_cn
+            self.home.model.settings().pending.language == self.zh_cn
                 && i18n::current() == Locale::EN
                 && self.has("restore:language"),
             format!(
                 "pending {:?}, text {:?}",
-                self.home.settings.pending.language,
+                self.home.model.settings().pending.language,
                 i18n::current()
             ),
         );
         self.click("save");
         self.check(
             "a saved language applies and is written at once, without the popup",
-            self.home.settings.trial.is_none()
+            self.home.model.settings().trial.is_none()
                 && i18n::current() == self.zh_cn
                 && tr("home-config") != "Config"
                 && self
@@ -342,7 +355,7 @@ impl Autotest<'_> {
         );
         self.check(
             "a new language shows the photosensitivity warning again, in that language",
-            self.home.pse
+            self.home.model.pse()
                 && self.has("pse:continue")
                 && tr("home-pse_title") != "Photosensitivity warning",
             tr("home-pse_title").to_string(),
@@ -377,7 +390,8 @@ impl Autotest<'_> {
         // The theme: offered from the themes beside the binary, the default first in use.
         let ids: Vec<String> = self
             .home
-            .settings
+            .model
+            .settings()
             .themes
             .iter()
             .map(|t| t.id.clone())
@@ -401,23 +415,23 @@ impl Autotest<'_> {
         self.click("save");
         self.check(
             "a saved theme applies and is written at once, while a render change beside it is tried",
-            self.home.settings.trial.is_some()
+            self.home.model.settings().trial.is_some()
                 && self.colors(&other) == Some(palette::theme())
                 && self.stored().is_some_and(|c| c.theme == other && c.fullscreen),
             format!(
                 "trial {}, file {:?}",
-                self.home.settings.trial.is_some(),
+                self.home.model.settings().trial.is_some(),
                 self.stored()
             ),
         );
         self.click("trial:restore");
         self.check(
             "Restore puts back the render setting and keeps the theme",
-            self.home.applied.fullscreen
-                && self.home.applied.theme == other
+            self.home.model.applied().fullscreen
+                && self.home.model.applied().theme == other
                 && self.colors(&other) == Some(palette::theme())
-                && self.home.settings.pending == self.home.settings.saved,
-            format!("applied {:?}", self.home.applied),
+                && self.home.model.settings().pending == self.home.model.settings().saved,
+            format!("applied {:?}", self.home.model.applied()),
         );
     }
 
@@ -428,14 +442,16 @@ impl Autotest<'_> {
         self.click("mute:music");
         self.check(
             "the music's mute button mutes it, and keeps its level",
-            self.home.settings.pending.music.muted
-                && self.home.settings.pending.music.percent == Config::default().music.percent
+            self.home.model.settings().pending.music.muted
+                && self.home.model.settings().pending.music.percent
+                    == Config::default().music.percent
                 && self.has("restore:music"),
-            format!("{:?}", self.home.settings.pending.music),
+            format!("{:?}", self.home.model.settings().pending.music),
         );
         let rail = self
             .home
-            .widgets
+            .view
+            .widgets()
             .iter()
             .find(|w| w.0 == "option:narration")
             .map(|w| w.1);
@@ -454,9 +470,9 @@ impl Autotest<'_> {
             self.offscreen.frame(&mut self.home, vec![press(false)]);
             self.offscreen
                 .frame(&mut self.home, vec![egui::Event::PointerGone]);
-            self.home.clicked = false;
+            self.home.view.take_click();
         }
-        let narration = self.home.settings.pending.narration;
+        let narration = self.home.model.settings().pending.narration;
         self.check(
             "a click on the narration's slider sets its level",
             rail.is_some() && narration.percent < 60 && !narration.muted,
@@ -465,22 +481,25 @@ impl Autotest<'_> {
         self.click("save");
         self.check(
             "saved volumes are in use and written at once, without the popup",
-            self.home.settings.trial.is_none()
-                && self.home.applied.music.muted
-                && self.home.applied.narration == narration
+            self.home.model.settings().trial.is_none()
+                && self.home.model.applied().music.muted
+                && self.home.model.applied().narration == narration
                 && self
                     .stored()
                     .is_some_and(|c| c.music.muted && c.narration == narration),
             format!(
                 "music {:?}, file {:?}",
-                self.home.applied.music,
+                self.home.model.applied().music,
                 self.stored()
             ),
         );
-        self.home.keep_narration(Volume::new(80));
+        self.home.send(HomeMsg::Returned(
+            Volume::new(80),
+            Box::new(self.home.model.applied().layout),
+        ));
         self.check(
             "the narration's volume as the viewer leaves it is kept and written",
-            self.home.applied.narration == Volume::new(80)
+            self.home.model.applied().narration == Volume::new(80)
                 && self
                     .stored()
                     .is_some_and(|c| c.narration == Volume::new(80) && c.language == self.zh_cn),
@@ -492,13 +511,13 @@ impl Autotest<'_> {
         self.click("trial:apply");
         self.check(
             "back in English, the photosensitivity warning shows again, in English",
-            self.home.pse && tr("home-pse_title") == "Photosensitivity warning",
+            self.home.model.pse() && tr("home-pse_title") == "Photosensitivity warning",
             tr("home-pse_title").to_string(),
         );
         self.click("pse:continue");
         self.check(
             "Restore Defaults, applied, puts English, the default theme, and the default volumes back",
-            self.home.applied == Config::default()
+            *self.home.model.applied() == Config::default()
                 && i18n::current() == Locale::EN
                 && self.colors(theme::DEFAULT) == Some(palette::theme())
                 && self.stored() == Some(Config::default()),
@@ -522,26 +541,27 @@ impl Autotest<'_> {
         let field = investigations::field_of(current);
         self.check(
             "the command line's investigation is preselected in its field",
-            self.home.field().is(field) && self.home.selected().path() == current.path(),
+            self.home.model.field().is(field)
+                && self.home.model.selected().path() == current.path(),
             format!(
                 "{} in {}",
-                self.home.selected().path(),
-                self.home.field().id()
+                self.home.model.selected().path(),
+                self.home.model.field().id()
             ),
         );
         self.packages();
         let play = self.click("play");
         self.check(
             "the title's Play opens the fields page",
-            play.is_some_and(|c| c.is_none()) && self.home.page == Page::Fields,
-            format!("{:?}", self.home.page),
+            play.is_some_and(|c| c.is_none()) && self.home.model.page() == Page::Fields,
+            format!("{:?}", self.home.model.page()),
         );
     }
 
     /// The title's Packages: the page lists every package, mounted, waiting, or refused; Back and Esc return to the
     /// title.
     fn packages(&mut self) {
-        let opened = self.click("packages").is_some() && self.home.page == Page::Packages;
+        let opened = self.click("packages").is_some() && self.home.model.page() == Page::Packages;
         let names: Vec<&str> = resources::packages()
             .iter()
             .chain(resources::waiting().iter().map(|(p, _)| p))
@@ -558,16 +578,17 @@ impl Autotest<'_> {
             opened && missing.is_empty(),
             format!(
                 "{:?}, {} packages, not listed: {missing:?}",
-                self.home.page,
+                self.home.model.page(),
                 names.len()
             ),
         );
-        let back = self.click("back").is_some() && self.home.page == Page::Title;
-        let esc = self.click("packages").is_some() && self.esc() && self.home.page == Page::Title;
+        let back = self.click("back").is_some() && self.home.model.page() == Page::Title;
+        let esc =
+            self.click("packages").is_some() && self.esc() && self.home.model.page() == Page::Title;
         self.check(
             "the Packages page's Back and Esc return to the title",
             back && esc,
-            format!("{:?}", self.home.page),
+            format!("{:?}", self.home.model.page()),
         );
     }
 
@@ -586,8 +607,8 @@ impl Autotest<'_> {
         );
         for field in &fields {
             let opened = self.click(&format!("field:{}", field.id())).is_some()
-                && self.home.page == Page::Select
-                && self.home.field().is(*field);
+                && self.home.model.page() == Page::Select
+                && self.home.model.field().is(*field);
             // Its engines, and only its, are listed.
             let engines = investigations::engines(*field);
             let shown = engines
@@ -595,7 +616,8 @@ impl Autotest<'_> {
                 .all(|e| self.has(&format!("engine:{}", e.id)))
                 && self
                     .home
-                    .widgets
+                    .view
+                    .widgets()
                     .iter()
                     .filter(|w| w.0.starts_with("engine:"))
                     .count()
@@ -609,32 +631,32 @@ impl Autotest<'_> {
                 engines.iter().map(|e| e.id).collect::<Vec<_>>().join(", "),
             );
             // Back closes an open series first (the command line's investigation may be a part), then leaves.
-            let open = self.home.open;
+            let open = self.home.model.open();
             let mut back = self.click("back").is_some();
             if open {
-                back &= self.home.page == Page::Select && !self.home.open;
+                back &= self.home.model.page() == Page::Select && !self.home.model.open();
                 back &= self.click("back").is_some();
             }
             self.check(
                 &format!("{}: Back returns to the fields", field.id()),
-                back && self.home.page == Page::Fields,
-                format!("{:?}, a series open: {open}", self.home.page),
+                back && self.home.model.page() == Page::Fields,
+                format!("{:?}, a series open: {open}", self.home.model.page()),
             );
         }
         // Esc goes back the same way: the selection page to the fields, the fields to the title.
         self.click(&format!("field:{}", ids[0]));
-        let to_fields = self.esc() && self.home.page == Page::Fields;
-        let to_title = self.esc() && self.home.page == Page::Title;
+        let to_fields = self.esc() && self.home.model.page() == Page::Fields;
+        let to_title = self.esc() && self.home.model.page() == Page::Title;
         self.check(
             "Esc returns from the selection page to the fields, then to the title",
             to_fields && to_title,
-            format!("{:?}", self.home.page),
+            format!("{:?}", self.home.model.page()),
         );
         let back = self.click("play").is_some() && self.click("back").is_some();
         self.check(
             "the fields page's Back returns to the title",
-            back && self.home.page == Page::Title,
-            format!("{:?}", self.home.page),
+            back && self.home.model.page() == Page::Title,
+            format!("{:?}", self.home.model.page()),
         );
         self.click("play");
     }
@@ -647,18 +669,18 @@ impl Autotest<'_> {
         }
         // Back closes an open series first, then returns to the fields.
         let mut back = self.click("back").is_some();
-        if self.home.page == Page::Select {
+        if self.home.model.page() == Page::Select {
             back &= self.click("back").is_some();
         }
         self.check(
             "Back returns to the fields",
-            back && self.home.page == Page::Fields,
-            format!("{:?}", self.home.page),
+            back && self.home.model.page() == Page::Fields,
+            format!("{:?}", self.home.model.page()),
         );
         self.check(
             "text is at least 24 pt at 1080p",
-            self.home.min_text >= ui::MIN_TEXT_PT,
-            format!("{:.1} pt", self.home.min_text),
+            self.home.view.min_text >= ui::MIN_TEXT_PT,
+            format!("{:.1} pt", self.home.view.min_text),
         );
         self.check(
             "every click on a control plays the click sound, and hovering plays none",
@@ -673,12 +695,12 @@ impl Autotest<'_> {
     /// The selection page of `i`'s field, from wherever the homepage is.
     fn open_field_of(&mut self, i: &'static dyn Investigation) {
         let field = investigations::field_of(i);
-        if self.home.page == Page::Select && self.home.field().is(field) {
+        if self.home.model.page() == Page::Select && self.home.model.field().is(field) {
             return;
         }
         // Back to the fields page (closing a series on the way), then into the folder.
         for _ in 0..3 {
-            if self.home.page == Page::Fields {
+            if self.home.model.page() == Page::Fields {
                 break;
             }
             self.click("back");
@@ -700,7 +722,7 @@ impl Autotest<'_> {
         if series.is_some() {
             selected &= self.click(&format!("part:{}", i.path())).is_some();
         }
-        let selected = selected && self.home.selected().path() == i.path();
+        let selected = selected && self.home.model.selected().path() == i.path();
         self.check(
             &format!("{} can be selected", i.path()),
             selected,
@@ -782,7 +804,8 @@ impl Autotest<'_> {
                 .collect();
             let listed = parts.iter().all(|p| {
                 self.home
-                    .widgets
+                    .view
+                    .widgets()
                     .iter()
                     .any(|w| w.0 == format!("part:{}", p.path()))
             });
@@ -804,11 +827,11 @@ impl Autotest<'_> {
             // Picking another part selects its investigation; then back to this one.
             if let Some(other) = parts.iter().find(|p| p.path() != i.path()) {
                 let picked = self.click(&format!("part:{}", other.path())).is_some()
-                    && self.home.selected().path() == other.path();
+                    && self.home.model.selected().path() == other.path();
                 self.check(
                     &format!("{}: picking part {} selects it", i.path(), other.path()),
                     picked,
-                    self.home.selected().path(),
+                    self.home.model.selected().path(),
                 );
                 self.click(&format!("part:{}", i.path()));
             }
@@ -818,7 +841,8 @@ impl Autotest<'_> {
                 && !self.has(&format!("part:{}", i.path()));
             let reopened = self.click(&format!("series:{}", series.key)).is_some()
                 && self.has(&format!("part:{}", i.path()));
-            let escaped = self.esc() && self.home.page == Page::Select && !self.home.open;
+            let escaped =
+                self.esc() && self.home.model.page() == Page::Select && !self.home.model.open();
             self.check(
                 &format!(
                     "{}: its series folder closes and opens again, and Esc closes it",

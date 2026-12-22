@@ -2,6 +2,7 @@
 //! back from.
 
 use super::*;
+use std::ops::ControlFlow as Transition;
 
 pub(super) struct Surface {
     pub(super) window: Arc<Window>,
@@ -25,15 +26,12 @@ pub(super) struct HomeApp<'a> {
     pub(super) shown_fullscreen: bool,
     /// F11: save the next presented frame (`readback::screenshot`).
     pub(super) screenshot: bool,
-    pub(super) choice: Option<Choice>,
-    /// The demonstration the choice opens on (an agent's `open`, src/remote/live.rs); None: the first.
-    pub(super) demo: Option<crate::shot::DemoId>,
+    navigate: Option<Navigate>,
     pub(super) error: Option<anyhow::Error>,
     /// The sound of a control being clicked.
     pub(super) click: &'a mut Option<AudioPlayer>,
     /// The music, and the volume it plays at now; it follows `Home::applied`.
     pub(super) music: &'a mut Option<AudioPlayer>,
-    pub(super) heard_music: Volume,
 }
 
 impl HomeApp<'_> {
@@ -44,7 +42,7 @@ impl HomeApp<'_> {
         let attributes = Window::default_attributes()
             .with_title("Render Lab")
             .with_inner_size(self.size)
-            .with_fullscreen(fullscreen_mode(self.home.applied.fullscreen));
+            .with_fullscreen(fullscreen_mode(self.home.model.applied().fullscreen));
         let result = (|| -> Result<Surface> {
             let crate::window::Opened {
                 window,
@@ -66,9 +64,9 @@ impl HomeApp<'_> {
         match result {
             Ok(s) => {
                 self.started = Instant::now();
-                self.shown_fullscreen = self.home.applied.fullscreen;
+                self.shown_fullscreen = self.home.model.applied().fullscreen;
                 // The new window draws with a new egui context: textures of the last one are gone.
-                self.home.icons.clear();
+                self.home.view.icons.clear();
                 self.surface = Some(s);
             }
             Err(e) => {
@@ -100,41 +98,31 @@ impl HomeApp<'_> {
             _ => return,
         };
         // Remote control follows the setting (or `--remote`); an agent's calls run before the page is drawn.
-        self.remote
-            .set_enabled(self.options.remote.unwrap_or(self.home.applied.remote));
-        self.remote.poll_home();
         let view = frame.texture.create_view(&Default::default());
         let events = std::mem::take(&mut self.events);
         let time = self.started.elapsed().as_secs_f32();
         // The frame a screenshot is taken of shows no popup.
-        self.home.popups.hidden = self.screenshot;
-        let choice = s.painter.paint(
-            &mut s.backdrop,
-            PageTarget {
-                view: &view,
-                size: [s.config.width, s.config.height],
-            },
-            PageInput {
-                ui_scale: self.options.ui_scale,
-                events,
-                time,
-            },
-            self.home,
-            None,
-        );
-        // The page may have turned remote control off (Config): applied before an agent's `open` is taken, so off
-        // drops it and no viewer inherits the listener.
-        self.remote
-            .set_enabled(self.options.remote.unwrap_or(self.home.applied.remote));
-        // An agent's `open` leaves the homepage as a click on the investigation would.
-        let choice = choice.or_else(|| {
-            let navigate = self.remote.take_navigation()?;
-            self.demo = Some(navigate.demo);
-            Some(Choice::Explore {
-                investigation: navigate.investigation,
-            })
+        self.home.view.popups.hidden = self.screenshot;
+        let enabled = |home: &Home| self.options.remote.unwrap_or(home.model.applied().remote);
+        let (choice, agent) = self.remote.home_frame(enabled(self.home), || {
+            let choice = s.painter.paint(
+                &mut s.backdrop,
+                PageTarget {
+                    view: &view,
+                    size: [s.config.width, s.config.height],
+                },
+                PageInput {
+                    ui_scale: self.options.ui_scale,
+                    events,
+                    time,
+                },
+                self.home,
+                None,
+            );
+            (enabled(self.home), choice)
         });
-        if std::mem::take(&mut self.home.clicked)
+        let choice = choice.or_else(|| self.home.send(HomeMsg::Open(agent?)));
+        if self.home.view.take_click()
             && let Some(click) = self.click.as_mut()
         {
             click.play_from(0.0);
@@ -147,29 +135,28 @@ impl HomeApp<'_> {
                 &frame.texture,
                 &self.options.manifest_dir,
             );
-            self.home.popups.push(Popup::screenshot(&saved));
+            self.home.view.popups.push(Popup::screenshot(&saved));
         }
-        for action in self.home.popups.take_actions() {
+        for action in self.home.view.popups.take_actions() {
             popup::perform(action);
         }
         s.window.pre_present_notify();
         s.backdrop.gpu().queue.present(frame);
         // Settings being tried or put back.
-        if self.shown_fullscreen != self.home.applied.fullscreen {
-            self.shown_fullscreen = self.home.applied.fullscreen;
+        if self.shown_fullscreen != self.home.model.applied().fullscreen {
+            self.shown_fullscreen = self.home.model.applied().fullscreen;
             s.window
                 .set_fullscreen(fullscreen_mode(self.shown_fullscreen));
         }
-        if self.heard_music != self.home.applied.music {
-            self.heard_music = self.home.applied.music;
+        if let Some(volume) = self.home.view.music.take() {
             // FFplay takes a volume when it starts: the loop starts again at the new one.
             if let Some(m) = self.music.as_mut() {
-                m.set_gain(self.heard_music.gain());
+                m.set_gain(volume.gain());
                 m.play_from(0.0);
             }
         }
         if let Some(c) = choice {
-            self.choice = Some(c);
+            self.navigate = Some(c);
             // The windowed size, for the next window; a fullscreen one fills the screen anyway.
             if !self.shown_fullscreen {
                 self.size = s.window.inner_size();
@@ -195,7 +182,7 @@ impl ApplicationHandler for HomeApp<'_> {
         let scale = self.scale();
         match event {
             WindowEvent::CloseRequested => {
-                self.choice = Some(Choice::Quit);
+                self.navigate = self.home.send(HomeMsg::Choose(Choice::Quit));
                 event_loop.exit();
             }
             WindowEvent::Resized(size) => {
@@ -229,9 +216,11 @@ impl ApplicationHandler for HomeApp<'_> {
             {
                 match event.physical_key {
                     // Esc: from the selection page to the title; on the title, quit.
-                    PhysicalKey::Code(KeyCode::Escape) if !self.home.back() => {
-                        self.choice = Some(Choice::Quit);
-                        event_loop.exit();
+                    PhysicalKey::Code(KeyCode::Escape) => {
+                        if let Some(to) = self.home.send(HomeMsg::Back) {
+                            self.navigate = Some(to);
+                            event_loop.exit();
+                        }
                     }
                     // Saved when the next frame is presented.
                     PhysicalKey::Code(KeyCode::F11) => self.screenshot = true,
@@ -273,81 +262,67 @@ pub fn run(options: HomeOptions) -> Result<()> {
     let mut click = windowed
         .then(|| AudioPlayer::new(resources::get(CLICK).path(), &options.manifest_dir))
         .flatten();
+    let mut next = None;
     loop {
-        // An agent's `open` that left a viewer goes straight to the next one, without the homepage between.
-        if let Some(navigate) = viewer.remote.take_navigation() {
-            let choice = Choice::Explore {
-                investigation: navigate.investigation,
-            };
-            if !open(
-                choice,
-                Some(navigate.demo),
-                &mut viewer,
-                event_loop.as_mut(),
-                &mut home,
-                &options,
-                size,
-            ) {
-                return Ok(());
+        let to = if let Some(request) = next.take() {
+            // An agent leaving one viewer can open the next without a homepage window.
+            home.send(HomeMsg::Open(request)).expect("open navigates")
+        } else if let Some(events) = event_loop.as_mut() {
+            // Each turn shows the homepage until it chooses, then opens the choice; coming back shows it again.
+            let heard_music = home.model.applied().music;
+            if let Some(m) = music.as_mut() {
+                m.set_gain(heard_music.gain());
+                m.play_from(0.0);
             }
-            continue;
-        }
-        let Some(events) = event_loop.as_mut() else {
-            // A headless homepage only polls for an agent opening a viewer.
-            viewer
-                .remote
-                .set_enabled(options.remote.unwrap_or(home.applied.remote));
-            viewer.remote.poll_home();
+            events.set_control_flow(ControlFlow::Poll);
+            let mut app = HomeApp {
+                home: &mut home,
+                remote: &mut viewer.remote,
+                options: &options,
+                size,
+                surface: None,
+                events: Vec::new(),
+                cursor: Pos2::ZERO,
+                started: Instant::now(),
+                shown_fullscreen: false,
+                screenshot: false,
+                navigate: None,
+                error: None,
+                click: &mut click,
+                music: &mut music,
+            };
+            events.run_app_on_demand(&mut app)?;
+            if let Some(e) = app.error.take() {
+                return Err(e);
+            }
+            let to = app
+                .navigate
+                .take()
+                .unwrap_or_else(|| Navigate::user(Choice::Quit));
+            size = app.size;
+            drop(app);
+            if let Some(m) = music.as_mut() {
+                m.stop();
+            }
+            to
+        } else {
+            let enabled = options.remote.unwrap_or(home.model.applied().remote);
+            let (_, request) = viewer.remote.home_frame(enabled, || (enabled, None::<()>));
             std::thread::sleep(std::time::Duration::from_millis(16));
+            next = request;
             continue;
         };
-        // Each turn shows the homepage until it chooses, then opens the choice; coming back shows it again.
-        let heard_music = home.applied.music;
-        if let Some(m) = music.as_mut() {
-            m.set_gain(heard_music.gain());
-            m.play_from(0.0);
-        }
-        events.set_control_flow(ControlFlow::Poll);
-        let mut app = HomeApp {
-            home: &mut home,
-            remote: &mut viewer.remote,
-            options: &options,
-            size,
-            surface: None,
-            events: Vec::new(),
-            cursor: Pos2::ZERO,
-            started: Instant::now(),
-            shown_fullscreen: false,
-            screenshot: false,
-            choice: None,
-            demo: None,
-            error: None,
-            click: &mut click,
-            music: &mut music,
-            heard_music,
-        };
-        events.run_app_on_demand(&mut app)?;
-        if let Some(e) = app.error.take() {
-            return Err(e);
-        }
-        let choice = app.choice.unwrap_or(Choice::Quit);
-        let demo = app.demo;
-        size = app.size;
-        drop(app);
-        if let Some(m) = music.as_mut() {
-            m.stop();
-        }
-        if !open(
-            choice,
-            demo,
+        let Transition::Continue(request) = open(
+            to,
             &mut viewer,
-            Some(events),
+            event_loop.as_mut(),
             &mut home,
             &options,
             size,
-        ) {
+        ) else {
             return Ok(());
-        }
+        };
+        next = request;
     }
 }
 
@@ -374,9 +349,13 @@ pub(super) fn viewer_options(
             start_frame,
             None,
         ),
-        Choice::Explore { investigation } | Choice::Feature { investigation, .. } => {
-            (investigation, None, None, 0, Some(home.applied.language))
-        }
+        Choice::Explore { investigation } | Choice::Feature { investigation, .. } => (
+            investigation,
+            None,
+            None,
+            0,
+            Some(home.model.applied().language),
+        ),
     };
     let tab = match choice {
         Choice::Feature { feature, .. } => {
@@ -395,42 +374,51 @@ pub(super) fn viewer_options(
         height: size.height,
         locale,
         start_frame,
-        fullscreen: home.applied.fullscreen,
-        narration: home.applied.narration,
+        fullscreen: home.model.applied().fullscreen,
+        narration: home.model.applied().narration,
         tab,
         demo: None,
-        layout: home.applied.layout,
-        settings: home.settings.path.clone(),
+        layout: home.model.applied().layout,
+        settings: home.model.settings().path.clone(),
     })
 }
 
-/// Run the viewer on what the homepage chose (on `demo`, if given); false to quit.
-pub(super) fn open(
-    choice: Choice,
-    demo: Option<crate::shot::DemoId>,
+/// Run a viewer, then return to Home or deliver the next agent request.
+fn open(
+    to: Navigate,
     viewer: &mut viewer::Runtime,
     event_loop: Option<&mut EventLoop<()>>,
     home: &mut Home,
     options: &HomeOptions,
     size: PhysicalSize<u32>,
-) -> bool {
+) -> Transition<(), Option<AgentOpen>> {
+    let Navigate {
+        source,
+        choice,
+        demo,
+    } = to;
+    log::debug!("home navigation from {source:?}");
     if let Choice::Restart = choice {
         narration::restart();
-        return false;
+        return Transition::Break(());
     }
     let Some(mut viewer_options) = viewer_options(choice, home, options, size) else {
-        return false;
+        return Transition::Break(());
     };
     viewer_options.demo = demo;
     let exit = viewer.run_clocked(event_loop, viewer_options);
     let failed = exit.as_ref().err().map(|e| format!("{e:#}"));
-    viewer.remote.left_viewer(failed.as_deref());
+    let next = viewer.remote.left_viewer(failed.as_deref());
     if options.window == crate::window::WindowMode::Headless
         && let Some(why) = failed.as_deref()
     {
         log::warn!("the headless viewer failed: {why}");
     }
-    finish(exit, home)
+    if finish(exit, home) {
+        Transition::Continue(next)
+    } else {
+        Transition::Break(())
+    }
 }
 
 /// After the viewer: the settings it changed kept, and whether to go on (false to quit).
@@ -439,17 +427,18 @@ pub(super) fn finish(
     home: &mut Home,
 ) -> bool {
     // A timeline in another language switched the text; the homepage keeps its own.
-    i18n::set(home.applied.language);
+    i18n::set(home.model.applied().language);
     let exit = exit.map(|(exit, narration, layout)| {
-        home.keep_narration(narration);
-        home.keep_layout(layout);
+        home.send(HomeMsg::Returned(narration, Box::new(layout)));
         exit
     });
     match exit {
         Ok(ViewerExit::Back) => {}
         Ok(ViewerExit::Closed) => return false,
         // Show what went wrong on the selection page instead of quitting.
-        Err(e) => home.error = Some(format!("{e:#}")),
+        Err(e) => {
+            home.send(HomeMsg::ViewerError(format!("{e:#}")));
+        }
     }
     true
 }
