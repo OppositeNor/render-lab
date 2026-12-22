@@ -1011,6 +1011,19 @@ pub fn current() -> &'static dyn Investigation {
         .unwrap_or_else(|| CURRENT.read().unwrap().expect("no investigation selected"))
 }
 
+/// Exercise the process-wide selection used by the stepped runtime. Other tests use `scoped`.
+#[cfg(test)]
+pub(crate) fn with_test_current(investigation: &'static dyn Investigation, f: impl FnOnce()) {
+    struct Restore(Option<&'static dyn Investigation>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            *CURRENT.write().unwrap() = self.0;
+        }
+    }
+    let _restore = Restore(CURRENT.write().unwrap().replace(investigation));
+    f();
+}
+
 /// Runs `f` with `investigation` current on this thread alone: a scene of
 /// one investigation (the homepage's backdrop) prepared or drawn while
 /// another is chosen.
