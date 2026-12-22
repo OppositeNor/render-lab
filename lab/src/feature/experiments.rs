@@ -443,8 +443,9 @@ impl FeatureModel for ExperimentModel {
         Box::new(self.clone())
     }
 
-    fn selected(&mut self, _cx: &mut FeatureUpdate<'_>) {
+    fn selected(&mut self, cx: &mut FeatureUpdate<'_>) {
         Arc::make_mut(&mut self.trial).used = true;
+        self.track(cx, self.trial.opened_here);
         self.effect = Some(Effect::Refresh);
     }
 
@@ -459,9 +460,9 @@ impl FeatureModel for ExperimentModel {
         }
     }
 
-    fn unsaved(&self) -> Option<String> {
+    fn unsaved(&self, shot: &ShotState) -> Option<String> {
         self.trial
-            .unsaved
+            .changed(shot)
             .then(|| tr("experiments-discard_unsaved").to_string())
     }
 

@@ -40,7 +40,7 @@ pub trait FeatureModel: Any + Send + Sync {
     fn update(&mut self, _msg: &FeatureMsg, _cx: &mut FeatureUpdate<'_>) {}
     fn selected(&mut self, _cx: &mut FeatureUpdate<'_>) {}
     fn demo_selected(&mut self, _change: &DemoChange, _cx: &mut FeatureUpdate<'_>) {}
-    fn unsaved(&self) -> Option<String> {
+    fn unsaved(&self, _shot: &ShotState) -> Option<String> {
         None
     }
     fn view_state(&self, _view: ViewId, _live: &ShotState) -> Option<ShotState> {
@@ -97,15 +97,18 @@ impl FeatureUpdate<'_> {
 #[derive(Clone)]
 struct Entry {
     id: &'static str,
-    data: Arc<dyn FeatureModel>,
+    data: Arc<Box<dyn FeatureModel>>,
+}
+
+impl Clone for Box<dyn FeatureModel> {
+    fn clone(&self) -> Self {
+        self.clone_box()
+    }
 }
 
 impl Entry {
     fn edit(&mut self) -> &mut dyn FeatureModel {
-        if Arc::get_mut(&mut self.data).is_none() {
-            self.data = self.data.clone_box().into();
-        }
-        Arc::get_mut(&mut self.data).expect("private feature model")
+        Arc::make_mut(&mut self.data).as_mut()
     }
 }
 
@@ -139,14 +142,17 @@ impl Models {
                 .iter()
                 .map(|h| Entry {
                     id: h.feature.id(),
-                    data: h.feature.model().into(),
+                    data: Arc::new(h.feature.model()),
                 })
                 .collect(),
         )
     }
 
     pub fn get(&self, id: &str) -> Option<&dyn FeatureModel> {
-        self.0.iter().find(|m| m.id == id).map(|m| m.data.as_ref())
+        self.0
+            .iter()
+            .find(|m| m.id == id)
+            .map(|m| m.data.as_ref().as_ref())
     }
 
     pub fn edit(&mut self, id: &str) -> Option<&mut dyn FeatureModel> {
@@ -157,8 +163,8 @@ impl Models {
         self.0.iter().map(|m| m.id)
     }
 
-    pub fn unsaved(&self) -> Option<String> {
-        self.0.iter().find_map(|m| m.data.unsaved())
+    pub fn unsaved(&self, shot: &ShotState) -> Option<String> {
+        self.0.iter().find_map(|m| m.data.unsaved(shot))
     }
 
     pub fn view_state(&self, view: ViewId, live: &ShotState) -> Option<ShotState> {
@@ -194,7 +200,7 @@ impl Features {
         {
             return;
         }
-        held.state.sync(entry.data.as_ref());
+        held.state.sync(entry.data.as_ref().as_ref());
         held.shown = Some(Arc::downgrade(&entry.data));
     }
 }

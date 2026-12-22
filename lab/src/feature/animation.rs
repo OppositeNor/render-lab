@@ -82,6 +82,7 @@ struct Dopesheet {
     /// The demonstration's clips, as the panel last read them.
     clips: Vec<Arc<Clip>>,
     playhead: Playhead,
+    last_tick: Option<Duration>,
     asked: Option<Asked>,
     report: String,
 }
@@ -238,11 +239,13 @@ impl FeatureView for Dopesheet {
             self.asked = None;
             cx.send(PlaybackMsg::Reset);
         }
+        let now = cx.elapsed();
         if let Some(asked) = self.asked.take() {
-            cx.send(PlaybackMsg::Control(asked, cx.elapsed()));
-        } else if cx.model::<Playback>().playhead.playing.is_some() {
-            cx.tick(PlaybackMsg::Tick(cx.elapsed()));
+            cx.send(PlaybackMsg::Control(asked, now));
+        } else if self.last_tick != Some(now) && cx.model::<Playback>().playhead.playing.is_some() {
+            cx.tick(PlaybackMsg::Tick(now));
         }
+        self.last_tick = Some(now);
         self.playhead = cx.model::<Playback>().playhead;
     }
 

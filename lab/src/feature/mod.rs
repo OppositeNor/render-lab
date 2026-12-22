@@ -335,7 +335,7 @@ struct Held {
     feature: &'static dyn Feature,
     available: bool,
     state: Box<dyn FeatureView>,
-    shown: Option<std::sync::Weak<dyn FeatureModel>>,
+    shown: Option<std::sync::Weak<Box<dyn FeatureModel>>>,
 }
 
 /// A viewer's (or a recording's) features: each one's state. Every feature has one, so a story panel is drawn

@@ -85,7 +85,7 @@ impl FeatureModel for TestState {
         }
     }
 
-    fn unsaved(&self) -> Option<String> {
+    fn unsaved(&self, _shot: &ShotState) -> Option<String> {
         (self.0 == X && UNSAVED.get()).then(|| "unsaved".to_string())
     }
 
@@ -302,5 +302,26 @@ fn successive_selections_reach_each_tab_in_order() {
             logged(),
             ["selected test-y", "selected test-x", "selected test-x"]
         );
+    });
+}
+
+#[test]
+fn an_experiment_edit_holds_home_before_the_next_frame() {
+    with_test(|| {
+        let mut m = model(None);
+        let mut parts = Parts::new();
+        parts.features = crate::feature::Features::for_tests(&[
+            &crate::feature::experiments::ExperimentsFeature,
+        ]);
+        m.features = crate::feature::Models::new(&parts.features);
+        parts
+            .send(&mut m, Change::SelectTab(crate::feature::experiments::TAB))
+            .unwrap();
+        parts
+            .send(&mut m, Change::SetParam("exposure", 2.0))
+            .unwrap();
+        parts.send(&mut m, Change::Home).unwrap();
+        assert!(m.confirm().is_some());
+        assert!(!parts.effects.contains(&Effect::Exit(ViewerExit::Back)));
     });
 }

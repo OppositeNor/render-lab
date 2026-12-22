@@ -295,9 +295,10 @@ lab::negotiate!(my_feature_negotiate, ["investigations" => investigations as Inv
   `cargo build --release --locked --offline` builds it.
 - **A tab of the viewer's dock** is a feature (`lab/src/feature/mod.rs`): a `Feature` (its id, its tab's label, or
   none for a feature without a tab, its order, whom it is `available` to, its `layout`, the story panels it draws,
-  its homepage button, its snapshot pages with their `--page` help) and the `FeatureState` it makes per viewer and
-  per recording (`Send`; hooks for its dock, its panel, its story panels, what it shows full screen, the frame's
-  requests, views it adds, a change of demonstration, snapshot steps; each defaults to nothing). Every tab and panel
+  its homepage button, its snapshot pages with their `--page` help) and its `FeatureModel` and `FeatureView`.
+  The model holds choices such as a quiz answer. The view keeps transient UI state and sends a typed
+  `FeatureMsg` through the viewer's update. It draws its dock, panels and overlays and handles snapshot
+  steps. Features without durable choices can use the default empty model. Every tab and panel
   of the lab is a feature (`lab/src/feature/`: Parameters, Experiments, Code, Sources, Prerequisites, Frame graph,
   Quiz, Captions, and the tab-less Performance): copy the nearest. A package adds its own with the optional
   `features` handle, `"features" => features as lab::plugin::FeaturesFn` (`fn() -> &'static [&'static dyn Feature]`)
