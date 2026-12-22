@@ -118,7 +118,6 @@ pub(in crate::viewer) fn drag(
     Ok(())
 }
 
-/// The windows of a layout: each one's dock, size, and place.
 /// Drag in viewport pixels and report the handle under the pointer before the press.
 pub(in crate::viewer) fn viewport_drag(
     app: &mut Viewer,

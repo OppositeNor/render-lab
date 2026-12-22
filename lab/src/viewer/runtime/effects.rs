@@ -42,6 +42,7 @@ impl Viewer {
 
     /// Do `action`, as the user asked it; one that would discard what a feature holds unsaved (leaving, the values
     /// reset) waits for the user's answer instead (`Change::Confirm`). What it refuses is dropped.
+    #[cfg(test)]
     pub fn apply(&mut self, action: Change) {
         let _ = self.send(Msg::user(action));
     }

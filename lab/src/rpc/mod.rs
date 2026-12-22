@@ -15,8 +15,8 @@
 pub(crate) mod agents;
 pub(crate) mod animate;
 pub(crate) mod backend;
-pub mod host;
-pub mod hub;
+pub(crate) mod host;
+pub(crate) mod hub;
 pub(crate) mod image;
 mod jobs;
 mod methods;

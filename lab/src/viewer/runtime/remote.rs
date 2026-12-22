@@ -4,11 +4,6 @@
 use crate::viewer::*;
 
 impl Viewer {
-    /// The frames the window has drawn.
-    pub fn frame_count(&self) -> u64 {
-        self.window.frames
-    }
-
     /// The frames the window has shown (the live host's `open`, `step`, `wait` and reads count these).
     pub fn presented(&self) -> u64 {
         self.window.presented
