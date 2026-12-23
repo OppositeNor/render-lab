@@ -5,7 +5,7 @@
 # `lab::utility` (lab/src/lib.rs), the pieces investigations share.
 
 name = "render_lab"
-author = "OppositeNor"
+author = "Render Lab Official"
 license = "MIT"
 # A line on what it holds, on the homepage's Packages page (lab/src/packages.rs).
 description-text = "package-description"

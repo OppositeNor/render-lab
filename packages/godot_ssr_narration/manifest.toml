@@ -3,7 +3,7 @@
 # publishes this package on its own (tools/publish_narration.py), the same on every platform.
 
 name = "godot_ssr_narration"
-author = "OppositeNor"
+author = "Render Lab Official"
 license = "MIT"
 export = []
 

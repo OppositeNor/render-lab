@@ -11,6 +11,8 @@ in the top-right corner (it opens Config at the Language option), and the copyri
 bottom-left corner. A photosensitivity warning covers it first, in the configured language, until **Continue**, and
 again, in the new language, whenever a saved setting changes the language.
 
+- **Packages** lists packages on the left, with refused and waiting packages first. Choose one to see its name, author,
+  description, license and status on the right. The same panel shows missing dependencies and available narration downloads.
 - **Play** opens the selection page: the engines and features of the installed investigations. Each feature can be
   watched as its narrated video, explored in its demonstrations, experimented with, and, when its package has one,
   taken as a quiz (**Take the quiz**): multiple-choice questions on its story, each at the right of a live view of the

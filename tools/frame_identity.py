@@ -60,6 +60,7 @@ from PIL import Image
 DEFAULT_PAGES: tuple[str, ...] = (
     "title",
     "fields",
+    "packages",
     "select-knowledge",
     "viewer",
     "viewer-dag",

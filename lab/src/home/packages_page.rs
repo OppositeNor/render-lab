@@ -1,17 +1,9 @@
-//! The homepage's Packages page: every package the lab found (src/packages.rs), those that need attention first,
-//! each a glass row with its name, its
-//! author and license, a line on what it holds, and its status. An active package lists the dependencies its library
-//! does without, a missing narration package with its Download (narration.rs); a waiting one, each package it misses
-//! and why; a refused one, the error. Back and Esc return to the title.
+//! Select a package on the left to read its metadata, status and dependencies on the right.
+//! Refused and waiting packages come first. Missing narration can be downloaded from the details.
 
 use super::narration::WatchButton;
 use super::*;
 use crate::packages::{Missing, Package, Status, Why};
-
-/// The rows' width at most, and their room from the page's edges and from each other, at the 1080p reference.
-const WIDTH: f32 = 1400.0;
-const MARGIN: f32 = 40.0;
-const GAP: f32 = 18.0;
 
 /// The badge colours of a package that waits and of one refused (an active one's is the accent).
 const WAITING: Color32 = Color32::from_rgb(232, 176, 74);
@@ -29,6 +21,20 @@ impl Entry {
         match self {
             Entry::Mounted(p, _) | Entry::Waiting(p, _) => &p.name,
             Entry::Refused(name, _) => name,
+        }
+    }
+
+    fn status(&self) -> (&'static str, Color32) {
+        match self {
+            Entry::Mounted(_, Status::Active { .. }) => {
+                (tr("packages-status_active"), palette::accent())
+            }
+            Entry::Mounted(_, Status::Wait(_)) | Entry::Waiting(..) => {
+                (tr("packages-status_waiting"), WAITING)
+            }
+            Entry::Mounted(_, Status::Refused(_)) | Entry::Refused(..) => {
+                (tr("packages-status_refused"), REFUSED)
+            }
         }
     }
 }
@@ -117,7 +123,7 @@ fn line(ui: &mut egui::Ui, text: &str, size: f32, color: Color32) {
 }
 
 impl Home {
-    /// The Packages page: its heading and Back, then a scrolling list of every package.
+    /// Both columns scroll independently, so a long report leaves the list in place.
     pub(super) fn draw_packages(
         &mut self,
         ctx: &egui::Context,
@@ -125,31 +131,52 @@ impl Home {
         canvas: Vec2,
     ) -> Option<Choice> {
         self.page_header(ctx, ink, canvas, tr("home-packages"));
-        let width = (canvas.x - 2.0 * MARGIN).min(WIDTH);
-        let top = 130.0;
-        let height = canvas.y - top - 100.0;
-        let language = self.model.applied().language.code();
+        let list = Rect::from_min_max(
+            pos2(40.0, 130.0),
+            pos2(40.0 + (canvas.x * 0.36).min(620.0), canvas.y - 90.0),
+        );
+        let detail = Rect::from_min_max(
+            pos2(list.right() + 24.0, list.top()),
+            pos2(canvas.x - 40.0, list.bottom()),
+        );
+        for rect in [list, detail] {
+            glass_panel(ink.painter, rect, 18, true);
+        }
+
+        let entries = entries();
+        self.column_area(
+            ctx,
+            "home-packages",
+            list,
+            tr("packages-list"),
+            |home, ui| {
+                for (index, entry) in entries.iter().enumerate() {
+                    let selected = index == home.model.package();
+                    let label = RichText::new(entry.name()).font(FontId::new(26.0, ui::bold()));
+                    let mut row = egui::Button::selectable(selected, label)
+                        .wrap()
+                        .min_size(vec2(ui.available_width(), 52.0));
+                    if !matches!(entry, Entry::Mounted(_, Status::Active { .. })) {
+                        let (status, color) = entry.status();
+                        row = row.right_text(RichText::new(status).size(24.0).color(color));
+                    }
+                    let button = ui.add(row);
+                    home.view
+                        .widgets
+                        .push((format!("package:{}", entry.name()), button.rect));
+                    if button.clicked() {
+                        home.send(HomeMsg::PickPackage(index));
+                    }
+                }
+            },
+        );
         let mut choice = None;
-        egui::Area::new(egui::Id::unique("home-packages"))
-            .fixed_pos(pos2((canvas.x - width) / 2.0, top))
-            .fade_in(false)
-            .constrain(false)
-            .show(ctx, |ui| {
-                ui.set_width(width);
-                // The list keeps the page's height whatever it holds, and scrolls when it holds more.
-                egui::ScrollArea::vertical()
-                    .max_height(height)
-                    .min_scrolled_height(height)
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        ui.set_width(width - ui.spacing().scroll.allocated_width());
-                        ui.spacing_mut().item_spacing = vec2(12.0, 8.0);
-                        for entry in entries() {
-                            choice = self.package_row(ui, ink, &entry, language).or(choice);
-                            ui.add_space(GAP);
-                        }
-                    });
+        if let Some(entry) = entries.get(self.model.package()) {
+            let id = format!("home-package-detail:{}", entry.name());
+            self.column_area(ctx, &id, detail, tr("packages-details"), |home, ui| {
+                choice = home.package_details(ui, ink, entry);
             });
+        }
         ink.text(
             pos2(40.0, canvas.y - 58.0),
             Align2::LEFT_TOP,
@@ -161,66 +188,46 @@ impl Home {
         choice
     }
 
-    /// One package's row: its name and status badge, its author and license, its description, and what its status
-    /// says (the dependencies it does without, what it waits for, or the error).
-    fn package_row(
+    fn package_details(
         &mut self,
         ui: &mut egui::Ui,
         ink: &ui::Ink,
         entry: &Entry,
-        language: &str,
     ) -> Option<Choice> {
-        let mut choice = None;
-        let frame = egui::Frame::new()
-            .fill(palette::theme().smoke)
-            .corner_radius(CornerRadius::same(20))
-            .inner_margin(egui::Margin::symmetric(28, 18));
-        let row = frame.show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            self.row_heading(ui, ink, entry);
-            match entry {
-                Entry::Mounted(package, status) => {
-                    package_lines(ui, package, language);
-                    match status {
-                        Status::Active { unavailable, .. } => {
-                            choice = self.unavailable_lines(ui, ink, package, unavailable);
-                        }
-                        Status::Wait(missing) => missing_lines(ui, missing),
-                        Status::Refused(error) => error_line(ui, error),
+        ui.spacing_mut().item_spacing = vec2(12.0, 8.0);
+        self.package_heading(ui, ink, entry);
+        let language = self.model.applied().language.code();
+        match entry {
+            Entry::Mounted(package, status) => {
+                package_lines(ui, package, language);
+                match status {
+                    Status::Active { unavailable, .. } => {
+                        return self.unavailable_lines(ui, ink, package, unavailable);
                     }
+                    Status::Wait(missing) => missing_lines(ui, missing),
+                    Status::Refused(error) => error_line(ui, error),
                 }
-                Entry::Waiting(package, missing) => {
-                    package_lines(ui, package, language);
-                    missing_lines(ui, missing);
-                }
-                Entry::Refused(_, error) => error_line(ui, error),
             }
-        });
-        self.view
-            .widgets
-            .push((format!("package:{}", entry.name()), row.response.rect));
-        choice
+            Entry::Waiting(package, missing) => {
+                package_lines(ui, package, language);
+                missing_lines(ui, missing);
+            }
+            Entry::Refused(_, error) => error_line(ui, error),
+        }
+        None
     }
 
-    /// A row's first line: the package's name, and its status as a badge after it.
-    fn row_heading(&mut self, ui: &mut egui::Ui, ink: &ui::Ink, entry: &Entry) {
-        let (label, color) = match entry {
-            Entry::Mounted(_, Status::Active { .. }) => {
-                (tr("packages-status_active"), palette::accent())
-            }
-            Entry::Mounted(_, Status::Wait(_)) | Entry::Waiting(..) => {
-                (tr("packages-status_waiting"), WAITING)
-            }
-            Entry::Mounted(_, Status::Refused(_)) | Entry::Refused(..) => {
-                (tr("packages-status_refused"), REFUSED)
-            }
-        };
-        ui.horizontal(|ui| {
-            ui.label(
+    fn package_heading(&mut self, ui: &mut egui::Ui, ink: &ui::Ink, entry: &Entry) {
+        let (label, color) = entry.status();
+        ui.horizontal_wrapped(|ui| {
+            let name = ui.label(
                 RichText::new(entry.name())
                     .font(FontId::new(30.0, ui::bold()))
                     .color(palette::text()),
             );
+            self.view
+                .widgets
+                .push((format!("package-detail:{}", entry.name()), name.rect));
             ui.add_space(12.0);
             // The badge: its label in a rounded outline of its colour.
             let size = ink.measure(label, 24.0, ui::bold()) + vec2(24.0, 8.0);
@@ -252,7 +259,7 @@ impl Home {
     ) -> Option<Choice> {
         let mut choice = None;
         for name in unavailable {
-            ui.horizontal(|ui| {
+            ui.vertical(|ui| {
                 line(
                     ui,
                     &tr_with("packages-unavailable", args!(name = name.as_str())),
@@ -270,9 +277,9 @@ impl Home {
                     WatchButton::Busy(label) => (label.clone(), false),
                     WatchButton::Restart => (tr("home-restart_to_watch").to_string(), true),
                 };
-                // The button fits its label, a gap after the line.
+                // Keep the action below the dependency even when its name wraps.
                 let size = vec2(ink.measure(&label, 24.0, ui::bold()).x + 48.0, 46.0);
-                ui.add_space(16.0);
+
                 let button = glass_button(ui, size, &label, 24.0, enabled);
                 self.view
                     .widgets
@@ -288,19 +295,22 @@ impl Home {
     }
 }
 
-/// A read package's author and license, and its description.
 fn package_lines(ui: &mut egui::Ui, package: &Package, language: &str) {
-    let author = tr_with(
-        "packages-author",
-        args!(
-            author = package.author.as_str(),
-            license = package.license.as_str()
-        ),
-    );
-    line(ui, &author, 24.0, palette::text_faint());
+    let mut field = |label: &str, value: &str| {
+        ui.add_space(18.0);
+        ui.label(
+            RichText::new(label)
+                .font(FontId::new(24.0, ui::bold()))
+                .color(palette::text_dim()),
+        );
+        line(ui, value, 26.0, palette::text());
+    };
+    field(tr("packages-author"), &package.author);
     if let Some(description) = description(package, language) {
-        line(ui, &description, 24.0, palette::text_dim());
+        field(tr("packages-description"), &description);
     }
+    field(tr("packages-license"), &package.license);
+    ui.add_space(20.0);
 }
 
 /// What a waiting package misses, a line each.

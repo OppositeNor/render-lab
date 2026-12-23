@@ -3,7 +3,7 @@
 # listings, demonstrations, scene, and narrated video.
 
 name = "paper_restir"
-author = "OppositeNor"
+author = "Render Lab Official"
 license = "MIT"
 # A line on what it holds, on the homepage's Packages page (lab/src/packages.rs).
 description-text = "package-description"
