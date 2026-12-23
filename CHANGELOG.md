@@ -4,6 +4,8 @@ Notable changes to Render Lab. The format follows [Keep a Changelog](https://kee
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-23
+
 ### Added
 
 - `render-lab rpc`: a newline-delimited JSON-RPC 2.0 session over stdin/stdout that keeps one offscreen viewer
@@ -450,7 +452,8 @@ Notable changes to Render Lab. The format follows [Keep a Changelog](https://kee
 
 First release: Linux (x86_64), Windows (x86_64), and macOS (Apple Silicon) packages.
 
-[Unreleased]: https://github.com/OppositeNor/render-lab/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/OppositeNor/render-lab/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/OppositeNor/render-lab/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/OppositeNor/render-lab/compare/v0.0.10...v0.1.0
 [0.0.10]: https://github.com/OppositeNor/render-lab/compare/v0.0.9...v0.0.10
 [0.0.9]: https://github.com/OppositeNor/render-lab/compare/v0.0.8...v0.0.9
