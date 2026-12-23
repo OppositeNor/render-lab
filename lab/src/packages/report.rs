@@ -100,9 +100,9 @@ pub fn json() -> Vec<Value> {
     let waiting = crate::resources::waiting()
         .iter()
         .map(|(m, missing)| package(m, waiting_json(missing), &names(missing)));
-    let refused = crate::resources::refused()
-        .iter()
-        .map(|(name, error)| json!({"name": name, "status": "refused", "error": error}));
+    let refused = crate::resources::refused().iter().map(
+        |(name, error)| json!({"id": name, "name": name, "status": "refused", "error": error}),
+    );
     mounted.chain(waiting).chain(refused).collect()
 }
 
@@ -143,7 +143,7 @@ fn package(m: &Package, status: Value, unusable: &[String]) -> Value {
         .iter()
         .map(|d| json!({"name": d.name, "available": available(d)}))
         .collect();
-    let mut out = json!({"dependencies": dependencies, "name": m.name, "author": m.author, "contact": m.contact, "license": m.license, "manifest": m.manifest, "import": {"required": m.imports, "optional": optional}, "export": m.exports, "library": library, "demos": demos, "fields": fields, "field": m.field});
+    let mut out = json!({"dependencies": dependencies, "id": m.name, "name": m.display_name, "author": m.author, "contact": m.contact, "license": m.license, "manifest": m.manifest, "import": {"required": m.imports, "optional": optional}, "export": m.exports, "library": library, "demos": demos, "fields": fields, "field": m.field});
     if let (Some(out), Value::Object(status)) = (out.as_object_mut(), status) {
         out.extend(status);
     }

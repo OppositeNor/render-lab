@@ -2,7 +2,8 @@
 # packages/godot_sdfgi/video/ into build/ here. Each demo narrates `godot_sdfgi`'s investigations (`for`). A release
 # publishes this package on its own (tools/publish_narration.py), the same on every platform.
 
-name = "godot_sdfgi_narration"
+id = "godot_sdfgi_narration"
+name = "Godot SDFGI Narration"
 author = "Render Lab Official"
 license = "MIT"
 export = []

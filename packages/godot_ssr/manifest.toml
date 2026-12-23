@@ -2,7 +2,8 @@
 # names it with `Investigation::package`): its text, source index, pseudo-code
 # listings, demonstrations, and narrated video.
 
-name = "godot_ssr"
+id = "godot_ssr"
+name = "Godot SSR"
 author = "Render Lab Official"
 license = "MIT"
 # A line on what it holds, on the homepage's Packages page (lab/src/packages.rs).

@@ -96,7 +96,8 @@ fn find_packages(module_dir: &Path) -> Vec<Package> {
         let document =
             toml_edit::Document::parse(text).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         let name = document
-            .get("name")
+            .get("id")
+            .or_else(|| document.get("name"))
             .and_then(|n| n.as_str())
             .unwrap_or_else(|| panic!("{}: no `name`", path.display()))
             .to_string();

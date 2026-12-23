@@ -39,6 +39,10 @@ Notable changes to Render Lab. The format follows [Keep a Changelog](https://kee
 
 ### Changed
 
+- The Packages page shows the package name above its ID in the list and details panel. In a manifest, set
+  `name = "Godot SSR"` and `id = "godot_ssr"`, for example. Older manifests without `id` still load.
+  Clients of `packages --json` and the RPC `packages` method should now read the identifier from `id`.
+  The `name` field holds the display name.
 - A manifest's imports are a table, `[import]`, after its top-level keys: `required`, the packages it imports (what
   `import = [..]` was, a list that may be empty), and `optional`, if given, its optional imports. The old
   `import = [..]` is refused; a built manifest writes it inline (`import = { required = [..], optional = [..] }`),

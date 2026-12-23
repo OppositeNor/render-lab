@@ -8,7 +8,9 @@
 右上角是地球图标和当前语言（点击后打开设置页面的语言选项），左下角显示版权、许可证和版本。启动时先以设置的语言显示光敏性癫痫警告，点击**继续**后关闭；
 保存的设置改变语言时，会再以新语言显示一次。
 
-- **包**页面左侧列出所有包，被拒绝和等待中的包排在前面。选中一个包后，右侧会显示名称、作者、简介、许可证和状态，以及缺少的依赖和可下载的旁白。
+- **包**页面左侧列出所有包，被拒绝和等待中的包排在前面。显示名称下方的灰色 ID 可用于 `--package`。
+  选中一个包后，右侧会显示状态、作者和许可证，以及可用的简介、缺少的依赖和可下载的旁白。
+  如果无法读取清单，右侧会显示用作 ID 的目录名、拒绝状态和错误信息。
 - **开始**打开选择页面：已安装研究中的引擎与功能。每个功能都可以观看讲解视频、探索演示、做实验；它的包带有测验时，还可以**参加测验**：关于它的故事的选择题，每道题显示在它所问的演示的实时画面右边，可以转动、点击并调整这个画面来找到答案，最后给出得分。
 - **设置**编辑 `~/.config/render-lab/config.toml` 中的设置：设置了绝对的 `$XDG_CONFIG_HOME` 时改用 `$XDG_CONFIG_HOME/render-lab/config.toml`（相对路径会被忽略）；Windows 上则以 `%APPDATA%\render-lab\config.toml` 作为后备。每个类别一个标签页：
   - **界面**：**语言**（English 或中文：主页的文字，以及选择页面首先提供的旁白视频版本，某个特性没有这种语言的版本时使用英文版；演示也使用该语言）
@@ -66,6 +68,8 @@ cargo run --release -- --package o3de_lighting selftest --report o3de.json   # �
 ```bash
 printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"describe"}' | cargo run --release -- rpc
 ```
+`packages` 和 `packages --json` 现在用 `id` 返回包 ID（旧版使用 `name`），用 `name` 返回显示名称。调用 `open` 或使用 `--package` 时传入 ID，例如 **Godot SSR** 的 `godot_ssr`。
+
 方法有 `describe`、`investigations`、`packages`、`open`、`step`、`read`、`values.list`、`values.set`、`camera.get`、
 `camera.set`、`graph`、`perf`、`reload`、`experiment`、`selftest`、`job.status`、`job.cancel`；`job.progress` 与
 `job.finished` 通知报告长任务。`read` 返回 base64 PNG 或原始 RGBA（整帧 `frame`、视口 `viewport`、命名视图

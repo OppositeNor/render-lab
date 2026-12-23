@@ -58,7 +58,8 @@ package imports it. `packages/o3de_lighting` is the full example of an investiga
 ## 2. The manifest
 
 ```toml
-name = "my_feature"                  # = the directory's name: lower-case words joined by `_`
+id = "my_feature"                    # the directory name and stable ID: lower-case words joined by `_`
+name = "My Feature"                  # shown above the ID on the Packages page
 author = "Your Name"
 contact = "you@example.com"          # optional
 license = "MIT"                      # the package's own content; each resource also names its source's license
@@ -109,6 +110,9 @@ order = 0                            # optional: place on the page, smaller firs
 notice-text = "notice-copyright"     # a key of its text tables (both languages)
 license = "LICENSE-Engine.txt"       # optional: the file of its terms, in the package; built with it
 ```
+
+Use the ID for imports, dependency `name` fields, resource prefixes, series parts, demo `for` and `--package`.
+Older manifests without `id` use `name` as both ID and label. In `packages --json`, look up packages by `id`.
 
 `requires` names what the package's investigations cannot run without. The lab knows one requirement,
 `"ray-tracing"`: hardware ray queries (Vulkan; lab/src/gpu.rs), which the lab turns on where the GPU has them

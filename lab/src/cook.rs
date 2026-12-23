@@ -597,8 +597,9 @@ fn write_demos(manifest: &mut String, demos: &[packages::Demo]) {
 fn manifest_head(manifest: &mut String, package: &Package) {
     writeln!(
         manifest,
-        "name = {}\nauthor = {}",
+        "id = {}\nname = {}\nauthor = {}",
         quote(&package.name),
+        quote(&package.display_name),
         quote(&package.author)
     )
     .unwrap();
@@ -890,6 +891,25 @@ mod tests {
         let ids = collection.resources.iter().map(|r| r.id.clone()).collect();
         let parts = collection.shaders.iter().map(|s| s.parts.clone()).collect();
         Ok((ids, parts))
+    }
+
+    #[test]
+    fn active_and_waiting_packages_keep_their_display_names() {
+        let dir =
+            std::env::temp_dir().join(format!("render-lab-cook-names-{}", std::process::id()));
+        for (id, imports) in [("a", ""), ("b", "\"missing\"")] {
+            let source = dir.join("src").join(id);
+            fs::create_dir_all(&source).unwrap();
+            fs::write(source.join("manifest.toml"), format!(
+                "id = \"{id}\"\nname = \"Demo {id}\"\nauthor = \"A\"\nlicense = \"MIT\"\nimport.required = [{imports}]\nexport = []\n"
+            )).unwrap();
+        }
+        let out = dir.join("out");
+        cook(&dir, &dir.join("src"), &out).unwrap();
+        let scan = packages::scan(&dir, &out).unwrap();
+        assert_eq!(scan.active[0].display_name, "Demo a");
+        assert_eq!(scan.waiting[0].0.display_name, "Demo b");
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

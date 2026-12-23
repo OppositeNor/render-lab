@@ -17,11 +17,38 @@ enum Entry {
 }
 
 impl Entry {
-    fn name(&self) -> &'static str {
+    fn id(&self) -> &'static str {
         match self {
             Entry::Mounted(p, _) | Entry::Waiting(p, _) => &p.name,
             Entry::Refused(name, _) => name,
         }
+    }
+
+    fn display_name(&self) -> &'static str {
+        match self {
+            Entry::Mounted(p, _) | Entry::Waiting(p, _) => &p.display_name,
+            Entry::Refused(id, _) => id,
+        }
+    }
+
+    fn label(&self, size: f32) -> egui::text::LayoutJob {
+        let mut job = egui::text::LayoutJob::default();
+        job.append(
+            self.display_name(),
+            0.0,
+            egui::TextFormat::simple(FontId::new(size, ui::bold()), palette::text()),
+        );
+        if self.display_name() != self.id() {
+            job.append(
+                &format!("\n{}", self.id()),
+                0.0,
+                egui::TextFormat::simple(
+                    FontId::new(24.0, FontFamily::Proportional),
+                    palette::text_dim(),
+                ),
+            );
+        }
+        job
     }
 
     fn status(&self) -> (&'static str, Color32) {
@@ -152,10 +179,9 @@ impl Home {
             |home, ui| {
                 for (index, entry) in entries.iter().enumerate() {
                     let selected = index == home.model.package();
-                    let label = RichText::new(entry.name()).font(FontId::new(26.0, ui::bold()));
-                    let mut row = egui::Button::selectable(selected, label)
+                    let mut row = egui::Button::selectable(selected, entry.label(26.0))
                         .wrap()
-                        .min_size(vec2(ui.available_width(), 52.0));
+                        .min_size(vec2(ui.available_width(), 74.0));
                     if !matches!(entry, Entry::Mounted(_, Status::Active { .. })) {
                         let (status, color) = entry.status();
                         row = row.right_text(RichText::new(status).size(24.0).color(color));
@@ -163,7 +189,7 @@ impl Home {
                     let button = ui.add(row);
                     home.view
                         .widgets
-                        .push((format!("package:{}", entry.name()), button.rect));
+                        .push((format!("package:{}", entry.id()), button.rect));
                     if button.clicked() {
                         home.send(HomeMsg::PickPackage(index));
                     }
@@ -172,7 +198,7 @@ impl Home {
         );
         let mut choice = None;
         if let Some(entry) = entries.get(self.model.package()) {
-            let id = format!("home-package-detail:{}", entry.name());
+            let id = format!("home-package-detail:{}", entry.id());
             self.column_area(ctx, &id, detail, tr("packages-details"), |home, ui| {
                 choice = home.package_details(ui, ink, entry);
             });
@@ -220,14 +246,10 @@ impl Home {
     fn package_heading(&mut self, ui: &mut egui::Ui, ink: &ui::Ink, entry: &Entry) {
         let (label, color) = entry.status();
         ui.horizontal_wrapped(|ui| {
-            let name = ui.label(
-                RichText::new(entry.name())
-                    .font(FontId::new(30.0, ui::bold()))
-                    .color(palette::text()),
-            );
+            let name = ui.label(entry.label(32.0));
             self.view
                 .widgets
-                .push((format!("package-detail:{}", entry.name()), name.rect));
+                .push((format!("package-detail:{}", entry.id()), name.rect));
             ui.add_space(12.0);
             // The badge: its label in a rounded outline of its colour.
             let size = ink.measure(label, 24.0, ui::bold()) + vec2(24.0, 8.0);

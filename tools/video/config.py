@@ -191,13 +191,13 @@ class Config:
         """The package's legal notices (its manifest's `[[notice]]`, lab/src/packages.rs): each one's text in this
         edition's language, and the file of its terms, if it has one."""
         manifest = tomllib.loads((self.package / 'manifest.toml').read_text(encoding='utf-8'))
-        texts = text_table(manifest['name'], self.lang)
+        texts = text_table(self.name, self.lang)
         return [(texts[n['notice-text']], self.package / n['license'] if 'license' in n else None) for n in manifest.get('notice', [])]
 
     def part(self) -> dict[str, Any] | None:
         """Which part of a series this package is (a manifest's `type = "series"`, lab/src/packages.rs): its number,
         the count, and the series' title in this edition's language (English when it has none); None for no series."""
-        name = tomllib.loads((self.package / 'manifest.toml').read_text(encoding='utf-8'))['name']
+        name = self.name
         for manifest in sorted((LAB / 'packages').glob('*/manifest.toml')):
             # Find the series that lists this package as a part, in any package's manifest.
             for entry in tomllib.loads(manifest.read_text(encoding='utf-8')).get('provides', []):

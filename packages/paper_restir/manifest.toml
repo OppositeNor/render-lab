@@ -2,7 +2,8 @@
 # a demonstration of Bitterli et al. 2020's method, read from the paper. Its text, citation index, pseudo-code
 # listings, demonstrations, scene, and narrated video.
 
-name = "paper_restir"
+id = "paper_restir"
+name = "ReSTIR"
 author = "Render Lab Official"
 license = "MIT"
 # A line on what it holds, on the homepage's Packages page (lab/src/packages.rs).

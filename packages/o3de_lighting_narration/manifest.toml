@@ -2,7 +2,8 @@
 # packages/o3de_lighting/video/ into build/ here. Each demo narrates `o3de_lighting`'s investigations (`for`). A release
 # publishes this package on its own (tools/publish_narration.py), the same on every platform.
 
-name = "o3de_lighting_narration"
+id = "o3de_lighting_narration"
+name = "O3DE Lighting Narration"
 author = "Render Lab Official"
 license = "MIT"
 export = []
