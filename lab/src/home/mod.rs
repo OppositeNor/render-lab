@@ -472,6 +472,7 @@ enum HomeMsg {
     GoTo(Page),
     Back,
     PickField(usize),
+    PickPackage(usize),
     PickEngine(usize),
     PickFeature(usize),
     Select(&'static dyn Investigation),

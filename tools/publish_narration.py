@@ -165,7 +165,7 @@ def check_with_lab(binary: Path, packages: list[Path], out: Path) -> None:
     # A root with no source packages, so the lab reads the built ones as they are.
     (root / 'root').mkdir()
     env = {**os.environ, 'RENDER_LAB_ROOT': str(root / 'root'), 'RENDER_LAB_PACKAGES': str(root / 'packages')}
-    listed = {p['name']: p for p in lab_json(binary, env, 'packages')}
+    listed = {p['id']: p for p in lab_json(binary, env, 'packages')}
     sizes = {r['id']: r['bytes'] for r in lab_json(binary, env, 'resources')}
     for package in packages:
         for demo in listed[package.name]['demos']:

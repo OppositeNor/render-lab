@@ -2,8 +2,9 @@
 # packages/godot_voxelgi/video/ into build/ here. Each demo narrates `godot_voxelgi`'s investigations (`for`). A release
 # publishes this package on its own (tools/publish_narration.py), the same on every platform.
 
-name = "godot_voxelgi_narration"
-author = "OppositeNor"
+id = "godot_voxelgi_narration"
+name = "Godot VoxelGI Narration"
+author = "Render Lab Official"
 license = "MIT"
 export = []
 

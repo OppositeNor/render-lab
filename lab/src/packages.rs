@@ -4,8 +4,8 @@
 //! `packages/` holds their sources, which the build makes them from
 //! (src/cook.rs). A manifest has:
 //!
-//! - `name`: the directory's name, lower-case words joined by `_`
-//!   (`render_lab`);
+//! - `id`: the directory's name, lower-case words joined by `_` (`render_lab`);
+//! - `name`: the display name (Render Lab). Older manifests use `name` alone for both;
 //! - `author`, `license`, and, if given, `contact`;
 //! - `[import]`: the packages it imports: `required`, those it names resources of (a list, which may be empty),
 //!   and `optional`, if given, those it uses when they are installed (below);
@@ -150,7 +150,10 @@ pub struct Dependency {
 }
 
 pub struct Package {
+    /// The stable package ID used by imports, resource keys and commands.
     pub name: String,
+    /// The manifest's human-readable name.
+    pub display_name: String,
     pub author: String,
     pub contact: Option<String>,
     pub license: String,
@@ -228,6 +231,7 @@ impl Package {
 }
 
 const FIELDS: &[&str] = &[
+    "id",
     "name",
     "author",
     "contact",
@@ -375,10 +379,16 @@ fn read(root: &Path, dir: &Path) -> Result<(Package, Vec<(String, String)>), Str
     let required = |field: &str| {
         string(table, field, &fail)?.ok_or_else(|| fail(format!("`{field}` is missing")))
     };
-    let name = required("name")?;
+    let display_name = required("name")?;
+    if display_name.trim().is_empty() || display_name.chars().any(char::is_control) {
+        return Err(fail(
+            "`name` must be a nonblank, single-line display name".into(),
+        ));
+    }
+    let name = string(table, "id", &fail)?.unwrap_or_else(|| display_name.clone());
     if !valid_name(&name) {
         return Err(fail(format!(
-            "`{name}`: a package's name is lower-case words joined by `_`"
+            "`{name}`: a package's ID is lower-case words joined by `_`"
         )));
     }
     if dir.file_name().and_then(|n| n.to_str()) != Some(name.as_str()) {
@@ -428,6 +438,7 @@ fn read(root: &Path, dir: &Path) -> Result<(Package, Vec<(String, String)>), Str
     let waits_on = strings_or_empty(table, "waits-on", &fail)?;
     let cooked_without = strings_or_empty(table, "cooked-without", &fail)?;
     let package = Package {
+        display_name,
         author: required("author")?,
         contact: string(table, "contact", &fail)?,
         license: required("license")?,
@@ -1277,6 +1288,40 @@ mod tests {
         assert_eq!(binaries_dir(&out), release);
         // An `out` folder elsewhere is a binary's own.
         assert_eq!(binaries_dir(Path::new("/w/out")), Path::new("/w/out"));
+    }
+
+    #[test]
+    fn display_names_do_not_identify_packages() {
+        let named = |id: &str| format!("id = \"{id}\"\n{}", manifest("Shared Name", "", ""));
+        let dir = directory(
+            "display",
+            &[
+                ("a", &named("a")),
+                ("b", &named("b")),
+                ("old", &manifest("old", "", "")),
+            ],
+        );
+        let packages = scan(&dir, &dir).unwrap().active;
+        assert_eq!(packages.len(), 3);
+        for p in packages {
+            assert_eq!(
+                p.display_name,
+                if p.name == "old" {
+                    "old"
+                } else {
+                    "Shared Name"
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn an_explicit_id_must_match_the_directory() {
+        let dir = directory(
+            "wrong-id",
+            &[("a", &format!("id = \"b\"\n{}", manifest("a", "", "")))],
+        );
+        assert!(refusal(&dir).contains("directory of another name"));
     }
 
     #[test]

@@ -6,6 +6,7 @@ pub(super) struct HomeModel {
     /// The settings in use this session: the saved ones, then tried ones.
     applied: Config,
     settings: Settings,
+    package: usize,
     /// The field (of `investigations::fields()`), its engine, and the engine's feature, by index.
     field: usize,
     engine: usize,
@@ -35,6 +36,7 @@ impl HomeModel {
             page: Page::Title,
             applied: saved,
             settings,
+            package: 0,
             field: 0,
             engine: 0,
             feature: 0,
@@ -66,6 +68,10 @@ impl HomeModel {
 
     pub(super) fn page(&self) -> Page {
         self.page
+    }
+
+    pub(super) fn package(&self) -> usize {
+        self.package
     }
 
     pub(super) fn engine(&self) -> usize {
@@ -293,6 +299,7 @@ pub(super) fn home_update(m: &mut HomeModel, msg: HomeMsg) -> Vec<HomeEffect> {
             }
         }
         PickField(i) => m.open_field(i),
+        PickPackage(i) => m.package = i,
         PickEngine(i) => {
             m.engine = i;
             (m.feature, m.part, m.open, m.edition) = (0, 0, false, None);

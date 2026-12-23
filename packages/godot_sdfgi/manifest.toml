@@ -2,8 +2,9 @@
 # names it with `Investigation::package`): its text, source index, pseudo-code
 # listings, demonstrations, and narrated video.
 
-name = "godot_sdfgi"
-author = "OppositeNor"
+id = "godot_sdfgi"
+name = "Godot SDFGI"
+author = "Render Lab Official"
 license = "MIT"
 # godot_voxelgi: its library exports the light falloff and area-light integral this one imports (src/lib.rs).
 # A line on what it holds, on the homepage's Packages page (lab/src/packages.rs).

@@ -2,8 +2,9 @@
 # which names it with `Investigation::package`): its scene shading, text,
 # source index, pseudo-code listings, demonstrations, and narrated video.
 
-name = "o3de_lighting"
-author = "OppositeNor"
+id = "o3de_lighting"
+name = "O3DE Lighting"
+author = "Render Lab Official"
 license = "MIT"
 # A line on what it holds, on the homepage's Packages page (lab/src/packages.rs).
 description-text = "package-description"

@@ -576,6 +576,19 @@ impl Autotest<'_> {
                 names.len()
             ),
         );
+        let second = self
+            .home
+            .view
+            .widgets()
+            .iter()
+            .filter_map(|(id, _)| id.strip_prefix("package:"))
+            .nth(1)
+            .map(str::to_owned);
+        if let Some(name) = second {
+            let picked = self.click(&format!("package:{name}")).is_some()
+                && self.has(&format!("package-detail:{name}"));
+            self.check("selecting another package shows its details", picked, name);
+        }
         let back = self.click("back").is_some() && self.home.model.page() == Page::Title;
         let esc =
             self.click("packages").is_some() && self.esc() && self.home.model.page() == Page::Title;

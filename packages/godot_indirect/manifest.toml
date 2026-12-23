@@ -3,8 +3,9 @@
 # VoxelGI. Each part is its own investigation's package, with its own chapters
 # and narrated videos; this package only orders them (src/packages.rs, `Series`).
 
-name = "godot_indirect"
-author = "OppositeNor"
+id = "godot_indirect"
+name = "Godot Indirect Lighting"
+author = "Render Lab Official"
 license = "MIT"
 export = []
 

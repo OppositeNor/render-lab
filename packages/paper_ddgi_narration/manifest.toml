@@ -2,8 +2,9 @@
 # packages/paper_ddgi/video/ into build/ here. Each demo narrates `paper_ddgi`'s investigations (`for`). A release
 # publishes this package on its own (tools/publish_narration.py), the same on every platform.
 
-name = "paper_ddgi_narration"
-author = "OppositeNor"
+id = "paper_ddgi_narration"
+name = "DDGI Narration"
+author = "Render Lab Official"
 license = "MIT"
 export = []
 

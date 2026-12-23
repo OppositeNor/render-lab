@@ -2,8 +2,9 @@
 # demonstration of Majercik et al. 2019's method, read from the paper. Its text,
 # citation index, pseudo-code listings, demonstrations, scene, and narrated video.
 
-name = "paper_ddgi"
-author = "OppositeNor"
+id = "paper_ddgi"
+name = "DDGI"
+author = "Render Lab Official"
 license = "MIT"
 # A line on what it holds, on the homepage's Packages page (lab/src/packages.rs).
 description-text = "package-description"
