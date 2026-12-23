@@ -1,0 +1,121 @@
+# Adding an MCP feature
+
+[Render Lab](../README.md) · [Build](../BUILD.md) · [简体中文](adding-an-mcp-feature.zh-CN.md)
+
+**Design proposal.** The lab already provides [JSON-RPC and CLI commands](usage.md).
+The [MCP adapter](https://github.com/OppositeNor/render-lab/issues/41) is still planned.
+You can run the shell examples today. The Python example describes a proposed interface for
+`tools/mcp/`. When the adapter lands, check its registry and tests for the final names.
+
+A feature is a group of related tools. Start with one operation an agent needs, such as
+“check whether my Rust records match the shader layout without disturbing the open demo.”
+Write down its inputs, result, side effects and GPU use before choosing how to run it.
+
+## 1. Choose the backend
+
+| What the tool needs | Where to start |
+| --- | --- |
+| The current demonstration, values, camera or frame | Look up the method in RPC `describe`. An available method can become a generated `session_*` tool. |
+| Information about a named package, independent of the open demo | Use a standalone CLI command. Prefer its JSON output. |
+| A report or preview already produced by a Python script | Call the script through the shared runner with explicit inputs and output paths. |
+| A new operation on the running viewer | Add it to the lab's RPC interface first so other clients can use it too. |
+
+Check the methods the installed binary offers from the repository root.
+
+```sh
+printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"describe","params":{}}' |
+  target/release/render-lab rpc
+```
+
+The [method table](../lab/src/rpc/methods.rs) supplies parameter schemas, host availability,
+`needsSession` and `draws`. For example, `perf` already gives per-pass timings for the open demo.
+Before adding a wrapper, check what the result contains. Some result schemas specify only
+“object” or “array”. Images and jobs need explicit handling.
+
+If you add an RPC method, keep the schema and handler in agreement, declare availability on
+both hosts and document errors in `describe` and [the usage guide](usage.md). Send viewer
+changes through `App::send` with `Source::Agent`. Follow the [RPC guide](../.agents/skills/render-lab-rpc/SKILL.md)
+for the interface checks.
+
+## 2. Work through one query
+
+Take `query_layout` from the [introspection proposal](https://github.com/OppositeNor/render-lab/issues/44).
+It takes one required string, `package`, and returns the lab's `wgsl` and `checks` fields.
+It needs no GPU or open demo. Try the underlying command with an installed investigation.
+
+```sh
+target/release/render-lab --list
+target/release/render-lab --package godot_ssr layout --json
+```
+
+The [CLI implementation](../lab/src/cli/report.rs) returns the checks even when a record
+mismatches. Preserve that distinction. A mismatch is a completed check with a finding.
+A failed launch or malformed JSON means the tool could not obtain a report.
+
+In the proposed adapter, add the tool to `tools/mcp/features/introspection.py`.
+
+```python
+from ..context import Context
+from ..registry import ToolRegistry
+from ..results import ToolResult
+
+
+def register(registry: ToolRegistry) -> None:
+    @registry.tool(gpu=False)
+    async def query_layout(ctx: Context, package: str) -> ToolResult:
+        """Compare Rust records with WGSL layouts for an installed investigation."""
+        return await ctx.cli.json(package, "layout", "--json")
+```
+
+The registry derives the public name from the function, the description from its docstring
+and the input schema from the typed arguments. The server supplies `ctx` privately.
+The CLI helper validates the investigation at runtime, inserts `--package`, runs the selected
+binary with an argument list and returns parsed JSON. Keep example package names out of
+tool defaults, descriptions and schema enums.
+
+For a new feature module, add its `register` function to the adapter's startup list once.
+Reject duplicate public names at startup. For another query in this module, add a second
+decorated function. Use names that tell callers what they get, such as `query_resources`
+for the package catalog and `graph_resources` for an image of the frame's resources.
+
+## 3. Handle shared state and output
+
+- **Session tools** use the adapter's persistent RPC connection. Forward the `instance`
+  returned by `open` when a call depends on that demo. It detects a replaced demo.
+  Two clients can still edit the same demo, so use separate sessions for independent work.
+  A standalone query must leave the session untouched.
+- **GPU work** goes through one scheduler shared by RPC, CLI and script calls. Declare
+  drawing tools with `gpu=True`. Coordinate with other processes through a shared lock.
+  A build is protected only if its launcher also takes the lock. Keep status and cancellation
+  available while a job holds it.
+- **Long jobs** such as `experiment` and `selftest` return a job ID. Keep the originating
+  connection alive, forward progress and use `job.status` and `job.cancel` on that connection.
+  Release the GPU only after the job reaches a terminal state. A cancellation request can
+  return while the child is [still running](../lab/src/rpc/methods/jobs.rs).
+- **Images and files** belong in a separate directory per call. Return PNGs as image
+  content and keep originals for pixel comparisons. Scale only the requested preview.
+  For story previews, pass `--binary`, `--prepare-dir` and `--cached-audio-only` to
+  [the video builder](../tools/video/build.py) to avoid an implicit build and isolate outputs.
+- **Failures** should retain RPC error codes, kinds and details, or CLI exit status and
+  relevant stderr. Apply timeouts in the runner. Never build the lab implicitly.
+
+## 4. Verify the feature
+
+Put tests beside the feature's peers in `tools/mcp/tests/`. For `query_layout`, use a fake
+runner first, then compare with the installed binary.
+
+| Case | Expected observation |
+| --- | --- |
+| List tools | One `query_layout` with required string `package`. No public `ctx` or fixed package list. |
+| Call with an installed package | The runner receives `["--package", package, "layout", "--json"]` and takes no GPU lock. |
+| Missing or unknown package | A useful error before the layout command runs. |
+| Mismatch, invalid JSON, timeout | The mismatch survives in `checks`. The other two cases return tool errors. |
+| End to end | The structured result equals the parsed CLI output for the same package. The open demo, values and camera remain unchanged. |
+
+For images compare decoded pixels. For jobs test cancellation followed by another GPU call.
+Run GPU tests one at a time, offscreen. Run `python3 tools/check_sizes.py` after Python changes
+and follow [the repository checks](../AGENTS.md#validation) for Rust changes.
+
+When several contributors work in parallel, agree on the names, schemas and shared helpers
+first. Give each feature its own module and tests. One integrator can wire up registration,
+check for collisions and run the GPU tests in sequence.

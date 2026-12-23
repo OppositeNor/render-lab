@@ -146,6 +146,7 @@ See [Using Render Lab](docs/usage.md) for the controls.
 | [Prerequisites and formulas](docs/learning-content.md) | Knowledge graph, target audience, and formulas |
 | [Architecture and code map](docs/architecture.md) | Shared lab, packages, resources, shaders, and value declarations |
 | [Adding an investigation](docs/adding-investigations.md) | Investigation libraries, negotiation, shading, and pass chains |
+| [Adding an MCP feature](docs/adding-an-mcp-feature.md) | Proposed adapter, worked example, and tests |
 | [Video builder](tools/video/README.md) | Storyboards, checks, narration, timelines, captions, and recording |
 | [Experiment reports](tools/experiments/README.md) | Result tables, plots, and image grids |
 | [Contributing](CONTRIBUTING.md) | Issues, pull requests, checks, and the automatic review |
