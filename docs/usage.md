@@ -12,7 +12,8 @@ bottom-left corner. A photosensitivity warning covers it first, in the configure
 again, in the new language, whenever a saved setting changes the language.
 
 - **Packages** lists packages on the left, with refused and waiting packages first. The gray ID under a display name
-  is the value to use with `--package`. Select a package to see its status, author, license and any description,
+  is the value to use with `--package`. A green dot means active, orange means active with optional packages
+  unavailable, and red means waiting or refused. Select a package to see its status, author, license and any description,
   missing dependencies or narration downloads on the right. If the manifest cannot be read, the panel shows the
   directory ID, refusal status and error.
 - **Play** opens the selection page: the engines and features of the installed investigations. Each feature can be

@@ -5,9 +5,9 @@ use super::narration::WatchButton;
 use super::*;
 use crate::packages::{Missing, Package, Status, Why};
 
-/// The badge colours of a package that waits and of one refused (an active one's is the accent).
-const WAITING: Color32 = Color32::from_rgb(232, 176, 74);
-const REFUSED: Color32 = Color32::from_rgb(232, 106, 106);
+const ACTIVE: Color32 = Color32::from_rgb(80, 222, 132);
+const INCOMPLETE: Color32 = Color32::from_rgb(255, 161, 62);
+const INACTIVE: Color32 = Color32::from_rgb(246, 94, 94);
 
 /// One package as the page lists it: mounted (with its library's status), waiting, or refused by name.
 enum Entry {
@@ -53,14 +53,19 @@ impl Entry {
 
     fn status(&self) -> (&'static str, Color32) {
         match self {
-            Entry::Mounted(_, Status::Active { .. }) => {
-                (tr("packages-status_active"), palette::accent())
+            Entry::Mounted(_, Status::Active { unavailable, .. }) => {
+                let color = if unavailable.is_empty() {
+                    ACTIVE
+                } else {
+                    INCOMPLETE
+                };
+                (tr("packages-status_active"), color)
             }
             Entry::Mounted(_, Status::Wait(_)) | Entry::Waiting(..) => {
-                (tr("packages-status_waiting"), WAITING)
+                (tr("packages-status_waiting"), INACTIVE)
             }
             Entry::Mounted(_, Status::Refused(_)) | Entry::Refused(..) => {
-                (tr("packages-status_refused"), REFUSED)
+                (tr("packages-status_refused"), INACTIVE)
             }
         }
     }
@@ -179,13 +184,14 @@ impl Home {
             |home, ui| {
                 for (index, entry) in entries.iter().enumerate() {
                     let selected = index == home.model.package();
-                    let mut row = egui::Button::selectable(selected, entry.label(26.0))
+                    let (_, color) = entry.status();
+                    let dot = egui::Atom::paint(Vec2::splat(28.0), move |ui, args| {
+                        ui.painter().circle_filled(args.rect.center(), 9.0, color);
+                    });
+                    let row = egui::Button::selectable(selected, entry.label(26.0))
+                        .right_text(dot)
                         .wrap()
                         .min_size(vec2(ui.available_width(), 74.0));
-                    if !matches!(entry, Entry::Mounted(_, Status::Active { .. })) {
-                        let (status, color) = entry.status();
-                        row = row.right_text(RichText::new(status).size(24.0).color(color));
-                    }
                     let button = ui.add(row);
                     home.view
                         .widgets
@@ -338,6 +344,6 @@ fn package_lines(ui: &mut egui::Ui, package: &Package, language: &str) {
 /// What a waiting package misses, a line each.
 fn missing_lines(ui: &mut egui::Ui, missing: &[Missing]) {
     for m in missing {
-        line(ui, &reason(m), 24.0, WAITING);
+        line(ui, &reason(m), 24.0, INACTIVE);
     }
 }
