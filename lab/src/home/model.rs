@@ -7,6 +7,8 @@ pub(super) struct HomeModel {
     applied: Config,
     settings: Settings,
     package: usize,
+    python_available: Option<bool>,
+    integration: usize,
     /// The field (of `investigations::fields()`), its engine, and the engine's feature, by index.
     field: usize,
     engine: usize,
@@ -37,6 +39,8 @@ impl HomeModel {
             applied: saved,
             settings,
             package: 0,
+            python_available: None,
+            integration: 0,
             field: 0,
             engine: 0,
             feature: 0,
@@ -68,6 +72,14 @@ impl HomeModel {
 
     pub(super) fn page(&self) -> Page {
         self.page
+    }
+
+    pub(super) fn integration(&self) -> usize {
+        self.integration
+    }
+
+    pub(super) fn python_available(&self) -> Option<bool> {
+        self.python_available
     }
 
     pub(super) fn package(&self) -> usize {
@@ -292,14 +304,22 @@ pub(super) fn home_update(m: &mut HomeModel, msg: HomeMsg) -> Vec<HomeEffect> {
     use HomeMsg::*;
     let mut effects = Vec::new();
     match msg {
-        GoTo(page) => m.page = page,
+        GoTo(page) => {
+            m.page = page;
+            if page == Page::Packages && m.python_available.is_none() {
+                effects.push(HomeEffect::CheckPython);
+            }
+        }
+        PythonAvailable(available) => m.python_available = Some(available),
         Back => {
             if !m.back(&mut effects) {
                 effects.push(HomeEffect::Navigate(Navigate::user(Choice::Quit)));
             }
         }
         PickField(i) => m.open_field(i),
-        PickPackage(i) => m.package = i,
+        PickPackage(i) => (m.package, m.integration) = (i, 0),
+        PickIntegration(i) => m.integration = i,
+        CopyIntegration(text) => effects.push(HomeEffect::CopyIntegration(text)),
         PickEngine(i) => {
             m.engine = i;
             (m.feature, m.part, m.open, m.edition) = (0, 0, false, None);
@@ -384,6 +404,21 @@ mod tests {
             themes: Vec::new(),
             theme_errors: Vec::new(),
         })
+    }
+
+    #[test]
+    fn packages_show_a_pending_probe_and_keep_its_result() {
+        let mut m = model();
+        let open = || HomeMsg::GoTo(Page::Packages);
+        assert!(matches!(
+            home_update(&mut m, open()).as_slice(),
+            [HomeEffect::CheckPython]
+        ));
+        assert_eq!(m.python_available(), None);
+        home_update(&mut m, HomeMsg::Back);
+        home_update(&mut m, HomeMsg::PythonAvailable(false));
+        assert!(home_update(&mut m, open()).is_empty());
+        assert_eq!(m.python_available(), Some(false));
     }
 
     #[test]

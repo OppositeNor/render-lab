@@ -1,0 +1,24 @@
+id = "mcp"
+name = "Render Lab MCP"
+author = "Render Lab Official"
+license = "MIT"
+description-text = "mcp-description"
+export = []
+import.required = []
+
+[[provides]]
+type = "resource"
+path = "resources.toml"
+
+[[provides]]
+type = "tool"
+key = "mcp"
+runtime = "python3"
+
+[[provides]]
+type = "integration"
+key = "setup"
+title-text = "mcp-setup"
+prompt-text = "mcp-install"
+tool = "mcp"
+json-path = []

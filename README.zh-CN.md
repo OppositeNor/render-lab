@@ -118,7 +118,7 @@ cargo run --release
 | [前置知识与公式](docs/learning-content.zh-CN.md) | 知识图谱、观众层次和公式标签 |
 | [架构与代码导览](docs/architecture.zh-CN.md) | 共享实验室、包、资源、着色器和数值声明 |
 | [添加研究](docs/adding-investigations.zh-CN.md) | Investigation 库、协商、着色和 pass 链 |
-| [添加 MCP 功能](docs/adding-an-mcp-feature.zh-CN.md) | 适配器设计提案、示例和测试 |
+| [添加 MCP 功能](docs/adding-an-mcp-feature.zh-CN.md) | Python 包、RPC 工具及测试 |
 | [视频构建器](tools/video/README.zh-CN.md) | 分镜、检查、旁白、时间线、字幕和录制 |
 | [实验报告](tools/experiments/README.zh-CN.md) | 结果表格、图表和图像网格 |
 | [贡献指南](CONTRIBUTING.zh-CN.md) | issue、pull request、检查和自动审查 |

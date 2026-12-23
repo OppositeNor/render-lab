@@ -2,10 +2,10 @@
 
 [Render Lab](../README.md) · [Build](../BUILD.md) · [简体中文](adding-an-mcp-feature.zh-CN.md)
 
-**Design proposal.** The lab already provides [JSON-RPC and CLI commands](usage.md).
-The [MCP adapter](https://github.com/OppositeNor/render-lab/issues/41) is still planned.
-You can run the shell examples today. The Python example describes a proposed interface for
-`tools/mcp/`. When the adapter lands, check its registry and tests for the final names.
+The [MCP package](../packages/mcp/manifest.toml) provides a stdio server. See the
+[setup instructions](usage.md#mcp) to connect a client. The lab launches a Python tool and
+provides the [RPC interface](usage.md). The package owns MCP initialization, tool selection
+and the conversion of RPC results to MCP content.
 
 A feature is a group of related tools. Start with one operation an agent needs, such as
 “check whether my Rust records match the shader layout without disturbing the open demo.”
@@ -44,7 +44,27 @@ in a `Msg` with `Source::Agent` and pass it to [`Viewer::send`](../lab/src/viewe
 Map any `Refusal` to an RPC error in [the backend](../lab/src/rpc/backend.rs). Request I/O
 through an [`Effect`](../lab/src/viewer/effect.rs) that the runtime executes.
 
-## 2. Work through one query
+## 2. Expose an RPC method
+
+Follow `camera.get` in [the server](../packages/mcp/tools/mcp.py). Its name in `METHODS`
+makes it a candidate for `session_camera_get`. At startup, `catalog` calls `describe` and
+keeps only methods the private RPC session offers. Their descriptions and input schemas
+come from the running binary. To add a method that takes JSON and returns JSON, add its RPC
+name to that list and check the generated name for collisions.
+
+Use `call` for results that need conversion. For example, `session_read` offers only PNG,
+so `catalog` removes the format choice and `call` requests PNG at a default maximum side
+of 1024 pixels. It returns the image and a separate text block with the frame metadata.
+RPC failures become tool errors with their code and details intact.
+
+Run `python3 -m unittest tools/test_package_tools.py` after a release build. Extend
+`test_mcp_stdio` with your tool's schema, a call and an error case. Set `RENDER_LAB_TEST_GPU=1` to include the offscreen test. For a GPU operation,
+open a demo first and verify that subsequent calls use the same session. Run GPU checks
+one at a time. Only the explicitly listed methods are available. Jobs, cancellation,
+CLI wrappers and shared scheduling below are proposals for future extensions.
+
+### Proposed standalone query
+
 
 Take `query_layout` from the [introspection proposal](https://github.com/OppositeNor/render-lab/issues/44).
 It takes one required string, `package`, and returns the lab's `wgsl` and `checks` fields.
@@ -59,7 +79,7 @@ The [CLI implementation](../lab/src/cli/report.rs) returns the checks even when 
 mismatches. Preserve that distinction. A mismatch is a completed check with a finding.
 A failed launch or malformed JSON means the tool could not obtain a report.
 
-In the proposed adapter, add the tool to `tools/mcp/features/introspection.py`.
+A future CLI wrapper could use a registry like the following pseudocode.
 
 ```python
 from ..context import Context
@@ -85,7 +105,7 @@ Reject duplicate public names at startup. For another query in this module, add 
 decorated function. Use names that tell callers what they get, such as `query_resources`
 for the package catalog and `graph_resources` for an image of the frame's resources.
 
-## 3. Handle shared state and output
+## 3. Proposal · Handle shared state and output
 
 - **Session tools** use the adapter's persistent RPC connection. Forward the `instance`
   returned by `open` when a call depends on that demo. It detects a replaced demo.
@@ -106,9 +126,9 @@ for the package catalog and `graph_resources` for an image of the frame's resour
 - **Failures** should retain RPC error codes, kinds and details, or CLI exit status and
   relevant stderr. Apply timeouts in the runner. Never build the lab implicitly.
 
-## 4. Verify the feature
+## 4. Proposal · Verify the feature
 
-Put tests beside the feature's peers in `tools/mcp/tests/`. For `query_layout`, use a fake
+Extend `tools/test_package_tools.py`. For `query_layout`, use a fake
 runner first, then compare with the installed binary.
 
 | Case | Expected observation |

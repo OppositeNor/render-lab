@@ -319,6 +319,8 @@ pub struct Home {
     view: HomeView,
     timelines: Vec<Option<Vec<Result<TimelineSummary, String>>>>,
     worker: Option<crate::install::Install>,
+    python_probe: Option<runtime::Task>,
+    clipboard_transfer: Option<runtime::Task>,
 }
 
 struct HomeView {
@@ -331,6 +333,7 @@ struct HomeView {
     min_text: f32,
     /// Whether a control was clicked since the window last played a click.
     clicked: bool,
+    clipboard: Option<String>,
     /// Messages over the page (src/popup.rs), such as where a screenshot went.
     popups: Popups,
     music: Option<Volume>,
@@ -370,11 +373,14 @@ impl Home {
             model: HomeModel::new(settings),
             timelines: investigations::all().iter().map(|_| None).collect(),
             worker: None,
+            python_probe: None,
+            clipboard_transfer: None,
             view: HomeView {
                 icons: Vec::new(),
                 widgets: Vec::new(),
                 min_text: f32::INFINITY,
                 clicked: false,
+                clipboard: None,
                 music: None,
                 popups: Popups::default(),
             },
@@ -473,6 +479,9 @@ enum HomeMsg {
     Back,
     PickField(usize),
     PickPackage(usize),
+    PythonAvailable(bool),
+    PickIntegration(usize),
+    CopyIntegration(String),
     PickEngine(usize),
     PickFeature(usize),
     Select(&'static dyn Investigation),
@@ -499,6 +508,8 @@ enum HomeMsg {
 }
 
 enum HomeEffect {
+    CheckPython,
+    CopyIntegration(String),
     ListThemes,
     Interface(bool),
     Save(Box<Config>),

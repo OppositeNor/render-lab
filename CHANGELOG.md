@@ -4,6 +4,12 @@ Notable changes to Render Lab. The format follows [Keep a Changelog](https://kee
 
 ## [Unreleased]
 
+### Added
+
+- The Packages page offers one installation prompt you can paste into any MCP-capable agent.
+
+- Packages can provide Python tools. `render-lab tools` reports availability and `render-lab tool mcp` starts the optional stdio MCP server with a private RPC session. See [setup](docs/usage.md#mcp).
+
 ## [0.1.1] - 2026-12-23
 
 ### Added

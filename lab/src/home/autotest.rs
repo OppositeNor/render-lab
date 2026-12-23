@@ -552,6 +552,34 @@ impl Autotest<'_> {
         );
     }
 
+    /// Offscreen clicks stop at the clipboard request. Only the desktop window writes to the clipboard.
+    fn package_integrations(&mut self) {
+        let Some(package) = resources::packages()
+            .iter()
+            .find(|p| !p.integrations.is_empty() && crate::packages::status(p).active().is_some())
+        else {
+            return;
+        };
+        let executable = std::env::current_exe().unwrap();
+        self.click(&format!("package:{}", package.name));
+        for client in &package.integrations {
+            let tab = format!("integration:{}", client.key);
+            let selected = if package.integrations.len() == 1 {
+                !self.has(&tab)
+            } else {
+                self.click(&tab).is_some()
+            };
+            let copied = self.click("copy-integration").is_some();
+            let expected = client.preview(&package.name, executable.to_str().unwrap());
+            self.check(
+                "copying the package integration",
+                selected && copied && expected.is_some() && self.home.view.clipboard == expected,
+                client.key.clone(),
+            );
+            self.home.view.clipboard = None;
+        }
+    }
+
     /// The title's Packages: the page lists every package, mounted, waiting, or refused; Back and Esc return to the
     /// title.
     fn packages(&mut self) {
@@ -576,6 +604,7 @@ impl Autotest<'_> {
                 names.len()
             ),
         );
+        self.package_integrations();
         let second = self
             .home
             .view

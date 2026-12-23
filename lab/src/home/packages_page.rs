@@ -51,13 +51,15 @@ impl Entry {
         job
     }
 
-    fn status(&self) -> (&'static str, Color32) {
+    fn status(&self, python: Option<bool>) -> (&'static str, Color32) {
         match self {
-            Entry::Mounted(_, Status::Active { unavailable, .. }) => {
-                let color = if unavailable.is_empty() {
-                    ACTIVE
-                } else {
-                    INCOMPLETE
+            Entry::Mounted(p, Status::Active { unavailable, .. }) => {
+                let color = match python {
+                    _ if !unavailable.is_empty() => INCOMPLETE,
+                    _ if p.tools.is_empty() => ACTIVE,
+                    None => palette::text_dim(),
+                    Some(true) => ACTIVE,
+                    Some(false) => INCOMPLETE,
                 };
                 (tr("packages-status_active"), color)
             }
@@ -175,6 +177,7 @@ impl Home {
             glass_panel(ink.painter, rect, 18, true);
         }
 
+        self.poll_python();
         let entries = entries();
         self.column_area(
             ctx,
@@ -184,7 +187,7 @@ impl Home {
             |home, ui| {
                 for (index, entry) in entries.iter().enumerate() {
                     let selected = index == home.model.package();
-                    let (_, color) = entry.status();
+                    let (_, color) = entry.status(home.model.python_available());
                     let dot = egui::Atom::paint(Vec2::splat(28.0), move |ui, args| {
                         ui.painter().circle_filled(args.rect.center(), 9.0, color);
                     });
@@ -234,6 +237,28 @@ impl Home {
                 package_lines(ui, package, language);
                 match status {
                     Status::Active { unavailable, .. } => {
+                        for key in &package.tools {
+                            let name = format!("{}.{key}", package.name);
+                            let (message, color) = match self.model.python_available() {
+                                None => (
+                                    tr_with(
+                                        "packages-python_checking",
+                                        args!(name = name.as_str()),
+                                    ),
+                                    palette::text_dim(),
+                                ),
+                                Some(false) => (
+                                    tr_with("packages-python_missing", args!(name = name.as_str())),
+                                    INCOMPLETE,
+                                ),
+                                Some(true) => (
+                                    tr_with("packages-python_ready", args!(name = name.as_str())),
+                                    palette::text(),
+                                ),
+                            };
+                            line(ui, &message, 24.0, color);
+                        }
+                        self.integration_controls(ui, ink, package);
                         return self.unavailable_lines(ui, ink, package, unavailable);
                     }
                     Status::Wait(missing) => missing_lines(ui, missing),
@@ -249,8 +274,98 @@ impl Home {
         None
     }
 
+    fn integration_controls(&mut self, ui: &mut egui::Ui, ink: &ui::Ink, package: &Package) {
+        use crate::packages::integration::Format;
+        let clients = &package.integrations;
+        let heading = match clients.as_slice() {
+            [] => return,
+            [only] => i18n::try_package_text(&package.name, &only.title).unwrap_or(&only.key),
+            _ => tr("packages-integrations"),
+        };
+        ui.add_space(20.0);
+        ui.label(
+            RichText::new(heading)
+                .font(FontId::new(26.0, ui::bold()))
+                .color(palette::text()),
+        );
+        if clients.len() > 1 {
+            ui.horizontal_wrapped(|ui| {
+                for (i, client) in clients.iter().enumerate() {
+                    let title =
+                        i18n::try_package_text(&package.name, &client.title).unwrap_or(&client.key);
+                    let row = egui::Button::selectable(
+                        self.model.integration() == i,
+                        RichText::new(title).size(24.0),
+                    )
+                    .min_size(vec2(110.0, 46.0));
+                    let button = ui.add(row);
+                    self.view
+                        .widgets
+                        .push((format!("integration:{}", client.key), button.rect));
+                    if button.clicked() {
+                        self.send(HomeMsg::PickIntegration(i));
+                    }
+                }
+            });
+        }
+        let Some(client) = package.integrations.get(self.model.integration()) else {
+            return;
+        };
+        let Some(exe) = std::env::current_exe()
+            .ok()
+            .and_then(|p| p.into_os_string().into_string().ok())
+            .filter(|path| !path.chars().any(char::is_control))
+        else {
+            error_line(ui, tr("packages-path_error"));
+            return;
+        };
+        let Some(text) = client.preview(&package.name, &exe) else {
+            error_line(ui, tr("packages-prompt_missing"));
+            return;
+        };
+        let label = match (&client.prompt, &client.format) {
+            (Some(_), _) => tr("packages-copy_prompt"),
+            (_, Format::Command(_)) => tr("packages-copy_command"),
+            (_, Format::Json(_)) => tr("packages-copy_json"),
+        };
+        let size = ink.measure(label, 24.0, ui::bold()).x + 48.0;
+        let button = glass_button(
+            ui,
+            vec2(size, 46.0),
+            label,
+            24.0,
+            self.clipboard_transfer.is_none(),
+        );
+        self.view
+            .widgets
+            .push(("copy-integration".into(), button.rect));
+        if button.clicked() {
+            self.send(HomeMsg::CopyIntegration(text.clone()));
+        }
+        let font = if client.prompt.is_some() {
+            FontFamily::Proportional
+        } else {
+            FontFamily::Monospace
+        };
+        egui::Frame::new()
+            .fill(Color32::from_black_alpha(70))
+            .corner_radius(10)
+            .inner_margin(14)
+            .show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(&text)
+                            .font(FontId::new(24.0, font))
+                            .color(palette::text()),
+                    )
+                    .wrap(),
+                );
+            });
+    }
+
     fn package_heading(&mut self, ui: &mut egui::Ui, ink: &ui::Ink, entry: &Entry) {
-        let (label, color) = entry.status();
+        let (label, color) = entry.status(self.model.python_available());
         ui.horizontal_wrapped(|ui| {
             let name = ui.label(entry.label(32.0));
             self.view
