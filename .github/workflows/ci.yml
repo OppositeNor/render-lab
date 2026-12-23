@@ -65,7 +65,7 @@ jobs:
           python3 tools/check_skills.py
           python3 tools/check_sizes.py
           python3 tools/lamlet_fmt.py --check
-          for test in tools/video/test_*.py tools/experiments/test_report.py tools/test_lamlet_fmt.py tools/test_publish_narration.py tools/test_frame_identity.py tools/test_rpc_check.py tools/test_rpc_properties.py; do
+          for test in tools/video/test_*.py tools/experiments/test_report.py tools/test_lamlet_fmt.py tools/test_publish_narration.py tools/test_frame_identity.py tools/test_package_tools.py tools/test_rpc_check.py tools/test_rpc_properties.py; do
             python3 -m unittest "$test"
           done
       - name: Clippy
@@ -158,6 +158,8 @@ jobs:
       # The RPC checks' Python dependencies, which the tests below need whether the optional check runs or not.
       - name: Python packages
         run: pip install numpy pillow
+      - name: Package tool tests
+        run: python -m unittest tools/test_package_tools.py
       - name: RPC listen check (Direct3D 12, WARP)
         continue-on-error: true
         timeout-minutes: 30
@@ -203,6 +205,7 @@ jobs:
         timeout-minutes: 60
         run: |
           pip install numpy pillow
+          RENDER_LAB_TEST_GPU=1 python3 -m unittest tools/test_package_tools.py
           python3 tools/rpc_check.py --package godot_ssr --phase session --phase values --phase inspect --phase reload --phase demo --allow-dirty
           python3 tools/rpc_check.py --package godot_ssr --phase session --transport listen
           python3 tools/rpc_properties.py --all --package godot_ssr

@@ -12,7 +12,7 @@ bottom-left corner. A photosensitivity warning covers it first, in the configure
 again, in the new language, whenever a saved setting changes the language.
 
 - **Packages** lists packages on the left, with refused and waiting packages first. The gray ID under a display name
-  is the value to use with `--package`. A green dot means active, orange means active with optional packages
+  is the value to use with `--package`. A green dot means active, orange means active with optional packages or a tool runtime
   unavailable, and red means waiting or refused. Select a package to see its status, author, license and any description,
   missing dependencies or narration downloads on the right. If the manifest cannot be read, the panel shows the
   directory ID, refusal status and error.
@@ -87,6 +87,61 @@ command takes `--package PACKAGE` (default: the first one listed):
 ```bash
 cargo run --release -- --package o3de_lighting selftest --report o3de.json   # the port against its CPU mirror, frames, sources
 ```
+
+## MCP
+
+The optional [MCP package](../packages/mcp/manifest.toml) uses system Python 3.10 or later
+in the Python 3 series and the standard library. Run `render-lab tools` to check availability.
+Open **Packages → Render Lab MCP → Set up MCP**, click **Copy prompt**, and paste it into
+your agent on the same machine. The prompt asks the agent to install the server and includes
+the executable path and arguments. The agent chooses how to configure its client.
+
+On Linux the Copy button uses `wl-copy`, `xclip` or `xsel`. The preview stays visible if copying fails.
+The preview uses the running binary's absolute path. Update the client configuration if you move it.
+For manual setup, the launch entry looks like this.
+
+```json
+{"command": "/absolute/path/to/render-lab", "args": ["tool", "mcp.mcp"]}
+```
+
+The first `mcp` is the package ID and the second is its tool key. The short form
+`render-lab tool mcp` works when the key is unique. The client starts a private offscreen
+session. Call `session_investigations`, then `session_open` with a package ID, then
+`session_read` for a PNG. You can also list packages, change values and the camera,
+step frames, list images and inspect the graph or GPU timings. Calls run in sequence.
+Closing stdin ends the session. Restart the server after rebuilding the lab.
+
+### Python tools in packages
+
+A trusted package can ship a single file `tools/example.py` by adding this manifest entry.
+
+```toml
+[[provides]]
+type = "tool"
+key = "example"
+runtime = "python3"
+```
+
+To offer setup instructions for a client, declare one `[[provides]]` with `type = "integration"`
+per option. Give it a unique `key`, a localized `title-text` and a `tool` key from the same package.
+A `command` array supplies the words before the quoted executable and tool arguments.
+A `json-path` array wraps the launch entry in successive keys, with `[]` for a bare entry.
+Choose one format per option. Add `prompt-text` with a Fluent key for instructions to prepend
+to the generated text. The [MCP package](../packages/mcp/manifest.toml) uses this with `json-path = []`
+so an agent receives the executable and argument list as data.
+
+The lab cooks the script alongside the manifest. Only an explicit `render-lab tool example -- ARG`
+runs it, with the user's permissions, inherited standard streams and the caller's working directory.
+The lab sets `RENDER_LAB_BIN`, `RENDER_LAB_ROOT`, `RENDER_LAB_PACKAGE_DIR` and `RENDER_LAB_VERSION`.
+Python runs in isolated mode. Keep the tool self-contained. Render Lab never installs dependencies.
+
+The lab checks Python once on demand, looking on PATH for `python3` then `python`
+(on Windows, `py -3`, `python`, then `python3`). To select an interpreter explicitly, set
+`RENDER_LAB_PYTHON` to its absolute executable path in the client's environment and restart.
+This overrides PATH. An unavailable interpreter leaves the package active with an orange dot
+and an explanation on the Packages page. `tools --json` and each package's `tools` in
+`packages --json` and RPC report `available` and `reason`. The check covers the interpreter.
+The script reports any additional dependency errors on stderr when run.
 
 ## Driving the lab from another program (`render-lab rpc`)
 

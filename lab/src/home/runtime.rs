@@ -66,6 +66,7 @@ impl Home {
                         worker.download.start();
                     }
                 }
+                HomeEffect::CopyIntegration(text) => self.view.clipboard = Some(text),
                 HomeEffect::Click => self.view.clicked = true,
                 HomeEffect::Music(volume) => self.view.music = Some(volume),
                 HomeEffect::Navigate(to) => return Some(to),

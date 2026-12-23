@@ -143,7 +143,8 @@ fn package(m: &Package, status: Value, unusable: &[String]) -> Value {
         .iter()
         .map(|d| json!({"name": d.name, "available": available(d)}))
         .collect();
-    let mut out = json!({"dependencies": dependencies, "id": m.name, "name": m.display_name, "author": m.author, "contact": m.contact, "license": m.license, "manifest": m.manifest, "import": {"required": m.imports, "optional": optional}, "export": m.exports, "library": library, "demos": demos, "fields": fields, "field": m.field});
+    let tools = super::tools::report(m, status["status"] == "active");
+    let mut out = json!({"tools": tools, "dependencies": dependencies, "id": m.name, "name": m.display_name, "author": m.author, "contact": m.contact, "license": m.license, "manifest": m.manifest, "import": {"required": m.imports, "optional": optional}, "export": m.exports, "library": library, "demos": demos, "fields": fields, "field": m.field});
     if let (Some(out), Value::Object(status)) = (out.as_object_mut(), status) {
         out.extend(status);
     }

@@ -1,0 +1,147 @@
+"""End-to-end tests against the release binary. No GPU or Python dependencies needed."""
+
+import base64
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+LAB = Path(__file__).resolve().parents[1] / "target/release/render-lab"
+if os.name == "nt":
+    LAB = LAB.with_suffix(".exe")
+
+
+def lab(*args: str, lines: str = "", **env: str) -> subprocess.CompletedProcess[str]:
+    settings = dict(os.environ, RENDER_LAB_PYTHON=sys.executable, RENDER_LAB_ONLY_PACKAGES="render_lab,mcp,godot_ssr")
+    settings.update(env)
+    return subprocess.run(
+        [LAB, *args], env=settings, input=lines, capture_output=True,
+        text=True, encoding="utf-8", timeout=90,
+    )
+
+
+class PackageTools(unittest.TestCase):
+    def test_missing_runtime(self) -> None:
+        env = {"RENDER_LAB_PYTHON": str(LAB.parent / "no-such-interpreter")}
+        packages = json.loads(lab("packages", "--json", **env).stdout)
+        package = next(p for p in packages if p["id"] == "mcp")
+        self.assertEqual(package["status"], "active")
+        tool, = package["tools"]
+        self.assertFalse(tool["available"])
+        self.assertIn("RENDER_LAB_PYTHON", tool["reason"])
+        self.assertEqual(json.loads(lab("tools", "--json", **env).stdout), [tool])
+        failed = lab("tool", "mcp", **env)
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertEqual(failed.stdout, "")
+        self.assertIn(tool["reason"], failed.stderr)
+
+    def test_cook_and_run(self) -> None:
+        with tempfile.TemporaryDirectory() as root:
+            output = Path(root) / "built"
+            env = {"RENDER_LAB_ROOT": root, "RENDER_LAB_PACKAGES": str(output),
+                   "RENDER_LAB_ONLY_PACKAGES": "example,second"}
+            for name in ("example", "second"):
+                package = Path(root) / "packages" / name
+                (package / "tools").mkdir(parents=True)
+                (package / "manifest.toml").write_text(
+                    f'name = "{name}"\nauthor = "a"\nlicense = "MIT"\nexport = []\nimport.required = []\n'
+                    '[[provides]]\ntype = "tool"\nkey = "echo"\nruntime = "python3"\n',
+                    encoding="utf-8",
+                )
+                (package / "tools/echo.py").write_text(
+                    'import os, sys\nfrom pathlib import Path\n'
+                    'assert Path(os.environ["RENDER_LAB_PACKAGE_DIR"]) == Path(__file__).parent.parent\n'
+                    'print(sys.argv[1], input())\nsys.exit(7)\n', encoding="utf-8",
+                )
+            listing = lab("tools", "--json", **env)
+            self.assertEqual(len(json.loads(listing.stdout)), 2)
+            self.assertIn("ambiguous", lab("tool", "echo", **env).stderr)
+            env["RENDER_LAB_ROOT"] = str(output)
+            result = lab("tool", "example.echo", "--", "--a b", lines="你好\n", **env)
+            self.assertEqual(result.returncode, 7, result.stderr)
+            self.assertEqual(result.stdout, "--a b 你好\n")
+
+    def test_single_install_prompt(self) -> None:
+        for locale in ("en", "zh-CN"):
+            result = lab("text", "mcp", "--locale", locale)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            texts = json.loads(result.stdout)
+            prompts = [key for key in texts if key.startswith("mcp-install")]
+            self.assertEqual(prompts, ["mcp-install"])
+            self.assertIn("Render Lab MCP", texts["mcp-install"])
+            self.assertIn("stdio", texts["mcp-install"])
+
+    def test_mcp_stdio(self) -> None:
+        requests = [
+            {"id": 1, "method": "initialize", "params": {"protocolVersion": "2025-11-25",
+                "clientInfo": {"name": "test", "version": "1"}, "capabilities": {}}},
+            {"method": "notifications/initialized"},
+            {"id": "list", "method": "tools/list"},
+            {"id": 3, "method": "tools/call", "params": {"name": "session_investigations"}},
+            {"id": 4, "method": "tools/call", "params": {"name": "session_camera_get"}},
+            {"id": 5, "method": "tools/call", "params": {"name": "session_experiment"}},
+            {"id": 6, "method": "ping"},
+        ]
+        lines = "".join(json.dumps({"jsonrpc": "2.0", **r}) + "\n" for r in requests)
+        result = lab("tool", "mcp", lines=lines)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        replies = [json.loads(line) for line in result.stdout.splitlines()]
+        self.assertEqual([r["id"] for r in replies], [1, "list", 3, 4, 5, 6])
+        self.assertEqual(replies[0]["result"]["capabilities"], {"tools": {}})
+        tools = {t["name"]: t for t in replies[1]["result"]["tools"]}
+        self.assertIn("package", tools["session_open"]["inputSchema"]["required"])
+        self.assertNotIn("format", tools["session_read"]["inputSchema"]["properties"])
+        self.assertIn("godot_ssr", replies[2]["result"]["content"][0]["text"])
+        self.assertTrue(replies[3]["result"]["isError"])
+        self.assertIn("not-open", replies[3]["result"]["content"][0]["text"])
+        self.assertEqual(replies[4]["error"]["code"], -32602)
+        self.assertEqual(replies[5]["result"], {})
+
+    def test_mcp_handles_bad_requests_without_closing(self) -> None:
+        lines = (
+            'invalid json\n'
+            '{"jsonrpc":"2.0","id":1,"method":"tools/list"}\n'
+            '{"jsonrpc":"2.0","id":2,"method":"initialize","params":{"protocolVersion":"unknown"}}\n'
+            '{"jsonrpc":"2.0","method":"notifications/initialized"}\n'
+            '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"session_open"}}\n'
+            '{"jsonrpc":"2.0","id":4,"method":"ping"}\n'
+        )
+        result = lab("tool", "mcp", lines=lines)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        replies = [json.loads(line) for line in result.stdout.splitlines()]
+        self.assertEqual(replies[0]["error"]["code"], -32700)
+        self.assertEqual(replies[1]["error"]["code"], -32600)
+        self.assertEqual(replies[2]["result"]["protocolVersion"], "2025-11-25")
+        self.assertTrue(replies[3]["result"]["isError"])
+        self.assertIn("missing-parameter", replies[3]["result"]["content"][0]["text"])
+        self.assertEqual(replies[4]["result"], {})
+
+    @unittest.skipUnless(os.environ.get("RENDER_LAB_TEST_GPU"), "requires an offscreen GPU")
+    def test_mcp_demo(self) -> None:
+        requests = [
+            {"id": 1, "method": "initialize", "params": {"protocolVersion": "2025-11-25",
+                "clientInfo": {"name": "test", "version": "1"}, "capabilities": {}}},
+            {"method": "notifications/initialized"},
+        ]
+        for key, args in [
+            ("open", {"package": "godot_ssr", "width": 640, "height": 360}),
+            ("camera_get", {}), ("step", {"frames": 1}), ("read", {"maxSide": 256}),
+        ]:
+            requests.append({"id": key, "method": "tools/call",
+                             "params": {"name": f"session_{key}", "arguments": args}})
+        lines = "".join(json.dumps({"jsonrpc": "2.0", **r}) + "\n" for r in requests)
+        result = lab("tool", "mcp.mcp", lines=lines)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        replies = [json.loads(line) for line in result.stdout.splitlines()]
+        self.assertEqual([r["id"] for r in replies], [1, "open", "camera_get", "step", "read"])
+        for reply in replies[1:]:
+            self.assertFalse(reply["result"]["isError"], reply["result"]["content"][0])
+        metadata, image = replies[-1]["result"]["content"]
+        self.assertEqual(image["mimeType"], "image/png")
+        png = base64.b64decode(image["data"], validate=True)
+        self.assertTrue(png.startswith(b"\x89PNG\r\n\x1a\n"))
+        self.assertEqual(int.from_bytes(png[16:20], "big"), 256)
+        self.assertEqual(json.loads(metadata["text"])["width"], 256)

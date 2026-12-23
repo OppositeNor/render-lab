@@ -34,6 +34,8 @@
 //!   - `"resource"`: a collection, the file at `path` (relative to the
 //!     manifest), of `[[resource]]` and `[[shader]]` tables (the format is in
 //!     src/pipeline);
+//!   - `"integration"`: a command prefix or JSON path for configuring a client to launch a tool;
+//!   - `"tool"`: a `python3` script at `tools/<key>.py`, launched explicitly (src/packages/tools.rs);
 //!   - `"demo"`: a narrated timeline the viewer plays: its `key`, `title`,
 //!     `edition` (its name on the homepage's picker), the resources of its
 //!     `timeline` and `audio`, and, if given, `for`: the imported package whose
@@ -82,8 +84,10 @@ use std::path::{Path, PathBuf};
 mod dependencies;
 mod fields;
 mod imports;
+pub(crate) mod integration;
 mod report;
 mod resolve;
+pub(crate) mod tools;
 pub use dependencies::{Missing, Scan, Why, scan, scan_beside, seen};
 pub use fields::Field;
 pub use report::{
@@ -170,6 +174,9 @@ pub struct Package {
     pub library: Option<(String, String)>,
     /// Its collections, in the order the manifest lists them.
     pub collections: Vec<PathBuf>,
+    /// Keys of the package’s Python tools.
+    pub tools: Vec<String>,
+    pub integrations: Vec<integration::Integration>,
     pub demos: Vec<Demo>,
     pub series: Vec<Series>,
     /// The fields of study it declares, and the one its investigations are in (`field`, a full key once scanned).
@@ -410,13 +417,7 @@ fn read(root: &Path, dir: &Path) -> Result<(Package, Vec<(String, String)>), Str
     };
     let (imports, optional_imports) = imports::read_imports(table, &fail)?;
     let exports = strings(table, "export", &fail)?;
-    let Provided {
-        collections,
-        demos,
-        series,
-        fields,
-        references,
-    } = read_provides(table, dir, &imports, &fail)?;
+    let provided = read_provides(table, dir, &imports, &fail)?;
     let notices = read_notices(table, dir, &fail)?;
     let credit = string(table, "credit-text", &fail)?;
     let description = string(table, "description-text", &fail)?;
@@ -449,10 +450,12 @@ fn read(root: &Path, dir: &Path) -> Result<(Package, Vec<(String, String)>), Str
         imports,
         exports,
         library,
-        collections,
-        demos,
-        series,
-        fields,
+        collections: provided.collections,
+        tools: provided.tools,
+        integrations: provided.integrations,
+        demos: provided.demos,
+        series: provided.series,
+        fields: provided.fields,
         field,
         notices,
         credit,
@@ -463,7 +466,7 @@ fn read(root: &Path, dir: &Path) -> Result<(Package, Vec<(String, String)>), Str
         waits_on,
         cooked_without,
     };
-    Ok((package, references))
+    Ok((package, provided.references))
 }
 
 /// Checks that the package in `dir` is a narration package of `narrated` and no more, before it is installed
@@ -492,7 +495,8 @@ pub fn check_narration(dir: &Path, narrated: &str) -> Result<(), String> {
             "a narration package's demos are each `for = \"{narrated}\"`"
         ));
     }
-    let provides_more = !(package.series.is_empty()
+    let provides_more = !(package.tools.is_empty()
+        && package.series.is_empty()
         && package.fields.is_empty()
         && package.requires.is_empty()
         && package.dependencies.is_empty()
@@ -542,11 +546,34 @@ fn check_narration_collection(dir: &Path, collection: &Path) -> Result<(), Strin
 /// What a manifest provides: its resource collections, demos, series, and fields, and each demo's timeline and
 /// audio as written.
 struct Provided {
+    integrations: Vec<integration::Integration>,
+    tools: Vec<String>,
     collections: Vec<PathBuf>,
     demos: Vec<Demo>,
     series: Vec<Series>,
     fields: Vec<Field>,
     references: Vec<(String, String)>,
+}
+
+fn collection_path(
+    dir: &Path,
+    file: &str,
+    fail: &dyn Fn(String) -> String,
+) -> Result<PathBuf, String> {
+    let target = dir.join(file);
+    // Names joined by single `/`s, so the path is the one spelling of its place in the package.
+    let parts: Vec<_> = Path::new(&file).components().collect();
+    let names = parts.iter().map(|c| match c {
+        std::path::Component::Normal(name) => name.to_str(),
+        _ => None,
+    });
+    let plain = names.collect::<Option<Vec<_>>>().map(|n| n.join("/"));
+    if plain.as_deref() != Some(file) || !target.is_file() {
+        return Err(fail(format!(
+            "resource `{file}`: no such file (a path inside the package, names joined by `/`, without `.` or `..`)"
+        )));
+    }
+    Ok(target)
 }
 
 /// A manifest's `[[provides]]`: its resource collections, demos, and series, and each demo's timeline and audio
@@ -557,6 +584,8 @@ fn read_provides(
     imports: &[String],
     fail: &dyn Fn(String) -> String,
 ) -> Result<Provided, String> {
+    let mut integrations = Vec::new();
+    let mut tools = Vec::new();
     let mut collections = Vec::new();
     let mut demos = Vec::new();
     let mut series = Vec::new();
@@ -573,11 +602,13 @@ fn read_provides(
     for entry in provides {
         let kind = string(entry, "type", fail)?.ok_or_else(|| {
             fail(
-                "a `[[provides]]` needs `type`, \"resource\", \"demo\", \"series\", or \"field\""
+                "a `[[provides]]` needs `type`, \"resource\", \"demo\", \"series\", \"tool\", \"integration\", or \"field\""
                     .into(),
             )
         })?;
         let allowed: &[&str] = match kind.as_str() {
+            "integration" => integration::KEYS,
+            "tool" => &["type", "key", "runtime"],
             "resource" => &["type", "path"],
             "demo" => &[
                 "type", "key", "title", "edition", "timeline", "audio", "for",
@@ -586,7 +617,7 @@ fn read_provides(
             "field" => fields::FIELD_KEYS,
             other => {
                 return Err(fail(format!(
-                    "unknown type `{other}` (a package provides \"resource\", \"demo\", \"series\", or \"field\")"
+                    "unknown type `{other}` (a package provides \"resource\", \"demo\", \"series\", \"tool\", \"integration\", or \"field\")"
                 )));
             }
         };
@@ -601,21 +632,13 @@ fn read_provides(
                 .ok_or_else(|| fail(format!("a {kind} needs `{name}`, a string")))
         };
         if kind == "resource" {
-            let file = field("path")?;
-            let target = dir.join(&file);
-            // Names joined by single `/`s, so the path is the one spelling of its place in the package.
-            let parts: Vec<_> = Path::new(&file).components().collect();
-            let names = parts.iter().map(|c| match c {
-                std::path::Component::Normal(name) => name.to_str(),
-                _ => None,
-            });
-            let plain = names.collect::<Option<Vec<_>>>().map(|n| n.join("/"));
-            if plain.as_deref() != Some(file.as_str()) || !target.is_file() {
-                return Err(fail(format!(
-                    "resource `{file}`: no such file (a path inside the package, names joined by `/`, without `.` or `..`)"
-                )));
-            }
-            collections.push(target);
+            collections.push(collection_path(dir, &field("path")?, fail)?);
+        } else if kind == "integration" {
+            integrations.push(integration::read(entry, &integrations, fail)?);
+        } else if kind == "tool" {
+            let key = field("key")?;
+            tools::validate(dir, &tools, &key, &field("runtime")?).map_err(fail)?;
+            tools.push(key);
         } else if kind == "series" {
             series.push(read_series(entry, (imports, &series), fail)?);
         } else if kind == "field" {
@@ -643,8 +666,16 @@ fn read_provides(
             });
         }
     }
+    if let Some(i) = integrations.iter().find(|i| !tools.contains(&i.tool)) {
+        return Err(fail(format!(
+            "integration `{}` names unknown tool `{}`",
+            i.key, i.tool
+        )));
+    }
     Ok(Provided {
+        integrations,
         collections,
+        tools,
         demos,
         series,
         fields,
@@ -1238,6 +1269,26 @@ mod tests {
         assert!(refusal(&dir).contains("`for` names `b`"));
     }
 
+    const TOOL: &str = "\n[[provides]]\ntype = \"tool\"\nkey = \"sample\"\nruntime = \"python3\"\n";
+
+    #[test]
+    fn tools_require_unique_keys_and_a_local_python_script() {
+        let source = manifest("a", "", "") + TOOL;
+        let dir = directory("tools", &[("a", &source)]);
+        assert!(refusal(&dir).contains("tools/sample.py"));
+        fs::create_dir(dir.join("a/tools")).unwrap();
+        fs::write(dir.join("a/tools/sample.py"), "raise Exception()").unwrap();
+        assert_eq!(scan(&dir, &dir).unwrap().active[0].tools, ["sample"]);
+        for (invalid, reason) in [
+            (source.clone() + TOOL, "unique key"),
+            (source.replace("sample", "../sample"), "unique key"),
+            (source.replace("python3", "shell"), "unsupported runtime"),
+        ] {
+            fs::write(dir.join("a/manifest.toml"), invalid).unwrap();
+            assert!(refusal(&dir).contains(reason));
+        }
+    }
+
     #[test]
     fn only_a_plain_narration_package_is_installed() {
         let demo = "[[provides]]\ntype = \"resource\"\npath = \"resources.toml\"\n\n[[provides]]\ntype = \"demo\"\nkey = \"video\"\ntitle = \"V\"\ntimeline = \"timeline/en\"\naudio = \"narration/en\"\nfor = \"b\"\n";
@@ -1245,10 +1296,17 @@ mod tests {
         let check = |test: &str, manifest: String, resources: &str| {
             let dir = directory(test, &[("b_narration", &manifest)]);
             fs::write(dir.join("b_narration/resources.toml"), resources).unwrap();
+            fs::create_dir_all(dir.join("b_narration/tools")).unwrap();
+            fs::write(dir.join("b_narration/tools/sample.py"), "").unwrap();
             check_narration(&dir.join("b_narration"), "b")
         };
         let plain = manifest("b_narration", "\"b\"", "") + demo;
         assert_eq!(check("plain", plain.clone(), file), Ok(()));
+        assert!(
+            check("tool", plain.clone() + TOOL, file)
+                .unwrap_err()
+                .contains("only demos")
+        );
         let code = plain.replace(
             "export = []",
             "export = []\nlibrary = \"x\"\nnegotiate = \"x_negotiate\"",

@@ -9,7 +9,7 @@
 保存的设置改变语言时，会再以新语言显示一次。
 
 - **包**页面左侧列出所有包，被拒绝和等待中的包排在前面。显示名称下方的灰色 ID 可用于 `--package`。
-  绿点表示已启用，橙点表示已启用但有可选包不可用，红点表示等待中或已拒绝。
+  绿点表示已启用，橙点表示已启用但有可选包或工具运行环境不可用，红点表示等待中或已拒绝。
   选中一个包后，右侧会显示状态、作者和许可证，以及可用的简介、缺少的依赖和可下载的旁白。
   如果无法读取清单，右侧会显示用作 ID 的目录名、拒绝状态和错误信息。
 - **开始**打开选择页面：已安装研究中的引擎与功能。每个功能都可以观看讲解视频、探索演示、做实验；它的包带有测验时，还可以**参加测验**：关于它的故事的选择题，每道题显示在它所问的演示的实时画面右边，可以转动、点击并调整这个画面来找到答案，最后给出得分。
@@ -60,6 +60,54 @@ cargo run --release -- home --autotest home.json      # 离屏点击测试主页
 ```bash
 cargo run --release -- --package o3de_lighting selftest --report o3de.json   # 移植代码对照其 CPU 镜像、画面与源码引用
 ```
+
+## MCP
+
+可选的 [MCP 包](../packages/mcp/manifest.toml)使用系统中的 Python 3（至少 3.10）及其标准库。
+运行 `render-lab tools` 检查可用性。打开**包 → Render Lab MCP → 配置 MCP**，
+点击**复制提示词**，然后粘贴给与 Render Lab 在同一台机器上的智能体。
+提示词请智能体安装服务器，并附上可执行文件路径和启动参数。智能体自行选择适合其客户端的配置方式。
+
+在 Linux 上，复制按钮使用 `wl-copy`、`xclip` 或 `xsel`。复制失败时仍可查看预览。
+预览使用当前可执行文件的绝对路径。若移动文件，请更新客户端配置。手动配置时可参考以下示例。
+
+```json
+{"command": "/absolute/path/to/render-lab", "args": ["tool", "mcp.mcp"]}
+```
+
+第一个 `mcp` 是包 ID，第二个是工具键。工具键唯一时可简写为 `render-lab tool mcp`。
+客户端启动独立的离屏会话。先调用 `session_investigations`，再用包 ID 调用 `session_open`，
+然后用 `session_read` 获取 PNG。还可以列出包、修改参数和相机、逐帧推进、列出图像、检查渲染图和 GPU 耗时。
+调用依次执行。关闭标准输入即可结束会话。重新构建实验室后请重启服务器。
+
+### 包中的 Python 工具
+
+可信的包可将脚本放在 `tools/example.py`，并在清单中添加以下声明。
+
+```toml
+[[provides]]
+type = "tool"
+key = "example"
+runtime = "python3"
+```
+
+要提供客户端配置选项，请为每个选项声明一个 `type = "integration"` 的 `[[provides]]`，
+指定唯一的 `key`、本地化标题 `title-text` 和同一包中的工具键 `tool`。
+`command` 数组给出带引号的程序路径和工具参数之前的命令词。
+`json-path` 数组给出启动条目的外层键，`[]` 表示直接输出启动条目。每个选项选用一种格式。
+用 `prompt-text` 指定 Fluent 文本键，即可在生成的内容前加上说明。
+[MCP 包](../packages/mcp/manifest.toml)配合 `json-path = []` 将可执行文件和参数列表作为数据交给智能体。
+
+实验室将脚本与清单一起打包。只有显式运行 `render-lab tool example -- ARG` 才会启动脚本。
+脚本使用当前用户的权限，继承标准流和工作目录。实验室设置 `RENDER_LAB_BIN`、`RENDER_LAB_ROOT`、
+`RENDER_LAB_PACKAGE_DIR` 和 `RENDER_LAB_VERSION`。Python 在隔离模式下运行，请将工具写成单个文件。
+实验室不会安装依赖。
+
+实验室按需检查一次 PATH 中的 `python3` 和 `python`（Windows 上依次检查 `py -3`、`python` 和 `python3`）。
+也可在客户端环境中将 `RENDER_LAB_PYTHON` 设为解释器的绝对路径并重启，此时不再搜索 PATH。
+解释器不可用时，包仍处于激活状态，包页面会显示橙色圆点并说明原因。`tools --json`、
+`packages --json` 和 RPC 包信息的 `tools` 字段通过 `available` 和 `reason` 报告工具状态。
+检查只涵盖解释器。其他依赖错误由脚本在运行时写入标准错误流。
 
 ## 从其他程序驱动（`render-lab rpc`）
 

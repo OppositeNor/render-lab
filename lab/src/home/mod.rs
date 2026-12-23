@@ -331,6 +331,7 @@ struct HomeView {
     min_text: f32,
     /// Whether a control was clicked since the window last played a click.
     clicked: bool,
+    clipboard: Option<String>,
     /// Messages over the page (src/popup.rs), such as where a screenshot went.
     popups: Popups,
     music: Option<Volume>,
@@ -375,6 +376,7 @@ impl Home {
                 widgets: Vec::new(),
                 min_text: f32::INFINITY,
                 clicked: false,
+                clipboard: None,
                 music: None,
                 popups: Popups::default(),
             },
@@ -473,6 +475,8 @@ enum HomeMsg {
     Back,
     PickField(usize),
     PickPackage(usize),
+    PickIntegration(usize),
+    CopyIntegration(String),
     PickEngine(usize),
     PickFeature(usize),
     Select(&'static dyn Investigation),
@@ -499,6 +503,7 @@ enum HomeMsg {
 }
 
 enum HomeEffect {
+    CopyIntegration(String),
     ListThemes,
     Interface(bool),
     Save(Box<Config>),

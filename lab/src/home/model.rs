@@ -7,6 +7,7 @@ pub(super) struct HomeModel {
     applied: Config,
     settings: Settings,
     package: usize,
+    integration: usize,
     /// The field (of `investigations::fields()`), its engine, and the engine's feature, by index.
     field: usize,
     engine: usize,
@@ -37,6 +38,7 @@ impl HomeModel {
             applied: saved,
             settings,
             package: 0,
+            integration: 0,
             field: 0,
             engine: 0,
             feature: 0,
@@ -68,6 +70,10 @@ impl HomeModel {
 
     pub(super) fn page(&self) -> Page {
         self.page
+    }
+
+    pub(super) fn integration(&self) -> usize {
+        self.integration
     }
 
     pub(super) fn package(&self) -> usize {
@@ -299,7 +305,9 @@ pub(super) fn home_update(m: &mut HomeModel, msg: HomeMsg) -> Vec<HomeEffect> {
             }
         }
         PickField(i) => m.open_field(i),
-        PickPackage(i) => m.package = i,
+        PickPackage(i) => (m.package, m.integration) = (i, 0),
+        PickIntegration(i) => m.integration = i,
+        CopyIntegration(text) => effects.push(HomeEffect::CopyIntegration(text)),
         PickEngine(i) => {
             m.engine = i;
             (m.feature, m.part, m.open, m.edition) = (0, 0, false, None);
