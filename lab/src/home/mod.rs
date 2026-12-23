@@ -319,6 +319,8 @@ pub struct Home {
     view: HomeView,
     timelines: Vec<Option<Vec<Result<TimelineSummary, String>>>>,
     worker: Option<crate::install::Install>,
+    python_probe: Option<runtime::Task>,
+    clipboard_transfer: Option<runtime::Task>,
 }
 
 struct HomeView {
@@ -371,6 +373,8 @@ impl Home {
             model: HomeModel::new(settings),
             timelines: investigations::all().iter().map(|_| None).collect(),
             worker: None,
+            python_probe: None,
+            clipboard_transfer: None,
             view: HomeView {
                 icons: Vec::new(),
                 widgets: Vec::new(),
@@ -475,6 +479,7 @@ enum HomeMsg {
     Back,
     PickField(usize),
     PickPackage(usize),
+    PythonAvailable(bool),
     PickIntegration(usize),
     CopyIntegration(String),
     PickEngine(usize),
@@ -503,6 +508,7 @@ enum HomeMsg {
 }
 
 enum HomeEffect {
+    CheckPython,
     CopyIntegration(String),
     ListThemes,
     Interface(bool),

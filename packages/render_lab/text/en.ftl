@@ -33,6 +33,7 @@ packages-status_waiting = Waiting
 packages-status_refused = Refused
 packages-list = All packages
 packages-details = Package details
+packages-python_checking = Checking Python for { $name }…
 packages-python_ready = Run with render-lab tool { $name } (Python 3).
 packages-python_missing = { $name } needs Python 3.10 or later. Install Python 3 on PATH or set RENDER_LAB_PYTHON to its absolute path, then restart Render Lab.
 packages-author = Author

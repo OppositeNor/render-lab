@@ -1,6 +1,27 @@
-//! Home runs its effects immediately so later controls in the same
-//! egui pass see the result, including the newly selected language.
+//! Home applies local changes immediately. External process results arrive between frames.
 use super::*;
+
+/// A worker reports one result. A failed spawn or a disconnected worker reports failure.
+pub(super) struct Task(std::sync::mpsc::Receiver<bool>);
+
+impl Task {
+    fn start(work: impl FnOnce() -> bool + Send + 'static) -> Self {
+        let (send, recv) = std::sync::mpsc::channel();
+        let _ = std::thread::Builder::new().spawn(move || {
+            let _ = send.send(work());
+        });
+        Self(recv)
+    }
+
+    fn poll(&self) -> Option<bool> {
+        use std::sync::mpsc::TryRecvError;
+        match self.0.try_recv() {
+            Ok(ok) => Some(ok),
+            Err(TryRecvError::Empty) => None,
+            Err(TryRecvError::Disconnected) => Some(false),
+        }
+    }
+}
 
 impl Navigate {
     pub(super) fn user(choice: Choice) -> Self {
@@ -13,10 +34,52 @@ impl Navigate {
 }
 
 impl Home {
+    pub(super) fn poll_python(&mut self) {
+        if let Some(available) = self.python_probe.as_ref().and_then(Task::poll) {
+            self.python_probe = None;
+            self.send(HomeMsg::PythonAvailable(available));
+        }
+    }
+
+    /// Offscreen snapshots have no next redraw on which to collect the result.
+    pub(super) fn wait_for_python(&mut self) {
+        if let Some(task) = self.python_probe.take() {
+            self.send(HomeMsg::PythonAvailable(task.0.recv().unwrap_or(false)));
+        }
+    }
+
+    pub(super) fn poll_clipboard(&mut self) {
+        if let Some(copied) = self.clipboard_transfer.as_ref().and_then(Task::poll) {
+            self.clipboard_transfer = None;
+            let message = if copied {
+                tr("packages-copy_ok")
+            } else {
+                tr("packages-copy_error")
+            };
+            self.view
+                .popups
+                .push(Popup::new(tr("packages-integrations"), message).closing_after(4.0));
+        }
+        if self.clipboard_transfer.is_none()
+            && let Some(text) = self.view.clipboard.take()
+        {
+            self.clipboard_transfer =
+                Some(Task::start(move || crate::platform::clipboard::copy(&text)));
+        }
+    }
+
     pub(super) fn send(&mut self, msg: HomeMsg) -> Option<Navigate> {
         let mut theme_error = None;
         for effect in home_update(&mut self.model, msg) {
             match effect {
+                HomeEffect::CheckPython => {
+                    if self.python_probe.is_none()
+                        && resources::packages().iter().any(|p| !p.tools.is_empty())
+                    {
+                        self.python_probe =
+                            Some(Task::start(|| crate::platform::python::system().is_some()));
+                    }
+                }
                 HomeEffect::ListThemes => {
                     let (themes, errors) = theme::list();
                     self.send(HomeMsg::Themes(themes, errors));

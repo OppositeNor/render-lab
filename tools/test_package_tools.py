@@ -59,9 +59,18 @@ class PackageTools(unittest.TestCase):
             listing = lab("tools", "--json", **env)
             self.assertEqual(len(json.loads(listing.stdout)), 2)
             self.assertIn("ambiguous", lab("tool", "echo", **env).stderr)
+            # An atomic save can replace a hard-linked script without changing its size or timestamp.
+            source = Path(root) / "packages/example/tools/echo.py"
+            old = source.stat()
+            replacement = source.with_suffix(".new")
+            replacement.write_bytes(source.read_bytes().replace(b"exit(7)", b"exit(8)"))
+            os.utime(replacement, ns=(old.st_atime_ns, old.st_mtime_ns))
+            replacement.replace(source)
+            recook = lab("cook", **env)
+            self.assertEqual(recook.returncode, 0, recook.stderr)
             env["RENDER_LAB_ROOT"] = str(output)
             result = lab("tool", "example.echo", "--", "--a b", lines="你好\n", **env)
-            self.assertEqual(result.returncode, 7, result.stderr)
+            self.assertEqual(result.returncode, 8, result.stderr)
             self.assertEqual(result.stdout, "--a b 你好\n")
 
     def test_single_install_prompt(self) -> None:
@@ -101,13 +110,16 @@ class PackageTools(unittest.TestCase):
         self.assertEqual(replies[5]["result"], {})
 
     def test_mcp_handles_bad_requests_without_closing(self) -> None:
+        nested = "[" * 100_000 + "0" + "]" * 100_000
         lines = (
             'invalid json\n'
             '{"jsonrpc":"2.0","id":1,"method":"tools/list"}\n'
             '{"jsonrpc":"2.0","id":2,"method":"initialize","params":{"protocolVersion":"unknown"}}\n'
             '{"jsonrpc":"2.0","method":"notifications/initialized"}\n'
             '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"session_open"}}\n'
-            '{"jsonrpc":"2.0","id":4,"method":"ping"}\n'
+            '{"jsonrpc":"2.0","id":0,"method":"tools/call","params":{"name":"session_open","arguments":{"package":'
+            + nested + '}}}\n'
+            '{"jsonrpc":"2.0","id":4,"method":"tools/list"}\n'
         )
         result = lab("tool", "mcp", lines=lines)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -117,7 +129,8 @@ class PackageTools(unittest.TestCase):
         self.assertEqual(replies[2]["result"]["protocolVersion"], "2025-11-25")
         self.assertTrue(replies[3]["result"]["isError"])
         self.assertIn("missing-parameter", replies[3]["result"]["content"][0]["text"])
-        self.assertEqual(replies[4]["result"], {})
+        self.assertEqual(replies[4]["error"]["code"], -32700)
+        self.assertTrue(replies[5]["result"]["tools"])
 
     @unittest.skipUnless(os.environ.get("RENDER_LAB_TEST_GPU"), "requires an offscreen GPU")
     def test_mcp_demo(self) -> None:

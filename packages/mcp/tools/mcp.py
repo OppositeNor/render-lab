@@ -130,7 +130,7 @@ class Server:
         response = {"jsonrpc": "2.0", "id": None}
         try:
             request = json.loads(line.decode("utf-8"))
-        except ValueError:
+        except (ValueError, RecursionError):
             return response | error(-32700, "Invalid JSON")
         if not isinstance(request, dict) or request.get("jsonrpc") != "2.0":
             return response | error(-32600, "Invalid request")

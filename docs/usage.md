@@ -109,7 +109,8 @@ The first `mcp` is the package ID and the second is its tool key. The short form
 session. Call `session_investigations`, then `session_open` with a package ID, then
 `session_read` for a PNG. You can also list packages, change values and the camera,
 step frames, list images and inspect the graph or GPU timings. Calls run in sequence.
-Closing stdin ends the session. Restart the server after rebuilding the lab.
+The server checks for closed input between requests. Closing stdin during a long `session_step`
+ends the session after the requested frames finish. Restart the server after rebuilding the lab.
 
 ### Python tools in packages
 
@@ -138,7 +139,7 @@ Python runs in isolated mode. Keep the tool self-contained. Render Lab never ins
 The lab checks Python once on demand, looking on PATH for `python3` then `python`
 (on Windows, `py -3`, `python`, then `python3`). To select an interpreter explicitly, set
 `RENDER_LAB_PYTHON` to its absolute executable path in the client's environment and restart.
-This overrides PATH. An unavailable interpreter leaves the package active with an orange dot
+This overrides PATH. A gray dot means Python discovery is still running. An unavailable interpreter leaves the package active with an orange dot
 and an explanation on the Packages page. `tools --json` and each package's `tools` in
 `packages --json` and RPC report `available` and `reason`. The check covers the interpreter.
 The script reports any additional dependency errors on stderr when run.

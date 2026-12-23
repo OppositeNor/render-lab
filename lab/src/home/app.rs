@@ -124,17 +124,7 @@ impl HomeApp<'_> {
             (enabled(self.home), choice)
         });
         let choice = choice.or_else(|| self.home.send(HomeMsg::Open(agent?)));
-        if let Some(text) = self.home.view.clipboard.take() {
-            let message = if crate::platform::clipboard::copy(&text) {
-                tr("packages-copy_ok")
-            } else {
-                tr("packages-copy_error")
-            };
-            self.home
-                .view
-                .popups
-                .push(Popup::new(tr("packages-integrations"), message).closing_after(4.0));
-        }
+        self.home.poll_clipboard();
         if self.home.view.take_click()
             && let Some(click) = self.click.as_mut()
         {

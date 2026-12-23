@@ -78,7 +78,7 @@ cargo run --release -- --package o3de_lighting selftest --report o3de.json   # �
 第一个 `mcp` 是包 ID，第二个是工具键。工具键唯一时可简写为 `render-lab tool mcp`。
 客户端启动独立的离屏会话。先调用 `session_investigations`，再用包 ID 调用 `session_open`，
 然后用 `session_read` 获取 PNG。还可以列出包、修改参数和相机、逐帧推进、列出图像、检查渲染图和 GPU 耗时。
-调用依次执行。关闭标准输入即可结束会话。重新构建实验室后请重启服务器。
+调用依次执行。服务器在两次请求之间检查标准输入。若在 `session_step` 执行期间关闭标准输入，会话会在绘制完所请求的帧后结束。重新构建实验室后请重启服务器。
 
 ### 包中的 Python 工具
 
@@ -105,7 +105,7 @@ runtime = "python3"
 
 实验室按需检查一次 PATH 中的 `python3` 和 `python`（Windows 上依次检查 `py -3`、`python` 和 `python3`）。
 也可在客户端环境中将 `RENDER_LAB_PYTHON` 设为解释器的绝对路径并重启，此时不再搜索 PATH。
-解释器不可用时，包仍处于激活状态，包页面会显示橙色圆点并说明原因。`tools --json`、
+灰点表示正在检查 Python。解释器不可用时，包仍处于激活状态，包页面会显示橙色圆点并说明原因。`tools --json`、
 `packages --json` 和 RPC 包信息的 `tools` 字段通过 `available` 和 `reason` 报告工具状态。
 检查只涵盖解释器。其他依赖错误由脚本在运行时写入标准错误流。
 

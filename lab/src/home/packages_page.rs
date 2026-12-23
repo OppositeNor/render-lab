@@ -51,15 +51,15 @@ impl Entry {
         job
     }
 
-    fn status(&self) -> (&'static str, Color32) {
+    fn status(&self, python: Option<bool>) -> (&'static str, Color32) {
         match self {
             Entry::Mounted(p, Status::Active { unavailable, .. }) => {
-                let color = if unavailable.is_empty()
-                    && (p.tools.is_empty() || crate::packages::tools::problem(true).is_none())
-                {
-                    ACTIVE
-                } else {
-                    INCOMPLETE
+                let color = match python {
+                    _ if !unavailable.is_empty() => INCOMPLETE,
+                    _ if p.tools.is_empty() => ACTIVE,
+                    None => palette::text_dim(),
+                    Some(true) => ACTIVE,
+                    Some(false) => INCOMPLETE,
                 };
                 (tr("packages-status_active"), color)
             }
@@ -177,6 +177,7 @@ impl Home {
             glass_panel(ink.painter, rect, 18, true);
         }
 
+        self.poll_python();
         let entries = entries();
         self.column_area(
             ctx,
@@ -186,7 +187,7 @@ impl Home {
             |home, ui| {
                 for (index, entry) in entries.iter().enumerate() {
                     let selected = index == home.model.package();
-                    let (_, color) = entry.status();
+                    let (_, color) = entry.status(home.model.python_available());
                     let dot = egui::Atom::paint(Vec2::splat(28.0), move |ui, args| {
                         ui.painter().circle_filled(args.rect.center(), 9.0, color);
                     });
@@ -238,18 +239,22 @@ impl Home {
                     Status::Active { unavailable, .. } => {
                         for key in &package.tools {
                             let name = format!("{}.{key}", package.name);
-                            let (message, color) = if crate::packages::tools::problem(true)
-                                .is_some()
-                            {
-                                (
+                            let (message, color) = match self.model.python_available() {
+                                None => (
+                                    tr_with(
+                                        "packages-python_checking",
+                                        args!(name = name.as_str()),
+                                    ),
+                                    palette::text_dim(),
+                                ),
+                                Some(false) => (
                                     tr_with("packages-python_missing", args!(name = name.as_str())),
                                     INCOMPLETE,
-                                )
-                            } else {
-                                (
+                                ),
+                                Some(true) => (
                                     tr_with("packages-python_ready", args!(name = name.as_str())),
                                     palette::text(),
-                                )
+                                ),
                             };
                             line(ui, &message, 24.0, color);
                         }
@@ -324,7 +329,13 @@ impl Home {
             (_, Format::Json(_)) => tr("packages-copy_json"),
         };
         let size = ink.measure(label, 24.0, ui::bold()).x + 48.0;
-        let button = glass_button(ui, vec2(size, 46.0), label, 24.0, true);
+        let button = glass_button(
+            ui,
+            vec2(size, 46.0),
+            label,
+            24.0,
+            self.clipboard_transfer.is_none(),
+        );
         self.view
             .widgets
             .push(("copy-integration".into(), button.rect));
@@ -354,7 +365,7 @@ impl Home {
     }
 
     fn package_heading(&mut self, ui: &mut egui::Ui, ink: &ui::Ink, entry: &Entry) {
-        let (label, color) = entry.status();
+        let (label, color) = entry.status(self.model.python_available());
         ui.horizontal_wrapped(|ui| {
             let name = ui.label(entry.label(32.0));
             self.view

@@ -143,6 +143,7 @@ fn snapshot_page(
 ) -> Result<()> {
     let mut home = Home::new(options.manifest_dir.clone(), options.config_path.clone());
     home.send(HomeMsg::GoTo(page));
+    home.wait_for_python();
     home.send(HomeMsg::Warning(pse));
     if trial {
         home.send(HomeMsg::GoTo(Page::Config));

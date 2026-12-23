@@ -130,6 +130,17 @@ pub fn same_file(a: &Path, b: &Path) -> bool {
     a.len() == b.len() && a.modified().ok() == b.modified().ok()
 }
 
+/// A script can be replaced without changing its size or timestamps. Compare distinct files byte for byte.
+fn same_script(a: &Path, b: &Path) -> bool {
+    let (Ok(source), Ok(output)) = (fs::metadata(a), fs::symlink_metadata(b)) else {
+        return false;
+    };
+    output.is_file()
+        && (crate::platform::fs::same_file(&source, &output)
+            || (source.len() == output.len()
+                && matches!((fs::read(a), fs::read(b)), (Ok(left), Ok(right)) if left == right)))
+}
+
 /// Links (or copies) `from` to `to`.
 fn link(from: &Path, to: &Path) -> Result<(), String> {
     if let Some(dir) = to.parent() {
@@ -267,7 +278,7 @@ fn build(
     for key in &package.tools {
         let file = packages::tools::file(key);
         let (from, to) = (package.dir.join(&file), out.join(&file));
-        if !same_file(&from, &to) {
+        if !same_script(&from, &to) {
             link(&from, &to)?;
         }
         kept_files.insert(file);

@@ -33,6 +33,7 @@ packages-status_waiting = 等待中
 packages-status_refused = 已拒绝
 packages-list = 全部包
 packages-details = 包详情
+packages-python_checking = 正在检查 { $name } 的 Python 环境…
 packages-python_ready = 运行命令为 render-lab tool { $name }（Python 3）。
 packages-python_missing = { $name } 需要 Python 3.10 或更高版本。请将 Python 3 加入 PATH，或将 RENDER_LAB_PYTHON 设为解释器的绝对路径，然后重启 Render Lab。
 packages-author = 作者
