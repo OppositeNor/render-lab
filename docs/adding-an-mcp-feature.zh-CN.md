@@ -26,13 +26,20 @@ printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"describe","params":{}}' |
   target/release/render-lab rpc
 ```
 
-[方法表](../lab/src/rpc/methods.rs)提供参数模式、各宿主上的可用性、`needsSession` 和 `draws`。
+[方法表](../lab/src/rpc/methods.rs)提供参数模式、当前运行模式下的可用性、`needsSession` 和 `draws`。
 例如，`perf` 已经能返回当前演示各个 pass 的耗时。封装之前先查看实际结果。
 有些结果模式只说明返回对象或数组。图像和异步任务需要专门处理。
 
-新增 RPC 方法时，让参数模式与处理函数接受相同的输入，声明两个宿主上的可用性，
-并在 `describe` 和[使用指南](usage.zh-CN.md)中记录错误。修改查看器状态时，
-通过 `App::send` 发送来源为 `Source::Agent` 的消息。按 [RPC 指南](../.agents/skills/render-lab-rpc/SKILL.md)检查接口。
+新增 RPC 方法时，让参数模式与处理函数接受相同的输入。方法在 `headless` 和 `live` 模式下的行为应当一致，
+如果在某种模式下不可用，要说明原因。在 `describe` 和[使用指南](usage.zh-CN.md)中记录错误。
+按 [RPC 指南](../.agents/skills/render-lab-rpc/SKILL.md)检查接口。
+
+读取状态时，使用[查看器查询接口](../lab/src/viewer/view/query.rs)。修改状态时，参考
+[`values.set`](../lab/src/rpc/methods/session.rs)，将 [`Change`](../lab/src/viewer/msg.rs)
+封装成消息，指定来源为 `Source::Agent`，再将 `Msg` 交给 [`Viewer::send`](../lab/src/viewer/runtime/effects.rs)。
+由 [`update`](../lab/src/viewer/model/update.rs) 验证变更，只有它能修改模型。
+在 [RPC 后端](../lab/src/rpc/backend.rs)将 `Refusal` 映射为 RPC 错误。
+需要执行 I/O 时，通过 [`Effect`](../lab/src/viewer/effect.rs) 交给运行时处理。
 
 ## 2. 实现一个查询
 

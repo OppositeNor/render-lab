@@ -27,15 +27,22 @@ printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"describe","params":{}}' |
   target/release/render-lab rpc
 ```
 
-The [method table](../lab/src/rpc/methods.rs) supplies parameter schemas, host availability,
+The [method table](../lab/src/rpc/methods.rs) supplies parameter schemas, availability in the current mode,
 `needsSession` and `draws`. For example, `perf` already gives per-pass timings for the open demo.
 Before adding a wrapper, check what the result contains. Some result schemas specify only
 “object” or “array”. Images and jobs need explicit handling.
 
-If you add an RPC method, keep the schema and handler in agreement, declare availability on
-both hosts and document errors in `describe` and [the usage guide](usage.md). Send viewer
-changes through `App::send` with `Source::Agent`. Follow the [RPC guide](../.agents/skills/render-lab-rpc/SKILL.md)
+If you add an RPC method, keep the schema and handler in agreement. The method should behave
+the same in `headless` and `live` modes or report why it is unavailable. Document errors in
+`describe` and [the usage guide](usage.md). Follow the [RPC guide](../.agents/skills/render-lab-rpc/SKILL.md)
 for the interface checks.
+
+For a read, use the [viewer queries](../lab/src/viewer/view/query.rs). For an edit, follow
+[`values.set`](../lab/src/rpc/methods/session.rs). Wrap the [`Change`](../lab/src/viewer/msg.rs)
+in a `Msg` with `Source::Agent` and pass it to [`Viewer::send`](../lab/src/viewer/runtime/effects.rs).
+[`update`](../lab/src/viewer/model/update.rs) validates the change and is the model’s only writer.
+Map any `Refusal` to an RPC error in [the backend](../lab/src/rpc/backend.rs). Request I/O
+through an [`Effect`](../lab/src/viewer/effect.rs) that the runtime executes.
 
 ## 2. Work through one query
 
