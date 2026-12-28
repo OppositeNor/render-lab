@@ -112,6 +112,21 @@ step frames, list images and inspect the graph or GPU timings. Calls run in sequ
 The server checks for closed input between requests. Closing stdin during a long `session_step`
 ends the session after the requested frames finish. Restart the server after rebuilding the lab.
 
+These tools render independently of the open session. Each returns text with the full-size
+`originals` paths followed by PNG images. The files last until the server exits.
+
+| Tool | What it returns |
+| --- | --- |
+| `snapshot(page, package?, width?, height?)` | One offscreen page. Its description includes the running binary’s `home --help` page syntax. |
+| `demo(package, demo)` | The `viewer:<demo>` page. |
+| `timeline_frames(package, timeline, frames, size?)` | Stills from a local timeline JSON, in the requested zero-based order. Use a size such as `1280x720` or `720p`. |
+| `compare(a, b)` | Both images and their absolute difference, plus the count of pixels that differ in any RGBA channel. An alpha difference brightens all three channels of the difference image. |
+
+For `compare`, supply a snapshot object such as `{"page":"fields"}` or a local PNG path for
+each input. Both must have the same dimensions. All four tools accept `max_side` in pixels
+to shrink returned previews while preserving the originals and comparing at full resolution.
+Comparison and resizing require Pillow in the interpreter selected by `RENDER_LAB_PYTHON`.
+
 ### Python tools in packages
 
 A trusted package can ship a single file `tools/example.py` by adding this manifest entry.

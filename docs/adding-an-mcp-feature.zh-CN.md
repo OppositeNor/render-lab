@@ -50,7 +50,8 @@ printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"describe","params":{}}' |
 
 构建发布版后运行 `python3 -m unittest tools/test_package_tools.py`。在 `test_mcp_stdio` 中检查工具的模式、
 调用结果和错误处理。设置 `RENDER_LAB_TEST_GPU=1` 可运行离屏测试。需要 GPU 时，先打开演示，确认后续调用使用同一会话。GPU 检查逐个运行。
-目前只提供列表中的方法。下文的作业、取消、命令行封装和共享调度是后续设计提案。
+目前只提供列表中的方法。独立图像工具见 `image_tools` 和 `image_call`。命令行调用和会话请求依次执行，
+每次调用的 PNG 保留到服务器退出。下文的作业、取消、通用查询封装和共享调度是后续设计提案。
 
 ### 独立查询提案
 

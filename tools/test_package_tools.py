@@ -1,13 +1,17 @@
-"""End-to-end tests against the release binary. No GPU or Python dependencies needed."""
+"""End-to-end tests against the release binary. GPU and Pillow checks are optional."""
 
 import base64
+from io import BytesIO
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+import zlib
+from typing import Any
 
 LAB = Path(__file__).resolve().parents[1] / "target/release/render-lab"
 if os.name == "nt":
@@ -134,6 +138,11 @@ class PackageTools(unittest.TestCase):
         self.assertEqual([r["id"] for r in replies], [1, "list", 3, 4, 5, 6])
         self.assertEqual(replies[0]["result"]["capabilities"], {"tools": {}})
         tools = {t["name"]: t for t in replies[1]["result"]["tools"]}
+        for name in ("snapshot", "demo", "timeline_frames", "compare"):
+            self.assertIn("max_side", tools[name]["inputSchema"]["properties"])
+        self.assertEqual(tools["snapshot"]["inputSchema"]["required"], ["page"])
+        for page in ("viewer:<demo>", "viewer-timeline@<frame>[+<frames>]", "viewer-performance"):
+            self.assertIn(page, tools["snapshot"]["description"])
         self.assertIn("package", tools["session_open"]["inputSchema"]["required"])
         self.assertNotIn("format", tools["session_read"]["inputSchema"]["properties"])
         self.assertIn("godot_ssr", replies[2]["result"]["content"][0]["text"])
@@ -187,20 +196,125 @@ class PackageTools(unittest.TestCase):
         ]
         for key, args in [
             ("open", {"package": "godot_ssr", "width": 640, "height": 360}),
+            ("camera_get", {}), ("demo", {"package": "godot_ssr", "demo": "blur", "max_side": 256}),
             ("camera_get", {}), ("step", {"frames": 1}), ("read", {"maxSide": 256}),
         ]:
-            requests.append({"id": key, "method": "tools/call",
-                             "params": {"name": f"session_{key}", "arguments": args}})
+            name = key if key == "demo" else f"session_{key}"
+            requests.append({"id": len(requests), "method": "tools/call",
+                             "params": {"name": name, "arguments": args}})
         lines = "".join(json.dumps({"jsonrpc": "2.0", **r}) + "\n" for r in requests)
         result = lab("tool", "mcp.mcp", lines=lines)
         self.assertEqual(result.returncode, 0, result.stderr)
         replies = [json.loads(line) for line in result.stdout.splitlines()]
-        self.assertEqual([r["id"] for r in replies], [1, "open", "camera_get", "step", "read"])
+        self.assertEqual([r["id"] for r in replies], list(range(1, 8)))
+        self.assertEqual(replies[2]["result"], replies[4]["result"])
         for reply in replies[1:]:
             self.assertFalse(reply["result"]["isError"], reply["result"]["content"][0])
+        preview = base64.b64decode(replies[3]["result"]["content"][1]["data"])
+        self.assertEqual(int.from_bytes(preview[16:20], "big"), 256)
         metadata, image = replies[-1]["result"]["content"]
         self.assertEqual(image["mimeType"], "image/png")
         png = base64.b64decode(image["data"], validate=True)
         self.assertTrue(png.startswith(b"\x89PNG\r\n\x1a\n"))
         self.assertEqual(int.from_bytes(png[16:20], "big"), 256)
         self.assertEqual(json.loads(metadata["text"])["width"], 256)
+
+    def image_tool(self, name: str, args: dict[str, Any], **env: str) -> dict[str, Any]:
+        requests = [
+            {"id": 1, "method": "initialize", "params": {"protocolVersion": "2025-11-25"}},
+            {"method": "notifications/initialized"},
+            {"id": 2, "method": "tools/call", "params": {"name": name, "arguments": args}},
+        ]
+        lines = "".join(json.dumps({"jsonrpc": "2.0", **r}) + "\n" for r in requests)
+        result = lab("tool", "mcp", lines=lines, **env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout.splitlines()[-1])["result"]
+
+    def test_image_errors(self) -> None:
+        for name, args, message in [
+            ("snapshot", {"page": "title", "max_side": False}, "integer"),
+            ("demo", {"package": "godot_ssr"}, "demo"),
+            ("timeline_frames", {"package": "x", "timeline": "t", "frames": []}, "array"),
+            ("compare", {"a": {"page": "title", "extra": 1}, "b": "b.png"}, "extra"),
+            ("snapshot", {"page": "title", "package": "missing-investigation"}, "exited"),
+        ]:
+            with self.subTest(name=name):
+                result = self.image_tool(name, args)
+                self.assertTrue(result["isError"])
+                self.assertIn(message, result["content"][0]["text"])
+
+    def test_compare_rgba(self) -> None:
+        try:
+            from PIL import Image
+        except ImportError:
+            self.skipTest("requires Pillow")
+        with tempfile.TemporaryDirectory() as root:
+            a, b = Path(root) / "a.png", Path(root) / "b.png"
+            image = Image.new("RGBA", (4, 2), "black")
+            image.save(a)
+            image.putpixel((0, 0), (0, 0, 0, 0))
+            image.putpixel((1, 0), (10, 20, 30, 255))
+            image.save(b)
+            args = {"a": str(a), "b": str(b)}
+            result = self.image_tool("compare", args)
+            self.assertFalse(result["isError"], result["content"][0])
+            info, _, _, diff = result["content"]
+            self.assertEqual(json.loads(info["text"])["different_pixels"], 2)
+            with Image.open(BytesIO(base64.b64decode(diff["data"]))) as pixels:
+                self.assertEqual(pixels.getpixel((0, 0)), (255, 255, 255))
+                self.assertEqual(pixels.getpixel((1, 0)), (10, 20, 30))
+            preview = self.image_tool("compare", dict(args, max_side=2))
+            self.assertEqual(json.loads(preview["content"][0]["text"])["different_pixels"], 2)
+            for block in preview["content"][1:]:
+                with Image.open(BytesIO(base64.b64decode(block["data"]))) as pixels:
+                    self.assertEqual(pixels.size, (2, 1))
+            # Change only the header's dimensions and checksum to exercise Pillow's size guard.
+            png = bytearray(b.read_bytes())
+            png[16:24] = (20000).to_bytes(4, "big") * 2
+            png[29:33] = zlib.crc32(png[12:29]).to_bytes(4, "big")
+            b.write_bytes(png)
+            refused = self.image_tool("compare", args)
+            self.assertTrue(refused["isError"])
+            self.assertIn("Cannot decode", refused["content"][0]["text"])
+
+    @unittest.skipUnless(os.environ.get("RENDER_LAB_TEST_GPU"), "requires an offscreen GPU")
+    def test_image_pixels(self) -> None:
+        from PIL import Image
+
+        with tempfile.TemporaryDirectory() as root:
+            # Give viewer-timeline a short edition without touching any existing video build.
+            packages = "render_lab,mcp,godot_ssr,godot_ssr_narration"
+            for package in packages.split(","):
+                source = Path(__file__).resolve().parents[1] / "packages" / package
+                shutil.copytree(source, Path(root) / "packages" / package, ignore=shutil.ignore_patterns("build"))
+            env = dict(RENDER_LAB_ROOT=root, RENDER_LAB_PACKAGES=str(Path(root) / "built"),
+                       RENDER_LAB_ONLY_PACKAGES=packages)
+            timeline = Path(root) / "packages/godot_ssr_narration/build/timelines/en/timeline.json"
+            timeline.parent.mkdir(parents=True)
+            timeline.write_text(json.dumps({
+                "fps": 10, "width": 640, "height": 360, "totalFrames": 10, "title": "Test", "engineLabel": "",
+                "chapters": [{"number": 1, "title": "Test", "startFrame": 0, "endFrame": 10}],
+                "beats": [{"id": "all", "chapter": 1, "kind": "3d", "startFrame": 0,
+                           "frames": 10, "headline": "", "captions": []}], "keys": [],
+            }), encoding="utf-8")
+            for page in ("title", "fields", "viewer", "viewer-timeline"):
+                with self.subTest(page=page):
+                    path = Path(root) / f"{page}.png"
+                    direct = lab("--package", "godot_ssr", "home", "--snapshot", str(path),
+                                 "--page", page, "--width", "960", "--height", "540", **env)
+                    self.assertEqual(direct.returncode, 0, direct.stderr)
+                    result = self.image_tool("snapshot", dict(page=page, package="godot_ssr",
+                                                             width=960, height=540), **env)
+                    self.assertFalse(result["isError"], result["content"][0])
+                    with Image.open(path) as expected, Image.open(BytesIO(base64.b64decode(
+                            result["content"][1]["data"]))) as actual:
+                        self.assertEqual(expected.size, actual.size)
+                        self.assertTrue(expected.convert("RGBA").tobytes() == actual.convert("RGBA").tobytes())
+            frames = self.image_tool("timeline_frames", dict(package="godot_ssr", timeline=str(timeline),
+                                                             frames=[1, 0], size="320x180"), **env)
+            self.assertFalse(frames["isError"], frames["content"][0])
+            info, first, second = frames["content"]
+            self.assertEqual(json.loads(info["text"])["frames"], [1, 0])
+            for block in (first, second):
+                with Image.open(BytesIO(base64.b64decode(block["data"]))) as image:
+                    self.assertEqual(image.size, (320, 180))

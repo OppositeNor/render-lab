@@ -60,8 +60,10 @@ RPC failures become tool errors with their code and details intact.
 Run `python3 -m unittest tools/test_package_tools.py` after a release build. Extend
 `test_mcp_stdio` with your tool's schema, a call and an error case. Set `RENDER_LAB_TEST_GPU=1` to include the offscreen test. For a GPU operation,
 open a demo first and verify that subsequent calls use the same session. Run GPU checks
-one at a time. Only the explicitly listed methods are available. Jobs, cancellation,
-CLI wrappers and shared scheduling below are proposals for future extensions.
+one at a time. Only the explicitly listed methods are available. For standalone
+images, see `image_tools` and `image_call`. They run the CLI in sequence with session requests
+and retain each call’s PNGs until shutdown. Jobs, cancellation, general query wrappers and
+shared scheduling below are proposals for future extensions.
 
 ### Proposed standalone query
 
