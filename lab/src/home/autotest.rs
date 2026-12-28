@@ -570,7 +570,9 @@ impl Autotest<'_> {
                 self.click(&tab).is_some()
             };
             let copied = self.click("copy-integration").is_some();
-            let expected = client.preview(&package.name, executable.to_str().unwrap());
+            let expected = client
+                .preview(&package.name, executable.to_str().unwrap())
+                .ok();
             self.check(
                 "copying the package integration",
                 selected && copied && expected.is_some() && self.home.view.clipboard == expected,

@@ -799,3 +799,4 @@ packages-copy_json = 复制 JSON
 packages-copy_ok = 已复制到剪贴板
 packages-copy_error = 剪贴板不可用，请使用此处显示的文本。
 packages-path_error = 无法显示可执行文件的路径。
+packages-setup_path_error = 无法显示配置路径。

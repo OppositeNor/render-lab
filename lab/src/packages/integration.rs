@@ -17,6 +17,12 @@ pub enum Format {
     Json(Vec<String>),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PreviewError {
+    MissingPrompt,
+    InvalidPath,
+}
+
 pub const KEYS: &[&str] = &[
     "type",
     "key",
@@ -91,36 +97,39 @@ pub fn read(
 }
 
 impl Integration {
-    pub fn preview(&self, package: &str, executable: &str) -> Option<String> {
+    pub fn preview(&self, package: &str, executable: &str) -> Result<String, PreviewError> {
         let root = crate::resources::root_explicit().then(|| absolute(crate::resources::root()));
         let packages = std::env::var_os("RENDER_LAB_PACKAGES")
             .map(PathBuf::from)
             .map(|path| absolute(&path));
-        self.preview_in(package, executable, root.as_deref(), packages.as_deref())
+        self.preview_paths(package, executable, root.as_deref(), packages.as_deref())
     }
 
-    fn preview_in(
+    fn preview_paths(
         &self,
         package: &str,
         executable: &str,
         root: Option<&Path>,
         packages: Option<&Path>,
-    ) -> Option<String> {
+    ) -> Result<String, PreviewError> {
+        let root = root.map(path_text).transpose()?;
+        let packages = packages.map(path_text).transpose()?;
         let launch = self.launch(package, executable, root, packages);
         let Some(key) = &self.prompt else {
-            return Some(self.with_environment_hint(launch, packages));
+            return Ok(self.with_environment_hint(launch, packages));
         };
-        let instructions = crate::i18n::try_package_text(package, key)?;
-        Some(self.with_environment_hint(format!("{instructions}\n\n{launch}"), packages))
+        let instructions =
+            crate::i18n::try_package_text(package, key).ok_or(PreviewError::MissingPrompt)?;
+        Ok(self.with_environment_hint(format!("{instructions}\n\n{launch}"), packages))
     }
 
     /// A JSON client can carry an environment object; a command preview must name the setting instead.
-    fn with_environment_hint(&self, mut text: String, packages: Option<&Path>) -> String {
+    fn with_environment_hint(&self, mut text: String, packages: Option<&str>) -> String {
         if let (Format::Command(_), Some(packages)) = (&self.format, packages) {
             text.push_str("\n\n");
             text.push_str(&crate::i18n::tr_with(
                 "packages-integration_env",
-                crate::i18n::args!(name = "RENDER_LAB_PACKAGES", value = packages.display()),
+                crate::i18n::args!(name = "RENDER_LAB_PACKAGES", value = packages),
             ));
         }
         text
@@ -130,27 +139,22 @@ impl Integration {
         &self,
         package: &str,
         executable: &str,
-        root: Option<&Path>,
-        packages: Option<&Path>,
+        root: Option<&str>,
+        packages: Option<&str>,
     ) -> String {
         let id = format!("{package}.{}", self.tool);
         match &self.format {
             Format::Command(words) => {
                 let path = crate::platform::clipboard::quote(executable);
                 let root = root
-                    .map(|root| {
-                        format!(
-                            " --root {}",
-                            crate::platform::clipboard::quote(&root.to_string_lossy())
-                        )
-                    })
+                    .map(|root| format!(" --root {}", crate::platform::clipboard::quote(root)))
                     .unwrap_or_default();
                 format!("{} {path}{root} tool {id}", words.join(" "))
             }
             Format::Json(path) => {
                 let mut args = Vec::new();
                 if let Some(root) = root {
-                    args.extend(["--root".into(), root.to_string_lossy().into_owned()]);
+                    args.extend(["--root".into(), root.to_owned()]);
                 }
                 args.extend(["tool".into(), id]);
                 let mut value = serde_json::json!({
@@ -159,7 +163,7 @@ impl Integration {
                 });
                 if let Some(packages) = packages {
                     value["env"] = serde_json::json!({
-                        "RENDER_LAB_PACKAGES": packages.to_string_lossy(),
+                        "RENDER_LAB_PACKAGES": packages,
                     });
                 }
                 for key in path.iter().rev() {
@@ -175,6 +179,10 @@ fn absolute(path: &Path) -> PathBuf {
     std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
+fn path_text(path: &Path) -> Result<&str, PreviewError> {
+    path.to_str().ok_or(PreviewError::InvalidPath)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -183,8 +191,8 @@ mod tests {
     #[test]
     fn previews_preserve_the_executable_and_qualified_key() {
         let exe = "/test/my lab's copy/render-lab";
-        let root = Path::new("/test/lab root");
-        let packages = Path::new("/test/built packages");
+        let root = "/test/lab root";
+        let packages = "/test/built packages";
         let mut integration = Integration {
             key: "client".into(),
             title: "client-label".into(),
@@ -260,7 +268,7 @@ mod tests {
             format: Format::Command(vec!["register".into()]),
         };
         let preview = integration
-            .preview_in(
+            .preview_paths(
                 "lab",
                 "/test/render-lab",
                 Some(Path::new("/test/root")),
@@ -272,5 +280,29 @@ mod tests {
             "{preview}"
         );
         assert!(preview.contains("--root '/test/root'"), "{preview}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn non_utf8_setup_paths_are_rejected() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+
+        let integration = Integration {
+            key: "client".into(),
+            title: "client-label".into(),
+            prompt: None,
+            tool: "run".into(),
+            format: Format::Json(vec![]),
+        };
+        let path = Path::new(OsStr::from_bytes(b"/tmp/\xff"));
+        assert!(matches!(
+            integration.preview_paths("lab", "/test/render-lab", Some(path), None),
+            Err(PreviewError::InvalidPath)
+        ));
+        assert!(matches!(
+            integration.preview_paths("lab", "/test/render-lab", None, Some(path)),
+            Err(PreviewError::InvalidPath)
+        ));
     }
 }

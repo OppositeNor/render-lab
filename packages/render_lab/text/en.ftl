@@ -802,3 +802,4 @@ packages-copy_json = Copy JSON
 packages-copy_ok = Copied to clipboard
 packages-copy_error = Clipboard unavailable. Use the text shown here.
 packages-path_error = The executable path cannot be displayed.
+packages-setup_path_error = The setup paths cannot be displayed.

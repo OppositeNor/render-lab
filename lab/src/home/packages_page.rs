@@ -275,7 +275,7 @@ impl Home {
     }
 
     fn integration_controls(&mut self, ui: &mut egui::Ui, ink: &ui::Ink, package: &Package) {
-        use crate::packages::integration::Format;
+        use crate::packages::integration::{Format, PreviewError};
         let clients = &package.integrations;
         let heading = match clients.as_slice() {
             [] => return,
@@ -319,9 +319,16 @@ impl Home {
             error_line(ui, tr("packages-path_error"));
             return;
         };
-        let Some(text) = client.preview(&package.name, &exe) else {
-            error_line(ui, tr("packages-prompt_missing"));
-            return;
+        let text = match client.preview(&package.name, &exe) {
+            Ok(text) => text,
+            Err(PreviewError::MissingPrompt) => {
+                error_line(ui, tr("packages-prompt_missing"));
+                return;
+            }
+            Err(PreviewError::InvalidPath) => {
+                error_line(ui, tr("packages-setup_path_error"));
+                return;
+            }
         };
         let label = match (&client.prompt, &client.format) {
             (Some(_), _) => tr("packages-copy_prompt"),
