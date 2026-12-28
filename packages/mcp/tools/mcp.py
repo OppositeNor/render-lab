@@ -7,7 +7,8 @@ import sys
 from typing import Any
 
 Object = dict[str, Any]
-VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
+# 2025-03-26 requires receiving JSON-RPC batches; this loop handles single messages.
+VERSIONS = ("2025-11-25", "2025-06-18", "2024-11-05")
 METHODS = {"session_" + key.replace(".", "_"): key for key in (
     "investigations", "packages", "open", "step", "read", "images.list",
     "values.list", "values.set", "camera.get", "camera.set", "graph", "perf",

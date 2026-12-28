@@ -73,6 +73,39 @@ class PackageTools(unittest.TestCase):
             self.assertEqual(result.returncode, 8, result.stderr)
             self.assertEqual(result.stdout, "--a b 你好\n")
 
+    def test_custom_root_and_package_override_launch_a_package(self) -> None:
+        with tempfile.TemporaryDirectory() as root:
+            built = Path(root) / "built"
+            package = Path(root) / "packages" / "example"
+            (package / "tools").mkdir(parents=True)
+            (package / "manifest.toml").write_text(
+                'name = "example"\nauthor = "a"\nlicense = "MIT"\nexport = []\nimport.required = []\n'
+                '[[provides]]\ntype = "tool"\nkey = "where"\nruntime = "python3"\n',
+                encoding="utf-8",
+            )
+            (package / "tools/where.py").write_text(
+                'import os\n'
+                'print(os.environ["RENDER_LAB_ROOT"])\n'
+                'print(os.environ["RENDER_LAB_PACKAGE_DIR"])\n',
+                encoding="utf-8",
+            )
+            setup = {"RENDER_LAB_ROOT": root, "RENDER_LAB_PACKAGES": str(built),
+                     "RENDER_LAB_ONLY_PACKAGES": "example"}
+            cook = lab("cook", **setup)
+            self.assertEqual(cook.returncode, 0, cook.stderr)
+            clean = {key: value for key, value in os.environ.items()
+                     if key not in ("RENDER_LAB_ROOT", "RENDER_LAB_PACKAGES", "RENDER_LAB_ONLY_PACKAGES")}
+            clean["RENDER_LAB_PACKAGES"] = str(built)
+            clean["RENDER_LAB_PYTHON"] = sys.executable
+            result = subprocess.run(
+                [str(LAB), "--root", root, "tool", "example.where"],
+                env=clean, capture_output=True, text=True, encoding="utf-8", timeout=90,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            root_line, package_line = result.stdout.splitlines()
+            self.assertEqual(Path(root_line).resolve(), Path(root).resolve())
+            self.assertEqual(Path(package_line).resolve(), (built / "example").resolve())
+
     def test_single_install_prompt(self) -> None:
         for locale in ("en", "zh-CN"):
             result = lab("text", "mcp", "--locale", locale)
@@ -131,6 +164,19 @@ class PackageTools(unittest.TestCase):
         self.assertIn("missing-parameter", replies[3]["result"]["content"][0]["text"])
         self.assertEqual(replies[4]["error"]["code"], -32700)
         self.assertTrue(replies[5]["result"]["tools"])
+
+    def test_mcp_does_not_negotiate_a_batch_only_version(self) -> None:
+        lines = (
+            '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26"}}\n'
+            '{"jsonrpc":"2.0","method":"notifications/initialized"}\n'
+            '{"jsonrpc":"2.0","id":2,"method":"ping"}\n'
+        )
+        result = lab("tool", "mcp", lines=lines)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        replies = [json.loads(line) for line in result.stdout.splitlines()]
+        self.assertNotEqual(replies[0]["result"]["protocolVersion"], "2025-03-26")
+        self.assertIn(replies[0]["result"]["protocolVersion"], ("2025-11-25", "2025-06-18", "2024-11-05"))
+        self.assertEqual(replies[1]["result"], {})
 
     @unittest.skipUnless(os.environ.get("RENDER_LAB_TEST_GPU"), "requires an offscreen GPU")
     def test_mcp_demo(self) -> None:

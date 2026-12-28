@@ -1,6 +1,7 @@
 //! A package supplies client-specific instructions as data. Preview and copy never execute them.
 
 use super::{string, strings};
+use std::path::{Path, PathBuf};
 use toml_edit::Table;
 
 pub struct Integration {
@@ -91,23 +92,76 @@ pub fn read(
 
 impl Integration {
     pub fn preview(&self, package: &str, executable: &str) -> Option<String> {
-        let launch = self.launch(package, executable);
-        let Some(key) = &self.prompt else {
-            return Some(launch);
-        };
-        let instructions = crate::i18n::try_package_text(package, key)?;
-        Some(format!("{instructions}\n\n{launch}"))
+        let root = crate::resources::root_explicit().then(|| absolute(crate::resources::root()));
+        let packages = std::env::var_os("RENDER_LAB_PACKAGES")
+            .map(PathBuf::from)
+            .map(|path| absolute(&path));
+        self.preview_in(package, executable, root.as_deref(), packages.as_deref())
     }
 
-    fn launch(&self, package: &str, executable: &str) -> String {
+    fn preview_in(
+        &self,
+        package: &str,
+        executable: &str,
+        root: Option<&Path>,
+        packages: Option<&Path>,
+    ) -> Option<String> {
+        let launch = self.launch(package, executable, root, packages);
+        let Some(key) = &self.prompt else {
+            return Some(self.with_environment_hint(launch, packages));
+        };
+        let instructions = crate::i18n::try_package_text(package, key)?;
+        Some(self.with_environment_hint(format!("{instructions}\n\n{launch}"), packages))
+    }
+
+    /// A JSON client can carry an environment object; a command preview must name the setting instead.
+    fn with_environment_hint(&self, mut text: String, packages: Option<&Path>) -> String {
+        if let (Format::Command(_), Some(packages)) = (&self.format, packages) {
+            text.push_str("\n\n");
+            text.push_str(&crate::i18n::tr_with(
+                "packages-integration_env",
+                crate::i18n::args!(name = "RENDER_LAB_PACKAGES", value = packages.display()),
+            ));
+        }
+        text
+    }
+
+    fn launch(
+        &self,
+        package: &str,
+        executable: &str,
+        root: Option<&Path>,
+        packages: Option<&Path>,
+    ) -> String {
         let id = format!("{package}.{}", self.tool);
         match &self.format {
             Format::Command(words) => {
                 let path = crate::platform::clipboard::quote(executable);
-                format!("{} {path} tool {id}", words.join(" "))
+                let root = root
+                    .map(|root| {
+                        format!(
+                            " --root {}",
+                            crate::platform::clipboard::quote(&root.to_string_lossy())
+                        )
+                    })
+                    .unwrap_or_default();
+                format!("{} {path}{root} tool {id}", words.join(" "))
             }
             Format::Json(path) => {
-                let mut value = serde_json::json!({"command": executable, "args": ["tool", id]});
+                let mut args = Vec::new();
+                if let Some(root) = root {
+                    args.extend(["--root".into(), root.to_string_lossy().into_owned()]);
+                }
+                args.extend(["tool".into(), id]);
+                let mut value = serde_json::json!({
+                    "command": executable,
+                    "args": args,
+                });
+                if let Some(packages) = packages {
+                    value["env"] = serde_json::json!({
+                        "RENDER_LAB_PACKAGES": packages.to_string_lossy(),
+                    });
+                }
                 for key in path.iter().rev() {
                     value = serde_json::json!({(key): value});
                 }
@@ -115,6 +169,10 @@ impl Integration {
             }
         }
     }
+}
+
+fn absolute(path: &Path) -> PathBuf {
+    std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
 #[cfg(test)]
@@ -125,6 +183,8 @@ mod tests {
     #[test]
     fn previews_preserve_the_executable_and_qualified_key() {
         let exe = "/test/my lab's copy/render-lab";
+        let root = Path::new("/test/lab root");
+        let packages = Path::new("/test/built packages");
         let mut integration = Integration {
             key: "client".into(),
             title: "client-label".into(),
@@ -133,22 +193,45 @@ mod tests {
             format: Format::Json(vec!["servers".into(), "demo".into()]),
         };
         let json: serde_json::Value =
-            serde_json::from_str(&integration.launch("lab", exe)).unwrap();
+            serde_json::from_str(&integration.launch("lab", exe, Some(root), Some(packages)))
+                .unwrap();
         assert_eq!(
             json["servers"]["demo"],
-            serde_json::json!({"command":exe,"args":["tool","lab.run"]})
+            serde_json::json!({
+                "command": exe,
+                "args": ["--root", "/test/lab root", "tool", "lab.run"],
+                "env": {"RENDER_LAB_PACKAGES": "/test/built packages"},
+            })
+        );
+        let json: serde_json::Value =
+            serde_json::from_str(&integration.launch("lab", exe, Some(root), None)).unwrap();
+        assert_eq!(
+            json["servers"]["demo"],
+            serde_json::json!({
+                "command": exe,
+                "args": ["--root", "/test/lab root", "tool", "lab.run"],
+            })
+        );
+        let json: serde_json::Value =
+            serde_json::from_str(&integration.launch("lab", exe, None, None)).unwrap();
+        assert_eq!(
+            json["servers"]["demo"],
+            serde_json::json!({
+                "command": exe,
+                "args": ["tool", "lab.run"],
+            })
         );
         integration.format = Format::Command(vec!["register".into(), "--".into()]);
-        let command = integration.launch("lab", exe);
+        let command = integration.launch("lab", exe, Some(root), Some(packages));
         #[cfg(unix)]
         assert_eq!(
             command,
-            r"register -- '/test/my lab'\''s copy/render-lab' tool lab.run"
+            r"register -- '/test/my lab'\''s copy/render-lab' --root '/test/lab root' tool lab.run"
         );
         #[cfg(windows)]
         assert_eq!(
             command,
-            "register -- '/test/my lab''s copy/render-lab' tool lab.run"
+            "register -- '/test/my lab''s copy/render-lab' --root '/test/lab root' tool lab.run"
         );
     }
 
@@ -165,5 +248,29 @@ mod tests {
             let dir = directory("integration", &[("a", &source)]);
             assert!(refusal(&dir).contains(reason));
         }
+    }
+
+    #[test]
+    fn command_preview_names_a_package_override() {
+        let integration = Integration {
+            key: "client".into(),
+            title: "client-label".into(),
+            prompt: None,
+            tool: "run".into(),
+            format: Format::Command(vec!["register".into()]),
+        };
+        let preview = integration
+            .preview_in(
+                "lab",
+                "/test/render-lab",
+                Some(Path::new("/test/root")),
+                Some(Path::new("/test/built packages")),
+            )
+            .unwrap();
+        assert!(
+            preview.contains("RENDER_LAB_PACKAGES=/test/built packages"),
+            "{preview}"
+        );
+        assert!(preview.contains("--root '/test/root'"), "{preview}");
     }
 }

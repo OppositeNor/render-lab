@@ -794,6 +794,7 @@ remote-caption = Agent · { $text }
 remote-caption_named = Agent { $name } · { $text }
 
 packages-integrations = Configure an agent
+packages-integration_env = Set { $name }={ $value } in the client environment.
 packages-copy_prompt = Copy prompt
 packages-prompt_missing = This package is missing its setup instructions.
 packages-copy_command = Copy command

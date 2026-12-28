@@ -98,6 +98,10 @@ runtime = "python3"
 用 `prompt-text` 指定 Fluent 文本键，即可在生成的内容前加上说明。
 [MCP 包](../packages/mcp/manifest.toml)配合 `json-path = []` 将可执行文件和参数列表作为数据交给智能体。
 
+实验室使用显式根目录（`--root` 或 `RENDER_LAB_ROOT`）运行时，生成的启动命令会以绝对路径 `--root` 传入该目录。
+设置了 `RENDER_LAB_PACKAGES` 覆盖时，JSON 条目会把它放进 `env` 对象；命令格式的预览无法携带环境变量，因此会
+附上需要设置的变量及其值。
+
 实验室将脚本与清单一起打包。只有显式运行 `render-lab tool example -- ARG` 才会启动脚本。
 脚本使用当前用户的权限，继承标准流和工作目录。实验室设置 `RENDER_LAB_BIN`、`RENDER_LAB_ROOT`、
 `RENDER_LAB_PACKAGE_DIR` 和 `RENDER_LAB_VERSION`。Python 在隔离模式下运行，请将工具写成单个文件。

@@ -131,6 +131,11 @@ Choose one format per option. Add `prompt-text` with a Fluent key for instructio
 to the generated text. The [MCP package](../packages/mcp/manifest.toml) uses this with `json-path = []`
 so an agent receives the executable and argument list as data.
 
+When the lab runs with an explicit root (`--root` or `RENDER_LAB_ROOT`), every generated launch passes that
+absolute root with `--root`. A JSON entry also carries `RENDER_LAB_PACKAGES` in its `env` object when that
+override is set; a command preview cannot carry an environment, so it appends a reminder naming the setting and
+its value.
+
 The lab cooks the script alongside the manifest. Only an explicit `render-lab tool example -- ARG`
 runs it, with the user's permissions, inherited standard streams and the caller's working directory.
 The lab sets `RENDER_LAB_BIN`, `RENDER_LAB_ROOT`, `RENDER_LAB_PACKAGE_DIR` and `RENDER_LAB_VERSION`.

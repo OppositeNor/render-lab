@@ -791,6 +791,7 @@ remote-caption = 智能体 · { $text }
 remote-caption_named = 智能体 { $name } · { $text }
 
 packages-integrations = 配置智能体
+packages-integration_env = 请在客户端环境中设置 { $name }={ $value }。
 packages-copy_prompt = 复制提示词
 packages-prompt_missing = 此包缺少配置说明。
 packages-copy_command = 复制命令
