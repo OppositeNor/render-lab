@@ -98,10 +98,15 @@ pub fn read(
 
 impl Integration {
     pub fn preview(&self, package: &str, executable: &str) -> Result<String, PreviewError> {
-        let root = crate::resources::root_explicit().then(|| absolute(crate::resources::root()));
+        let root = if crate::resources::root_explicit() {
+            Some(absolute(crate::resources::root())?)
+        } else {
+            None
+        };
         let packages = std::env::var_os("RENDER_LAB_PACKAGES")
             .map(PathBuf::from)
-            .map(|path| absolute(&path));
+            .map(|path| absolute(&path))
+            .transpose()?;
         self.preview_paths(package, executable, root.as_deref(), packages.as_deref())
     }
 
@@ -175,8 +180,8 @@ impl Integration {
     }
 }
 
-fn absolute(path: &Path) -> PathBuf {
-    std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf())
+fn absolute(path: &Path) -> Result<PathBuf, PreviewError> {
+    std::path::absolute(path).map_err(|_| PreviewError::InvalidPath)
 }
 
 fn path_text(path: &Path) -> Result<&str, PreviewError> {
