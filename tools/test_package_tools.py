@@ -124,16 +124,22 @@ class PackageTools(unittest.TestCase):
             {"id": "list", "method": "tools/list"},
             {"id": 3, "method": "tools/call", "params": {"name": "session_investigations"}},
             {"id": 4, "method": "tools/call", "params": {"name": "session_camera_get"}},
-            {"id": 5, "method": "tools/call", "params": {"name": "session_experiment"}},
+            {"id": 5, "method": "tools/call", "params": {"name": "session_missing"}},
             {"id": 6, "method": "ping"},
         ]
         lines = "".join(json.dumps({"jsonrpc": "2.0", **r}) + "\n" for r in requests)
         result = lab("tool", "mcp", lines=lines)
         self.assertEqual(result.returncode, 0, result.stderr)
         replies = [json.loads(line) for line in result.stdout.splitlines()]
-        self.assertEqual([r["id"] for r in replies], [1, "list", 3, 4, 5, 6])
-        self.assertEqual(replies[0]["result"]["capabilities"], {"tools": {}})
+        order = [1, "list", 3, 4, 5, 6]
+        self.assertCountEqual([r["id"] for r in replies], order)
+        replies.sort(key=lambda reply: order.index(reply["id"]))
+        self.assertIn("cancel", replies[0]["result"]["capabilities"]["tasks"])
         tools = {t["name"]: t for t in replies[1]["result"]["tools"]}
+        self.assertIn("session_reload", tools)
+        self.assertEqual(tools["session_experiment"]["execution"]["taskSupport"], "optional")
+        self.assertNotIn("ffmpeg", tools["session_selftest"]["inputSchema"]["properties"])
+        self.assertEqual(tools["query_layout"]["inputSchema"]["properties"], {"package": {"type": "string"}})
         self.assertIn("package", tools["session_open"]["inputSchema"]["required"])
         self.assertNotIn("format", tools["session_read"]["inputSchema"]["properties"])
         self.assertIn("godot_ssr", replies[2]["result"]["content"][0]["text"])
@@ -160,10 +166,11 @@ class PackageTools(unittest.TestCase):
         self.assertEqual(replies[0]["error"]["code"], -32700)
         self.assertEqual(replies[1]["error"]["code"], -32600)
         self.assertEqual(replies[2]["result"]["protocolVersion"], "2025-11-25")
-        self.assertTrue(replies[3]["result"]["isError"])
-        self.assertIn("missing-parameter", replies[3]["result"]["content"][0]["text"])
-        self.assertEqual(replies[4]["error"]["code"], -32700)
-        self.assertTrue(replies[5]["result"]["tools"])
+        by_id = {r["id"]: r for r in replies}
+        self.assertTrue(by_id[3]["result"]["isError"])
+        self.assertIn("missing-parameter", by_id[3]["result"]["content"][0]["text"])
+        self.assertEqual(sum(r.get("error", {}).get("code") == -32700 for r in replies), 2)
+        self.assertTrue(by_id[4]["result"]["tools"])
 
     def test_mcp_does_not_negotiate_a_batch_only_version(self) -> None:
         lines = (
@@ -186,16 +193,23 @@ class PackageTools(unittest.TestCase):
             {"method": "notifications/initialized"},
         ]
         for key, args in [
-            ("open", {"package": "godot_ssr", "width": 640, "height": 360}),
-            ("camera_get", {}), ("step", {"frames": 1}), ("read", {"maxSide": 256}),
+            ("list_investigations", {}), ("packages", {}),
+            ("session_open", {"package": "godot_ssr", "demo": "room", "width": 640, "height": 360}),
+            ("session_values_set", {"values": {"floorRoughness": 0.3}}),
+            ("query_layout", {"package": "godot_ssr"}),
+            ("session_camera_get", {}), ("session_step", {"frames": 1}), ("session_read", {"maxSide": 256}),
         ]:
             requests.append({"id": key, "method": "tools/call",
-                             "params": {"name": f"session_{key}", "arguments": args}})
+                             "params": {"name": key, "arguments": args}})
         lines = "".join(json.dumps({"jsonrpc": "2.0", **r}) + "\n" for r in requests)
         result = lab("tool", "mcp.mcp", lines=lines)
         self.assertEqual(result.returncode, 0, result.stderr)
         replies = [json.loads(line) for line in result.stdout.splitlines()]
-        self.assertEqual([r["id"] for r in replies], [1, "open", "camera_get", "step", "read"])
+        self.assertEqual([r["id"] for r in replies], [r["id"] for r in requests if "id" in r])
+        self.assertIn("godot_ssr", replies[1]["result"]["content"][0]["text"])
+        self.assertIn("floorRoughness", replies[4]["result"]["content"][0]["text"])
+        layout = json.loads(lab("--package", "godot_ssr", "layout", "--json").stdout)
+        self.assertEqual(json.loads(replies[5]["result"]["content"][0]["text"]), layout)
         for reply in replies[1:]:
             self.assertFalse(reply["result"]["isError"], reply["result"]["content"][0])
         metadata, image = replies[-1]["result"]["content"]

@@ -46,11 +46,11 @@ through an [`Effect`](../lab/src/viewer/effect.rs) that the runtime executes.
 
 ## 2. Expose an RPC method
 
-Follow `camera.get` in [the server](../packages/mcp/tools/mcp.py). Its name in `METHODS`
-makes it a candidate for `session_camera_get`. At startup, `catalog` calls `describe` and
-keeps only methods the private RPC session offers. Their descriptions and input schemas
-come from the running binary. To add a method that takes JSON and returns JSON, add its RPC
-name to that list and check the generated name for collisions.
+When the server reads `describe`, `catalog` converts each available method to a tool.
+For example, `camera.get` becomes `session_camera_get`. Descriptions, parameter schemas
+and drawing flags come from the binary. Check for name collisions and review any arguments
+that let a caller select an executable or output path. Add server-controlled arguments to
+`PRIVATE` and supply them in `Server.call`.
 
 Use `call` for results that need conversion. For example, `session_read` offers only PNG,
 so `catalog` removes the format choice and `call` requests PNG at a default maximum side
@@ -60,11 +60,9 @@ RPC failures become tool errors with their code and details intact.
 Run `python3 -m unittest tools/test_package_tools.py` after a release build. Extend
 `test_mcp_stdio` with your tool's schema, a call and an error case. Set `RENDER_LAB_TEST_GPU=1` to include the offscreen test. For a GPU operation,
 open a demo first and verify that subsequent calls use the same session. Run GPU checks
-one at a time. Only the explicitly listed methods are available. Jobs, cancellation,
-CLI wrappers and shared scheduling below are proposals for future extensions.
+one at a time. Run `python3 -m unittest tools/test_mcp.py` for the adapter tests without a GPU.
 
-### Proposed standalone query
-
+### Standalone queries
 
 Take `query_layout` from the [introspection proposal](https://github.com/OppositeNor/render-lab/issues/44).
 It takes one required string, `package`, and returns the lab's `wgsl` and `checks` fields.
@@ -79,42 +77,20 @@ The [CLI implementation](../lab/src/cli/report.rs) returns the checks even when 
 mismatches. Preserve that distinction. A mismatch is a completed check with a finding.
 A failed launch or malformed JSON means the tool could not obtain a report.
 
-A future CLI wrapper could use a registry like the following pseudocode.
+Add a fixed command and its description to `QUERIES` for another JSON query.
+`Lab.validate` checks the package selector at runtime. `Lab.standalone` passes the command
+as an argument list and handles text and image results separately. Keep example package
+names out of defaults, descriptions and schema enums.
 
-```python
-from ..context import Context
-from ..registry import ToolRegistry
-from ..results import ToolResult
-
-
-def register(registry: ToolRegistry) -> None:
-    @registry.tool(gpu=False)
-    async def query_layout(ctx: Context, package: str) -> ToolResult:
-        """Compare Rust records with WGSL layouts for an installed investigation."""
-        return await ctx.cli.json(package, "layout", "--json")
-```
-
-The registry derives the public name from the function, the description from its docstring
-and the input schema from the typed arguments. The server supplies `ctx` privately.
-The CLI helper validates the investigation at runtime, inserts `--package`, runs the selected
-binary with an argument list and returns parsed JSON. Keep example package names out of
-tool defaults, descriptions and schema enums.
-
-For a new feature module, add its `register` function to the adapter's startup list once.
-Reject duplicate public names at startup. For another query in this module, add a second
-decorated function. Use names that tell callers what they get, such as `query_resources`
-for the package catalog and `graph_resources` for an image of the frame's resources.
-
-## 3. Proposal · Handle shared state and output
+## 3. Handle shared state and output
 
 - **Session tools** use the adapter's persistent RPC connection. Forward the `instance`
   returned by `open` when a call depends on that demo. It detects a replaced demo.
   Two clients can still edit the same demo, so use separate sessions for independent work.
   A standalone query must leave the session untouched.
-- **GPU work** goes through one scheduler shared by RPC, CLI and script calls. Declare
-  drawing tools with `gpu=True`. Coordinate with other processes through a shared lock.
-  A build is protected only if its launcher also takes the lock. Keep status and cancellation
-  available while a job holds it.
+- **GPU work** goes through `Server.invoke`. Include new drawing commands in its GPU check.
+  The adapter, release builds and video builder share `target/release/.cargo-lock`.
+  Keep status and cancellation available while a job holds it.
 - **Long jobs** such as `experiment` and `selftest` return a job ID. Keep the originating
   connection alive, forward progress and use `job.status` and `job.cancel` on that connection.
   Release the GPU only after the job reaches a terminal state. A cancellation request can
@@ -126,7 +102,7 @@ for the package catalog and `graph_resources` for an image of the frame's resour
 - **Failures** should retain RPC error codes, kinds and details, or CLI exit status and
   relevant stderr. Apply timeouts in the runner. Never build the lab implicitly.
 
-## 4. Proposal · Verify the feature
+## 4. Verify the feature
 
 Extend `tools/test_package_tools.py`. For `query_layout`, use a fake
 runner first, then compare with the installed binary.

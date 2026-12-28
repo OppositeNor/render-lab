@@ -65,7 +65,7 @@ jobs:
           python3 tools/check_skills.py
           python3 tools/check_sizes.py
           python3 tools/lamlet_fmt.py --check
-          for test in tools/video/test_*.py tools/experiments/test_report.py tools/test_lamlet_fmt.py tools/test_publish_narration.py tools/test_frame_identity.py tools/test_package_tools.py tools/test_rpc_check.py tools/test_rpc_properties.py; do
+          for test in tools/video/test_*.py tools/experiments/test_report.py tools/test_lamlet_fmt.py tools/test_publish_narration.py tools/test_frame_identity.py tools/test_package_tools.py tools/test_mcp.py tools/test_rpc_check.py tools/test_rpc_properties.py; do
             python3 -m unittest "$test"
           done
       - name: Clippy
@@ -159,7 +159,7 @@ jobs:
       - name: Python packages
         run: pip install numpy pillow
       - name: Package tool tests
-        run: python -m unittest tools/test_package_tools.py
+        run: python -m unittest tools/test_package_tools.py tools/test_mcp.py
       - name: RPC listen check (Direct3D 12, WARP)
         continue-on-error: true
         timeout-minutes: 30

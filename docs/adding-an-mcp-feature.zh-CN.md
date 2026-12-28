@@ -41,19 +41,18 @@ printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"describe","params":{}}' |
 
 ## 2. 将 RPC 方法提供给 MCP
 
-以[服务器](../packages/mcp/tools/mcp.py)中的 `camera.get` 为例。它在 `METHODS` 中，对应的工具名为
-`session_camera_get`。启动时，`catalog` 调用 `describe`，仅保留当前独立会话支持的方法。
-描述和输入模式都来自运行中的实验室。要添加输入输出都是 JSON 的方法，请将其 RPC 名称加入列表，并检查工具名有无冲突。
+[服务器](../packages/mcp/tools/mcp.py)读取 `describe` 后，`catalog` 将每个可用方法转换为工具。
+例如 `camera.get` 对应 `session_camera_get`。说明、参数模式和绘制标记都来自运行中的实验室。
+检查名称是否冲突。对于可指定可执行文件或输出路径的参数，将其列入 `PRIVATE`，由 `Server.call` 控制。
 
 如果结果需要转换，请参考 `call` 中的 `session_read`。该工具只返回 PNG，因此 `catalog` 会去掉格式选项，
 `call` 会请求 PNG，默认最长边为 1024 像素。图像和帧信息分别放在图像块和文本块中。RPC 出错时，工具保留错误码和详情。
 
 构建发布版后运行 `python3 -m unittest tools/test_package_tools.py`。在 `test_mcp_stdio` 中检查工具的模式、
 调用结果和错误处理。设置 `RENDER_LAB_TEST_GPU=1` 可运行离屏测试。需要 GPU 时，先打开演示，确认后续调用使用同一会话。GPU 检查逐个运行。
-目前只提供列表中的方法。下文的作业、取消、命令行封装和共享调度是后续设计提案。
+运行 `python3 -m unittest tools/test_mcp.py` 可在没有 GPU 的环境中测试适配器。
 
-### 独立查询提案
-
+### 独立查询
 
 以[查询功能提案](https://github.com/OppositeNor/render-lab/issues/44)中的布局查询为例。
 `query_layout` 接受必填字符串 `package`，返回实验室提供的 `wgsl` 和 `checks` 字段。
@@ -68,37 +67,16 @@ target/release/render-lab --package godot_ssr layout --json
 工具应该保留这一区别。布局不一致说明检查已经完成并发现问题。
 如果进程启动失败或输出的 JSON 无法解析，工具就没有拿到报告。
 
-未来封装命令行时可以考虑以下注册表设计。此处为伪代码。
+新增 JSON 查询时，将固定的命令和说明加入 `QUERIES`。`Lab.validate` 在运行时检查包名。
+`Lab.standalone` 以参数列表调用命令，分别处理文本和图像。工具默认值、说明和模式枚举中不要写入示例包名。
 
-```python
-from ..context import Context
-from ..registry import ToolRegistry
-from ..results import ToolResult
-
-
-def register(registry: ToolRegistry) -> None:
-    @registry.tool(gpu=False)
-    async def query_layout(ctx: Context, package: str) -> ToolResult:
-        """Compare Rust records with WGSL layouts for an installed investigation."""
-        return await ctx.cli.json(package, "layout", "--json")
-```
-
-注册表从函数名取得工具名，从文档字符串取得说明，从参数类型生成输入模式。
-服务器在内部传入 `ctx`。命令行辅助函数在运行时验证研究包，插入 `--package`，
-以参数列表调用选定的二进制文件，再返回解析后的 JSON。工具的默认值、说明和模式枚举中都不要写入示例包名。
-
-如果新建了功能模块，将它的 `register` 函数加入适配器的启动列表一次。启动时检查并拒绝重名工具。
-如果要在同一模块中再加一项查询，只需增加一个带装饰器的函数。名称应能说明返回的内容。
-例如，`query_resources` 返回包的资源目录，`graph_resources` 返回展示当前帧资源的图像。
-
-## 3. 后续设计建议 · 处理共享状态和输出
+## 3. 处理共享状态和输出
 
 - **会话工具**使用适配器的 RPC 长连接。如果调用依赖特定演示，传入 `open` 返回的 `instance`，
   这样就能发现演示已被替换。两个客户端仍然可以修改同一个演示，因此相互独立的工作应使用不同会话。
   独立查询应保持当前会话不变。
-- **GPU 操作**由 RPC、命令行和脚本共用的调度器安排。绘制画面的工具声明 `gpu=True`。
-  进程之间通过共享锁协调。构建程序也需要通过启动器获取同一把锁，才能避免与绘制重叠。
-  任务持锁期间仍要允许查询状态和取消任务。
+- **GPU 操作**由 `Server.invoke` 调度。将新的绘制命令加入 GPU 检查。
+  适配器、发布版构建和视频构建脚本共用 `target/release/.cargo-lock`。持锁期间仍可查询状态和取消作业。
 - **长时间任务**如 `experiment` 和 `selftest` 会返回任务 ID。保持发起任务的连接，
   转发进度，并在同一连接上调用 `job.status` 和 `job.cancel`。
   等任务进入终态后再释放 GPU。取消请求返回时，子进程[可能仍在运行](../lab/src/rpc/methods/jobs.rs)。
@@ -108,7 +86,7 @@ def register(registry: ToolRegistry) -> None:
 - **错误处理**应保留 RPC 错误码、类别和详情，或命令行退出状态和相关的标准错误输出。
   由执行器统一处理超时。不要隐式构建实验室。
 
-## 4. 提案测试 · 验证功能
+## 4. 验证功能
 
 将测试加入 `tools/test_package_tools.py`。先用模拟执行器测试 `query_layout`，
 再与已安装的二进制文件对照。
