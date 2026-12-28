@@ -108,7 +108,7 @@ pub fn select(
     resolve: &dyn Fn(&str) -> Result<String, String>,
 ) -> Result<Selection, String> {
     let fail = |message: String| format!("resources: {name}: {message}");
-    let text = evaluate(path, name, optional).map_err(&fail)?;
+    let text = evaluate(path, name, optional).map_err(fail)?;
     let document = toml_edit::Document::parse(text).map_err(|e| fail(format!("parse: {e}")))?;
     let tables = |key: &str| {
         document

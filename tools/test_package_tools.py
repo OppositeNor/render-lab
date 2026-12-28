@@ -103,8 +103,8 @@ class PackageTools(unittest.TestCase):
             )
             self.assertEqual(result.returncode, 0, result.stderr)
             root_line, package_line = result.stdout.splitlines()
-            self.assertEqual(Path(root_line).resolve(), Path(root).resolve())
-            self.assertEqual(Path(package_line).resolve(), (built / "example").resolve())
+            self.assertTrue(Path(root_line).samefile(root))
+            self.assertTrue(Path(package_line).samefile(built / "example"))
 
     def test_single_install_prompt(self) -> None:
         for locale in ("en", "zh-CN"):
