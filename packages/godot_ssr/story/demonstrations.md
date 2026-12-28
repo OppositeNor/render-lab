@@ -52,20 +52,26 @@ image edge, its ray leaving the screen. Close-ups fade the walls that hide the f
 
 ## 4. Interactions, view by view
 
+As built on 2026-12-24 (after the Phase 7 interaction review): the click handlers are `scene` (the trace
+demonstration's floor click; other readout demos take `pickX`/`pickY` from the dock), `pickLane` (the thread-group
+inset), `pickFitLength` (the best-fit chart) and `pickFadeLength` (the fade chart). The other views' insets are
+pictures, not click targets; a viewer changes their P with the dock's `pickX`/`pickY` (or, in the trace demo, by
+clicking the floor). The gaps (inset clicks, the resolve taps) are in `story/reviews/notes.md` (n11, n23).
+
 | View | Click or value | What it shows |
 |---|---|---|
-| The scene (3D) | click a floor point (`scene`, script/logic.lam) | picks the pixel: `pickX`, `pickY` (SSR-target pixel); its ray drawn in 3D (start, bias, reflected direction, hit), its texel outlined in every screen view, a link line from each view's outline to the 3D point |
-| Depth / normal-roughness | click a texel | picks it (same values); readout of the four bytes and their decode (normal, roughness, dynamic flag) |
-| Pyramid | `hizLevel` 0..N-1; click a texel | the level; the clicked texel's footprint outlined in level 0 and the nearest pixel inside it marked |
-| Trace stepper | `traceStep` 0..(the picked ray's iteration count); `ssrMaxSteps` | the ray at that step: its cell on its level (outlined on the screen grid and on the pyramid view), `t`, the cell's depth against the ray's, hit or miss, the level graph so far; the 3D ray up to `t` |
-| Lanes | the picked pixel's 8x8 group | 64 bars of iteration counts (from the port's counter), the group's longest bar marked; `floorRoughness` changes them |
-| Validity terms | `validityTerm` 0..6 | the term views multiplied up to that term; the picked pixel's value per term |
-| Fade curve | `ssrFadeIn`, `ssrFadeOut` | the curve over screen-space ray length, its peak (computed), the picked ray's length marked on it |
-| Reprojection | `freeCameraOn`; `teapotMotion` | both cameras' frusta, the hit, its point in last frame's image (inset with the sample marked) |
-| Reflection colour | `ssrLevel` 0..N-1; `ssrChannel` colour or validity | the filtered level; the picked pixel's texel and the taps of the 7-tap filter that made it |
-| Blur level | `floorRoughness` | the mip-level ramp; the cone and its circle for the picked ray (2D chart) |
-| Resolve | click a full-size pixel on an edge | its four half-size taps, each tap's weights as bars (depth, normal, roughness, bilinear), the result |
-| Composition | `ssrComposeStep` 0..7 | the indirect specular after each stage (sky, GI, probes, occlusion, SSR blend, BRDF scale) at the picked pixel, and the whole frame at that stage |
+| The scene (3D) | in the trace demonstration, click the floor (`scene`, script/logic.lam); the other demos' readouts follow `pickX`/`pickY` from the dock | picks the pixel: `pickX`, `pickY` (SSR-target pixel); its ray drawn in 3D (start, bias, reflected direction, hit), its texel outlined in the trace inset, a link line from the inset's outline to the 3D point |
+| Depth / normal-roughness | `pickX`, `pickY` (dock); the insets are not clickable | the four bytes at P decoded (normal, roughness, dynamic flag), with the `depth`/`nr` insets and the unproject/mirror values |
+| Pyramid | `hizLevel` 0..N-1, `fieldShow/Morph/Level/Turn/Tilt`; `pickX`/`pickY` from the dock | the level, the height field's columns at that level, P's cell lit; the Hi-Z GPU inset (`hizGpu`) is declared but covered by the field (n10) |
+| Trace stepper | `traceStep` 0..(the picked ray's iteration count, in fifths); `ssrMaxSteps`, `startStep`, `pushTilt` | the ray at that step: its cell on its level (outlined on the Hi-Z inset), `t`, the cell's depth against the ray's, hit or miss, the level graph so far; the 3D ray up to `t`; the cross-section (`profileShow`) and the height field (`fieldShow`) |
+| Lanes | the picked pixel's 8x8 group; click a lane (`pickLane`) | 64 bars of iteration counts (from the port's counter) and the group's heat map, the group's longest bar marked; `floorRoughness` changes them; a lane click makes that lane's pixel P |
+| Validity terms | `hitShow` 0..2; `backSweep`, `backRule`, `ssrDepthTolerance` | the validity readout (on screen/sky, back face, confidence squared, margins, fades, validity); the back-face strip and the rule toggle |
+| Fade curve | `ssrFadeIn`, `ssrFadeOut`; click the chart (`pickFadeLength` -> `fadeProbe`) | the curve over screen-space ray length, its peak (computed), the picked ray's length marked on it, and a clicked length's fade read out |
+| Reprojection | `lastYaw` 0..15; `object.teapot.x`; `hitShow` 0..2 | last frame's camera turned back, P's hit reprojected into it, its point read in the last-frame inset with the sample marked |
+| Reflection colour | `floorRoughness`; mip inset (`ssrFilter.ssrColor`, `image.level`) | the filtered level; the mip chain; the cone and its circle for P |
+| Blur level | `floorRoughness`; `hizLevel`? no; `brightTexel`, `hitChart` | the cone/circle chart and the blur-level readout for P; the compression chart (`hitChart` 2) |
+| Resolve | `floorRoughness`; final inset (`ssrResolve.final`) | the resolved image and the weight formula; the four taps and their weights are not a built view (n11) |
+| Composition | `ssrComposeStep` 0..3; `skyReflection`, `floorMetallic`, `cameraPitch` | the indirect specular after each stage (none, sky after occlusion, SSR alone, SSR blended) and the env BRDF; the performance panel (`panelPerformance`) |
 
 A pick round-trips: clicking the 3D point that a picked pixel's outline stands for picks that same pixel (a
 selftest check).
@@ -74,14 +80,14 @@ selftest check).
 
 | Topic | Worked example (step values) | Explore | Sweep that shows the relation |
 |---|---|---|---|
-| `gpu-frame` | the Hi-Z pass writes `RB_HIZ`, the trace reads it (the DAG panel, two cards) | click a card: its reads and writes | toggle `ssrHalfSize`: the downsample and resolve cards appear and disappear |
-| `rt-gbuffer` | P's four bytes decoded (`packStep` 0..3) | click any texel | `normalPackingBestFit` 0..1: the angular error readout |
-| `rt-fullscreen` | P's thread in its 8x8 group (`threadStep`) | click a pixel: its group and thread index | `ssrHalfSize`: the grid halves |
-| `rt-reconstruct` | P: screen, NDC, view position (`reconstructStep` 0..3); its eight neighbours and the kept side (`normalStep` 0..3) | click a pixel | a depth edge moved under the pixel (`edgeOffset`): the kept side switches |
-| `rt-depth-raymarch` | a linear march (`linearStep`, the lab's own, labelled) then the Hi-Z trace (`traceStep`) | click a pixel: its ray | `ssrDepthTolerance` over a thin rail; `ssrMaxSteps` |
-| `gpu-divergence` | P's group's bars | click another group | `floorRoughness` across 0.7 |
-| `rt-reprojection` | the hit through the matrix's four steps (`reprojectStep` 0..4) | free camera | `teapotMotion`: the lag; a camera cut (`cameraCut`): the wrong colour |
-| `rt-bilateral` | the edge pixel's four taps (`resolveStep` 0..4) | click another pixel | `resolveDepthFactor` (the lab's demonstration value, 0 to Godot's 2048) |
+| `gpu-frame` | the frame graph with the SSR section and the history arc (`graph=frame`); the DAG panel with pass cards and arrows (`panelDag`); the pass highlights | click a DAG card: its reads and writes (inspect) | `highlightPasses` follows the narration; the DAG's order is the pass order |
+| `rt-gbuffer` | P's normal packed in three bytes (`encodeStep` 0..4, `alphaDynamic` 0..1); the best-fit chart (`fitAngle`, `fitLen`); the normal-roughness inset | click the fit chart: a stored length and its error; `fitAngle` 0..90 sweeps the direction | `fitAngle` 20..80: the angular error chart; `alphaDynamic`: the alpha byte's upper half |
+| `rt-fullscreen` | P's 8x8 group (`laneStep` 1) and the thread count; the half-size SSR target | `laneStep` 1..3; `pickX`/`pickY` from the dock | `floorRoughness` across 0.7 drops rough lanes; half size is the fixed path (no `half_size` dock value) |
+| `rt-reconstruct` | P: screen, depth, view position (`unproject` 0..1, `mirror` 0..1); the geometric normal from neighbours (`geoStep` 0..5) | `geoStep` 0..5; `pickX`/`pickY` from the dock | `geoStep`: the two extrapolations, the kept side, the tangents and the cross product |
+| `rt-depth-raymarch` | the Hi-Z trace stepper (`traceStep` 0..N in fifths; `ssrMaxSteps`, `startStep`, `pushTilt`), the height field, the cross-section | `traceStep`, `hizLevel` 0..9, `fieldLevel`, `ssrMaxSteps` 8..64 | `traceStep`: the walk; `hizLevel`/`fieldLevel`: the pyramid; the cross-section's ray and cell |
+| `gpu-divergence` | P's group's iteration heat map (`laneStep` 1..3) | click a lane (`pickLane`): that lane's pixel becomes P | `floorRoughness` 0.15..0.75: the rough/sky lanes drop to zero, the longest bar sets the group's time |
+| `rt-reprojection` | the hit reprojected into last frame's camera (`lastYaw` 0..15), the last-frame inset, the "turned N°: N texels from now; read texel" readout | `lastYaw`; `object.teapot.x` (a moving teapot) | `lastYaw`: the hit's point in last frame's image; `object.teapot.x`: the one-frame lag |
+| `rt-bilateral` | the weight formula, the final inset, P's blur level; the roughness sweeps (`floorRoughness` 0.3..0.5) | `floorRoughness`; `pickX`/`pickY` from the dock | `floorRoughness`: the blur level and the cone/circle chart; the four taps are not built (n11) |
 
 ## 6. Build and check
 

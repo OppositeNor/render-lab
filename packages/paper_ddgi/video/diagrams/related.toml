@@ -26,6 +26,10 @@ title-text = "diagram-related-others"
 dashed = true
 
 [[node.row]]
+id = "IBL"
+label-text = "diagram-related-ibl"
+
+[[node.row]]
 id = "PROXIES"
 label-text = "diagram-related-proxies"
 

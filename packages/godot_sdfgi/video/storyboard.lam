@@ -7,7 +7,7 @@ $[Import* godot_sdfgi_story]
 $[Import* godot_sdfgi_natives]
 # How Godot's SDFGI Lights a Room {#video subtitle="Signed distance field global illumination in Godot 4.7, followed through the source at the engine's sizes" engineVersion=4.7.2-stable commit=ed1daf0bf001b61586d9930840f2f1394092c079 date=2026-10-29 fps=30 width=1920 height=1080}
 
-## Where SDFGI runs {#c1 number=1 target=295  summary="The frame's SDFGI work, what turns it on, and two settings that are not what they say." sources="frame-order, sdfgi-update, settings, mobile-stub, prepass-gate, ray-count-table"}
+## Where SDFGI runs {#c1 number=1 target=295  summary="The frame's SDFGI work, what turns it on, and two settings that are not what they say." sources="frame-order, sdfgi-update, settings, mobile-stub, prepass-gate, prepass-call, ray-count-table"}
 
 ### SDFGI lights the room with light that bounced {#c1-room kind=3d density=0.4}
 
@@ -53,19 +53,9 @@ It is ${cue "key" {' {sdfgiMix 0.0} {blend 1.5}}}off by default.
 
 ### The lab runs Godot's passes {#c1-lab kind=2d density=0.2 graph=frame focus="VOX, LIGHT, PRE, STORE, GI"}
 
-${cue "key" {' {callout "frame-order"}}}
 The lab rebuilds SDFGI from Godot's source, step by step.
 
 The lab's rebuild runs Godot's own passes on the GPU.
-
-Every size matches the engine's, so the numbers in this video are Godot's own.
-
-### Every line it shows is cited {#c1-cite kind=2d density=0.1 graph=frame focus=UPD}
-
-${cue "key" {' {callout "sdfgi-update"}}}
-Every claim in this video points to a file, a symbol, and a line in Godot's source.
-
-Each citation also records a hash of that line, so when Godot changes the line, the lab flags the claim to be checked again.
 
 ### Every frame runs it in stages {#c1-frame kind=3d density=0.4}
 
@@ -179,6 +169,8 @@ Each cascade is a grid of cells, and a cell is the space one voxel fills.
 
 By default, each cascade has ${spoken {cascadeCells}} cells on a side.
 
+Every size matches the engine's, so the numbers in this video are Godot's own.
+
 ### Twenty-centimetre cells {#c1-cells kind=3d density=0.3}
 
 ${cue "key" {opening demoVoxels 0.5 {' {voxels 0.0} {voxelPasses 3.0} {cutHeight 4.0}}}}
@@ -207,7 +199,6 @@ The third sets how often the light in the voxels is recomputed.
 
 ### The probes update only during the depth pre-pass {#c1-prepass kind=2d density=0.3 graph=frame focus=sdfgiPrepassFS}
 
-${cue "key" {' {callout "prepass-gate"}}}
 The probes update only if one other pass runs.
 
 That pass is the depth pre-pass.
@@ -226,7 +217,6 @@ So the probe update runs only when the pre-pass runs.
 
 ### What turns the pre-pass on {#c1-prepass-gate kind=2d density=0.3 graph=frame focus="sdfgiPrepassFS, PRE, STORE"}
 
-${cue "key" {' {callout "prepass-gate"}}}
 The code turns the pre-pass on in two ways.
 
 One is the project setting for the depth pre-pass.
@@ -280,6 +270,10 @@ It runs only in the Forward+ renderer.
 The next chapter takes up the first stage, the cascades.
 
 ### Where to read {#c1-sources kind=2d density=0 sources="frame-order, sdfgi-update, settings, mobile-stub, prepass-gate, ray-count-table"}
+
+Every claim this video makes about Godot points to a file, a symbol, and a line in Godot's source.
+
+Each citation also records a hash of that line, so a changed line shows up when the index is rebuilt.
 
 These are the lines this chapter followed.
 
@@ -615,9 +609,9 @@ ${cue "key" {opening demoRegions 0.5 {'
     {cascadesShown 1.0}
     {cameraX 0.0}
     {walkZ 0.0}
-    {cameraJump 1.0}}}}
+    {cameraJump 0.0}}}}
 
-Something goes wrong in how these lists are read.
+Something goes wrong in how these light lists are read.
 
 ${cue "key" {'
     {callout "static-lights-index"}
@@ -628,7 +622,7 @@ The CPU stores these light lists in slots, ${overText
     {' {cascadesShownRange 1.0 4.0}}
     "one slot per cascade"}.
 
-Suppose ${overText {' {cameraXRange 0.0 2.22}} "only the second cascade moves"}.
+Suppose ${overText {' {cameraXRange 0.0 2.1}} "only the second cascade moves"}.
 
 ${cue "key" {' {highlightCode "regions" {' "read"}} {cameraDistance 70.0} {blend 2.5}}}But the code that reads the lists numbers the slots another way, counting only the cascades that moved.
 
@@ -644,7 +638,7 @@ Look at the readout on screen.
 It shows the lab's copy of this code losing that light in the same way.
 
 Storing and reading agree only ${overText
-    {' {cameraXRange 2.22 10.0}}
+    {' {cameraXRange 2.1 10.0} {cameraJump 1.0}}
     "when the cascades that moved are the first ones, with none skipped"}.
 
 ### So far: a box and its lists {#c3-recap kind=2d density=0.3 graph=frame focus=UPD}
@@ -657,7 +651,7 @@ The CPU lists the meshes inside it whose GI mode is Static, and the lights whose
 
 Those meshes are what the next chapter turns into voxels.
 
-### Where to read {#c3-sources kind=2d density=0 sources="pending-regions, region-bounds, sdfgi-cull, gi-mode, static-light-cull, static-lights-index"}
+### Where to read {#c3-sources kind=2d density=0 sources="pending-regions, region-bounds, sdfgi-cull, gi-mode, static-light-cull"}
 
 These are the lines that bound each region and list its Static meshes and static lights.
 
@@ -1061,7 +1055,7 @@ The next chapter measures how well each probe can see the cells around it, so li
 
 These are the jump flood's lines, and those that store the field and the solid voxels.
 
-## Occlusion {#c6 number=6 target=110 summary="For each probe, how visible every voxel around it is." sources="occlusion-dispatch, occlusion-shells, occlusion-store, occlusion-read"}
+## Occlusion {#c6 number=6 target=115 summary="For each probe, how visible every voxel around it is." sources="occlusion-dispatch, occlusion-shells, occlusion-store, occlusion-read"}
 
 ### The stage's last step {#c6-map kind=2d density=0.3 graph=frame focus=VOX}
 
@@ -1110,7 +1104,7 @@ ${cue "key" {' {highlightCode "occlusion" {' "average"}}}}${overText
 
 ${overText
     {' {occlusionShellRange 16.0 22.0}}
-    "A solid cell has zero visibility, so the cells behind it average that zero in and fall below one"}.
+    "During the fill, a solid cell has zero visibility, so the cells behind it average that zero in and fall below one"}.
 
 ### Four bits for each of eight probes {#c6-store kind=3d density=0.6}
 
@@ -1427,9 +1421,9 @@ In the next chapter, the probes' rays bring that light back.
 
 ### Where to read {#c7-sources kind=2d density=0 sources="update-light, light-schedule, omni-attenuation, shadow-march, aniso-pack, static-pass, scroll-reinject, bounce-feedback"}
 
-These are the lines that light the solid voxels, shadow and pack that light, and feed the bounce back.
+These are the lines that light the solid voxels, schedule their updates, weigh the light's falloff, and shadow it.
 
-## Probes trace the field {#c8 number=8 target=235 summary="Eight rays a frame per probe, marched through the field; sixteen coefficients kept in a ring of thirty frames." sources="update-probes, vogel-rays, probe-march, probe-hit, probe-sky, sh-accum, history-ring"}
+## Probes trace the field {#c8 number=8 target=235 summary="Eight rays a frame per probe, marched through the field; sixteen coefficients kept in a ring of thirty frames." sources="update-probes, vogel-rays, probe-march, probe-hit, probe-sky, sky-define, sky-radiance-array, sh-accum, history-ring"}
 
 ### Then the probes gather {#c8-map kind=2d density=0.3 graph=frame focus=PRE}
 
@@ -1468,7 +1462,7 @@ Thirty is even, so they are all odd or all even.
 
 So each frame's eight rays ${cue "key" {' {glide cameraYaw 95.0 sentence}}}point into the same half of the sphere.
 
-The halves ${overText {' {rayFramesRange 1.0 6.0}} "alternate from frame to frame"}, so every two frames cover the whole sphere.
+The halves ${overText {' {rayFramesRange 1.0 6.0}} "alternate from frame to frame"}, so every two frames cover both halves.
 
 They are shown here in two colours.
 
@@ -1537,20 +1531,18 @@ With the blur, ${overText
     {' {rayFramesRange 4.0 30.0}}
     "those few rays still add up to a smooth colour"}.
 
-### A sky the shader does not declare {#c8-sky kind=2d density=0.4 graph=frame focus=sdfgiProbeProcess}
+### A sky the shader does not declare {#c8-sky kind=2d density=0.4 sources="sky-define, sky-radiance-array"}
 
 But reading the sky runs into a mismatch in the code.
 
-${cue "key" {' {callout "sky-define"}}}
 In four point seven stable, the probe shader is built for a single sky texture.
 
 By default on desktop, though, the sky is stored as an array of textures.
 
 That is a different texture type from the one the shader declares.
 
-### Fixed after the release {#c8-sky-fix kind=2d density=0.2 graph=frame focus=PRE}
+### Fixed after the release {#c8-sky-fix kind=2d density=0.2 sources="sky-define"}
 
-${cue "key" {' {callout "sky-define"}}}
 So what a ray that leaves every cascade reads is left undefined.
 
 A later commit fixes the mismatch.
@@ -1631,9 +1623,9 @@ A pixel cannot sample coefficients the way it samples a texture.
 
 So the next chapter converts them into small textures.
 
-### Where to read {#c8-sources kind=2d density=0 sources="update-probes, vogel-rays, probe-march, probe-hit, probe-sky, sh-accum, history-ring"}
+### Where to read {#c8-sources kind=2d density=0 sources="update-probes, vogel-rays, probe-march, probe-hit"}
 
-These are the lines that choose each probe's rays, march them, and keep their coefficients in the ring.
+These are the lines that update the probes, choose their rays, march them, and read the light at a hit.
 
 ## From coefficients to maps {#c9 number=9 target=190 summary="Two six-by-six octahedral maps per probe, a brightness gain, a half-texel shift, and scrolled probes." sources="store-probes, oct-store, oct-border, oct-read, probe-scroll, parent-seed"}
 
@@ -1790,7 +1782,7 @@ So the probes that remain ${cue "key" {' {glide cameraDistance 18.0 sentence}}}k
 ${cue "key" {' {callout "parent-seed"}}}
 A probe that the jump brings in ${cue "key" {' {cameraTarget {' 13.0 0.0 0.0}} {blend 2.5}}}at the edge has no history yet.
 
-It starts from the light of the coarser cascade's probes around it, rather than from black.
+Except in the last cascade, it starts from the light of the coarser cascade's probes around it, rather than from black.
 
 ### So far: two small maps {#c9-recap kind=2d density=0.3 graph=frame focus=STORE}
 
@@ -1802,9 +1794,9 @@ In the next chapter, the screen pass reads them for every pixel.
 
 ### Where to read {#c9-sources kind=2d density=0 sources="store-probes, oct-store, oct-border, oct-read, probe-scroll, parent-seed"}
 
-These are the lines that write the octahedral maps, read them back, and seed scrolled probes.
+These are the lines that write the octahedral maps and read them back.
 
-## Shading a pixel {#c10 number=10 target=215 summary="The screen pass: the finest cascade, eight probes, diffuse and specular, and how the frame uses them." sources="process-gi, cascade-select, cascade-blend, probe-weights, specular-trace, gi-compose, forward-gi, fog-sdfgi"}
+## Shading a pixel {#c10 number=10 target=215 summary="The screen pass: the finest cascade, eight probes, diffuse and specular, and how the frame uses them." sources="process-gi, cascade-select, cascade-blend, probe-weights, specular-trace, gi-compose, forward-gi, forward-gi-scene, gi-energy, fog-sdfgi"}
 
 ### Last, the screen {#c10-map kind=2d density=0.3 graph=frame focus=GI}
 
@@ -1892,8 +1884,8 @@ A probe's weight grows ${overText
 
 It also grows as the probe sits farther in front of the surface.
 
-So a probe behind the wall ${cue "key" {' {glide cameraYaw 110.0 sentence}}}counts for almost nothing, about two
-hundred times less.
+So a probe behind the wall ${cue "key" {' {glide cameraYaw 110.0 sentence}}}counts for almost nothing, with a
+weight about two hundred times smaller than a probe straight in front of it.
 
 ${overText
     {' {pixelZRange -0.4 1.4}}
@@ -1926,7 +1918,7 @@ Below a roughness of a fifth, ${overText
     {' {sphereRoughnessRange 0.25 0.12}}
     "Godot also marches a reflection ray through the field"}.
 
-The lab's room is rougher than that, ${cue "key" {' {sphereRoughness 0.5} {blend 1.5}}}so that march never runs here.
+The lab's shader leaves that march out, ${cue "key" {' {sphereRoughness 0.5} {blend 1.5}}}so it never runs here.
 
 ### The result replaces the sky's ambient {#c10-compose kind=3d density=0.5}
 
@@ -1955,19 +1947,13 @@ The shadows are black.
 
 ${overText {' {sdfgiMixRange 0.0 1.0}} "With SDFGI, the bounced light comes back"}.
 
-### Transparent surfaces and fog read the probes themselves {#c10-others kind=3d density=0.5}
+### Transparent surfaces read the probes themselves {#c10-others kind=2d density=0.5 sources="forward-gi, forward-gi-scene, gi-energy"}
 
-${cue "key" {opening demoRoom 1.0 {' {sdfgiEnergy 1.0}}}}
-${cue "key" {' {motion {' swayYaw}}}}
-
-${cue "key" {' {callout "forward-gi"}}}
 Transparent surfaces skip the screen pass and repeat the probe lookup in their own shader.
 
 They never march a reflection ray, even when they are smoother than a roughness of a fifth.
 
-And SDFGI's energy setting, ${overText
-    {' {sdfgiEnergyRange 1.0 2.0}}
-    "which scales its light, never reaches them"}.
+And SDFGI's energy setting, which scales its light, never reaches them.
 
 So at any value but one, they stop matching the opaque surfaces.
 
@@ -2002,21 +1988,20 @@ Those probes belong to the finest cascade that holds the pixel, where the probes
 
 The last chapter puts the whole frame together.
 
-### Where to read {#c10-sources kind=2d density=0 sources="process-gi, cascade-select, cascade-blend, probe-weights, specular-trace, gi-compose, forward-gi, fog-sdfgi"}
+### Where to read {#c10-sources kind=2d density=0 sources="process-gi, cascade-select, cascade-blend, probe-weights"}
 
-These are the lines of the screen pass, of the opaque pass that adds its light, and of the other passes that read the probes.
+These are the lines of the screen pass: the probe lookup, the cascade selection and blend, and the probe weights.
 
-## The frame again {#c11 number=11 target=105 summary="The frame, in order." sources=frame-order}
+## The frame again {#c11 number=11 target=105 summary="The frame, in order." sources="frame-order, scroll-update, render-region, update-light, update-probes, process-gi"}
 
 ### The cascades follow the camera {#c11-cascades kind=2d density=0.3 graph=frame focus=UPD}
 
-${cue "key" {' {callout "sdfgi-update"}}} The cascades follow the camera.
+The cascades follow the camera.
 
 Each jump leaves a dirty slab to rebuild.
 
 ### The slab becomes a distance field {#c11-voxels kind=2d density=0.3 graph=frame focus=VOX}
 
-${cue "key" {' {callout "render-region"}}}
 The slab is voxelized.
 
 Then a jump flood turns the voxels into a distance field.
@@ -2025,20 +2010,18 @@ Then the occlusion step measures how well each probe sees the cells around it.
 
 ### The cells are lit {#c11-light kind=2d density=0.3 graph=frame focus=LIGHT}
 
-${cue "key" {' {callout "update-light"}}} Then the solid cells are lit, a quarter of them each frame.
+Then the solid cells are lit, a quarter of them each frame.
 
 Each cell also adds the light of last frame's probes, and that is what creates the bounce.
 
 ### The probes trace and average {#c11-probes kind=2d density=0.3 graph=frame focus="PRE, STORE"}
 
-${cue "key" {' {callout "update-probes"}}}
 Each probe traces eight rays a frame, and sums its last thirty frames.
 
 Then each probe stores its light in two small maps, irradiance and radiance.
 
 ### Every pixel reads eight probes {#c11-screen kind=2d density=0.3 graph=frame focus=GI}
 
-${cue "key" {' {callout "process-gi"}}}
 Every pixel finds the finest cascade that holds it, and weights the eight probes around it.
 
 That light from the probes replaces the sky's ambient light.

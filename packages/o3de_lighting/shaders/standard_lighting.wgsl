@@ -1193,7 +1193,7 @@ fn heat(v: f32) -> vec3<f32> {
 
 struct O3dePixel {
     color: vec3<f32>,
-    // The surface after decals, as the forward pass writes it to its targets.
+    // The surface the targets hold: before its decals (O3DE 26.05 passes the surface by value).
     surface: O3deSurface,
     clearCoat: bool,
     diffuseAO: f32,
@@ -1932,9 +1932,9 @@ fn o3deForwardFS(input: SceneVaryings) -> O3deForwardOutput {
     start.l = lighting;
     let px = o3dePixelFinish(start, eye, input.objectIndex, lightsInBin);
     let o = gObjects[input.objectIndex];
-    // GetPbrLightingOutput: the surface after decals (with clear coat's specularF0).
-    // The targets hold the surface before its decals (26.05), with clear
-    // coat's specularF0 as evaluated.
+    // The forward pass output (ForwardPassVertexAndPixel's PixelShader): the
+    // targets hold the surface before its decals (26.05 passes the surface by
+    // value), with clear coat's specularF0 as evaluated.
     let s = written;
     var out: O3deForwardOutput;
     out.diffuse = vec4<f32>(px.diffuse, -1.0);

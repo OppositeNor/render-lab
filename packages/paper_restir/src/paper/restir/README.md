@@ -42,6 +42,7 @@ Where the lab differs from the paper:
 - Spatial neighbours come from the R2 sequence turned per pixel; the paper says only "a low-discrepancy sequence".
 - The geometry test (10% of the depth, 25 degrees) is applied to the temporal neighbour too.
 - The temporal neighbour is found by reprojecting the pixel's point with last frame's camera; the room's objects do not move.
+- A candidate stores its light and a point on its sphere, recomputed at the light's current position; a sample reused from an earlier frame thus moves with its light.
 - The material is the lab's albedo and roughness through a GGX dielectric over Lambert, as the paper's unified material.
 - Shadow rays are traced in hardware (ray queries) against the scene's triangles, so the spheres are their raster tessellation; the lights and the room's planes do not block them, except that the planes block a shadow ray toward the sky.
 - A frame drawn alone first draws the same shot eight times, so its temporal reuse has frames before it.

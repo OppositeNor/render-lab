@@ -387,13 +387,24 @@ fn restirKeepCS(@builtin(global_invocation_id) id: vec3<u32>) {
 @group(3) @binding(10) var hAccumG: texture_storage_2d<r32float, read_write>;
 @group(3) @binding(11) var hAccumB: texture_storage_2d<r32float, read_write>;
 
-// A colour for a light's index, for the view of which light each pixel samples; the sky's blue.
+// A colour for a light's index, for the view of which light each pixel samples; the sky's blue. The lights take
+// bright hues away from the sky's blue (warm, green, and magenta), so the sky stands out and none is near black.
 fn restirLightColor(light: u32) -> vec3<f32> {
     if (light == RESTIR_ENVIRONMENT) {
         return vec3<f32>(0.1, 0.4, 1.0);
     }
+    let palette = array<vec3<f32>, 8>(
+        vec3<f32>(0.95, 0.25, 0.15),
+        vec3<f32>(0.98, 0.55, 0.10),
+        vec3<f32>(0.95, 0.85, 0.15),
+        vec3<f32>(0.55, 0.85, 0.20),
+        vec3<f32>(0.15, 0.75, 0.35),
+        vec3<f32>(0.85, 0.30, 0.75),
+        vec3<f32>(0.95, 0.50, 0.65),
+        vec3<f32>(1.00, 0.35, 0.35),
+    );
     let h = restirHash(light * 2654435761u + 1u);
-    return vec3<f32>(f32(h & 255u), f32((h >> 8u) & 255u), f32((h >> 16u) & 255u)) / 255.0;
+    return palette[(h >> 8u) % 8u];
 }
 
 @compute @workgroup_size(8, 8, 1)

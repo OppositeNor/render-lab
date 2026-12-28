@@ -266,6 +266,12 @@ source = "pseudocode/cone_trace.py"
 license = "MIT (Godot, THIRD_PARTY.md)"
 
 [[resource]]
+id = "listing/process-gi"
+kind = "file"
+source = "pseudocode/process_gi.py"
+license = "MIT (Godot, THIRD_PARTY.md)"
+
+[[resource]]
 id = "listing/voxel-gi-compute"
 kind = "file"
 source = "pseudocode/voxel_gi_compute.py"

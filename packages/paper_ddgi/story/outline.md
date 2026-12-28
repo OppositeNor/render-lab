@@ -53,13 +53,14 @@ and colours in every chapter.
   and shadow (p3 §1, Fig. 2). Visual: the closed room lit through its door, classic probes: light on the back wall
   where none reaches (Fig. 7 c redrawn), a wipe to DDGI (Fig. 7 f).
 - Precomputed probes cannot follow moving lights or objects (p2–3). Visual: the sun turns, the teapot moves; baked
-  probes stay wrong (`ddgiFreeze`).
+  probes stay wrong (`ddgiUpdate` 0 freezes them).
 - How it solves it, in two sentences: ray trace a few rays per probe each frame and blend them in; weight each probe
   by whether it can see the point, from distances the probes also store (abstract p1; p6 §3). Visual: the probe grid,
   rays fanning out.
-- Contributions (p4 §1) on screen, in plain words: (1) probes that update with dynamic occlusion; (2) rays per probe,
-  independent of screen resolution; (3) an interpolation robust to changing geometry and lighting; (4) results close
-  to path tracing; (5) reference shaders.
+- Contributions (p4 §1) on screen, in plain words: the video follows four of the paper's five contributions: (1) probes
+  that update with dynamic occlusion; (2) rays per probe, independent of screen resolution; (3) an interpolation
+  robust to changing geometry and lighting; (4) results close to path tracing. The fifth, the reference shaders, is
+  not followed: the authors' code has no license and is not used.
 - What the story teaches, what to know, what the viewer gains; the architecture map.
 
 ### 2. Related work (target 420) — what does DDGI build on, and what does it replace?
@@ -105,24 +106,24 @@ and colours in every chapter.
   direction toward the probe; no AO; glossy folded into matte (p10 §4.3, p13, p16). Visual: surfel discs coloured by
   their radiance.
 - **Eq. 1, the core equation** (p10 §4.4): one texel of one probe, its direction; each ray's cosine weight max(0, texel ·
-  ray) as a bar; the weighted sum; the blend with the old value at rate 1 − α (α 0.85–0.98). Worked on one texel,
-  then all 64 texels of the probe, then all probes. Visual: the probe's octahedral 8×8 map filling; the `ddgiStep`
-  readout.
+  ray) as a bar; the weighted mean (the lab divides Eq. 1's printed sum by the weights' sum); the blend with the old
+  value at rate 1 − α (α 0.85–0.98). Worked on one texel, then all 64 texels of the probe, then all probes. Visual: the
+  probe's octahedral 8×8 map filling; the update readout (before, weighted mean, α, now).
 - Hysteresis: high α, stable but slow; low α, fast but flickering (p10). Visual: `ddgiHysteresis` 0.5 → 0.98 while the
   sun turns.
-- Lag: light "flows" after sudden changes (p8). Visual: the door shut (`ddgiDoor`), the light fading over frames.
+- Lag: light "flows" after sudden changes (p8). Visual: the sun turns (`ddgiSunAzimuth`), the light flowing into place over frames.
 
 ### 6. The atlas and the distances (target 180) — what does each probe store, and how?
 
 - Irradiance 8×8, distance and distance² 16×16, octahedral, one atlas per kind, one-pixel gutters for bilinear
   filtering (p6 §3, Fig. 3). Visual: the atlas inset, one probe's tile outlined, a gutter texel's source lit.
 - Distance and distance² from the same rays, with a sharper cosine-power lobe (p10–11; the lab's power 32).
-  Visual: the lobe drawn on the sphere, power 1 → 50; the depth tile sharpening.
+  Visual: the lobe drawn on the sphere, power 1 → 32; the depth tile sharpening.
 - Why so small: the weights let 16² medium precision replace large depth cube maps (p15). Visual: resolution sweep.
 
 ### 7. Reading the probes: the weights (target 300) — how does a pixel read the probes without leaks?
 
-- The query's inputs: point, normal, view direction (p10, p13 Fig. 6). Visual: Fig. 6 redrawn in 3D on the teapot.
+- The query's inputs: point, normal, view direction (p10, p13 Fig. 6). Visual: the moved test point and the eight cage probes at X on the blue sphere.
 - **The interpolant, the core equation** (p13–15), Fig. 7's progression, each weight a toggle:
   classic trilinear (leaks) → + backface → + Chebyshev visibility → + bias. For each: the problem it fixes, the
   worked probe (one of the eight), its weight bar, the image change.
@@ -138,7 +139,7 @@ and colours in every chapter.
 ### 8. Bounces (target 90) — how does the method reach many bounces?
 
 - Each frame's surfels read last frame's probes, so each frame adds a bounce (p15 §5.3, Fig. 4). Visual: direct /
-  one bounce / converged (`ddgiBounces`).
+  one bounce / many (`ddgiMultiBounce`).
 - The lag in static views; per-bounce collection possible (p15).
 
 ### 9. Experimentation (target 150) — how does it compare on this machine?
@@ -160,13 +161,13 @@ and colours in every chapter.
 
 ## What changes, and what it changes
 
-- `ddgiWeights` (classic / + backface / + visibility / + bias): the leak on the back wall and under the teapot.
+- `ddgiBackface`/`ddgiVisibility`/`ddgiCrush` (classic / + backface / + visibility / + reduction): the leak on the back wall and under the teapot.
 - `ddgiHysteresis` 0.5–0.98: flicker vs lag when the sun turns.
 - `ddgiRays` 8–256: noise in the probes (flicker) at fixed hysteresis.
-- `ddgiProbeCounts` 2×2×2 → 8×4×8: leaks and indirect shadow detail (Fig. 9's finding).
-- `ddgiDepthSharpness` 1–50: the depth tile's sharpness and leaks at thin walls.
-- `ddgiBias` 0–0.5: self-shadow (too small) vs passing through thin occluders (too large).
-- `ddgiBounces` 0/1/∞: Fig. 4.
+- `ddgiGridX`/`ddgiGridZ` 8 → 2 probes and back: leaks and indirect shadow detail (Fig. 9's finding).
+- `ddgiDepthSharpness` 1–100 (the story uses 32 → 1): the depth tile's sharpness and leaks at thin walls.
+- `ddgiBias` 0–0.6 m (the story uses 0.2): self-shadow (too small) vs passing through thin occluders (too large).
+- `ddgiMultiBounce` 0/1: Fig. 4.
 
 ## Worth a detailed demonstration
 
@@ -181,6 +182,6 @@ lobes, a Chebyshev plot (math canvas), the architecture map, readouts for one te
 
 ## Demonstrations needed (Phase 3)
 
-`room` (final), `probes` (classic irradiance probes, the leak), `octahedral`, `chebyshev` (math canvas), `rays`,
-`update` (Eq. 1 on a texel), `atlas`, `weights` (Fig. 7 progression), `bounces`, `compare`
-(reference, performance panel).
+`room`, `probes` (classic irradiance probes, the leak), `octahedral`, `chebyshev` (math canvas), `rays`,
+`update` (Eq. 1 on a texel), `atlas`, `weights` (Fig. 7 progression), `bounces`, `reference` (the path-traced
+reference), and the performance panel on `room`.

@@ -399,6 +399,8 @@ pub(super) fn slice_inset(
     inset.y_axis = "z".into();
     inset.marker = marker;
     inset.lines = vec![(legend, palette::text_dim())];
+    // A click on the slice picks the leaf under it (script/logic.lam `pickSliceCell`).
+    inset.click = Some("pickSliceCell".into());
     inset
 }
 

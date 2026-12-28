@@ -421,16 +421,20 @@ pub(super) fn bounce_demo(state: &ShotState, w: &World, content: &mut FrameConte
                     rows.push(row(
                         tr_with("demos-cone_n", lab::args!(n = i + 1)),
                         tr_with(
-                            "demos-cone_value",
-                            lab::args!(
-                                steps = steps.len(),
-                                alpha = format!("{:.2}", c.w),
-                                weight = light::BOUNCE_CONE_WEIGHTS[i]
-                            ),
+                            "demos-cone_alpha",
+                            lab::args!(steps = steps.len(), alpha = format!("{:.2}", c.w)),
                         ),
                         palette::VIEW,
                     ));
-                    if let Some(s) = steps.get(steps_shown.min(steps.len()).saturating_sub(1)) {
+                    rows.push(row(
+                        tr("demos-cone_weight"),
+                        format!("{}", light::BOUNCE_CONE_WEIGHTS[i]),
+                        palette::VIEW,
+                    ));
+                    // With none of the cone's steps drawn, there is no last drawn step to report.
+                    if steps_shown > 0
+                        && let Some(s) = steps.get(steps_shown.min(steps.len()).saturating_sub(1))
+                    {
                         step_rows(&mut rows, s);
                     }
                 }

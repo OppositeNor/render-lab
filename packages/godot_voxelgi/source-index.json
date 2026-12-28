@@ -883,7 +883,7 @@
       "line": 1152,
       "symbol": "RenderForwardClustered::_fill_render_list",
       "lineHash": "74634176a030c087",
-      "inspect": "Only surfaces of the transparent list trace VoxelGI per pixel in the forward shader; opaque ones read the buffers.",
+      "inspect": "Only surfaces of the transparent list trace VoxelGI per pixel in the forward shader; opaque-list surfaces read the buffers, and a surface forced into the alpha list by a fade is forward too.",
       "details": [
         {
           "line": 1102,
@@ -905,7 +905,7 @@
       "line": 714,
       "symbol": "volumetric_fog_process.glsl",
       "lineHash": "fedf34bc41d343bf",
-      "inspect": "Volumetric fog reads every mip of the texture at the froxel's point and composites them front to back; it traces no cone.",
+      "inspect": "Volumetric fog reads every mip of the texture at a froxel's point inside the box and composites them front to back, scaled by the dynamic range, exposure and the fog's gi_inject; it traces no cone.",
       "details": []
     },
     "debug-noop": {

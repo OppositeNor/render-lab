@@ -45,7 +45,7 @@ pub(super) fn pixel_demo(state: &ShotState, w: &World, content: &mut FrameConten
     if state.p("workedPixel") > 0.5 {
         ball(content, p, 0.02, palette::SELECTED, 1.0);
         content.points.push(("pixel.point".into(), p));
-        mark(content, state, p, 0.06);
+        mark_pixel(content, state, p, 0.06);
         content.draw.segment(
             p,
             p + n * 0.25,

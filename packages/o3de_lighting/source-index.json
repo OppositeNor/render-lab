@@ -2639,7 +2639,7 @@
       "line": 147,
       "symbol": "QuadLightUtil::Apply",
       "lineHash": "60665f3e721b6484",
-      "inspect": "Quad lights are integrated with linearly transformed cosines (Heitz et al. 2016) from two 32 x 32 tables, unless the light asks for the fast approximation; disk, capsule, and polygon lights have methods of their own.",
+      "inspect": "Quad lights are integrated with linearly transformed cosines (Heitz et al. 2016) from two 32 x 32 tables, unless the light asks for the fast approximation; polygon lights use the same tables, while disk and capsule lights use a representative point on the light.",
       "details": [
         {
           "line": 132,
@@ -4230,6 +4230,8 @@
         "pipeline-trait-desktop",
         "pipeline-trait-mobile",
         "msaa-default",
+        "msaa-resolve-custom",
+        "resolve-contrast",
         "main-pipeline-passes",
         "opaque-pass-order",
         "depth-prepass",

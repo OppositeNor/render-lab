@@ -466,8 +466,9 @@ fn cubemap_cross_labels(
     });
 }
 
-/// The near plane of O3DE's camera (AzFramework CameraState and the Camera
-/// component's default near clip distance), in metres.
+/// The near plane of the lab's observer camera, in metres. The lab picks
+/// 0.1 m; O3DE's Camera component defaults to 0.2 m (CameraComponentController.h)
+/// and AzFramework's CameraState to 0.01 m.
 pub const CAMERA_NEAR: f32 = 0.1;
 
 /// The rendering camera's clip-to-world matrix, which the full-screen passes
@@ -495,7 +496,7 @@ pub fn build_frame(
     let demo = Demo::of(state.demo);
     let objects = posed_objects(state, statics);
     let shading = shading(state);
-    // O3DE's camera near plane (Camera::Configuration's default, 0.1 m), which the cascades split from.
+    // The lab observer's near plane (0.1 m; O3DE's Camera component defaults to 0.2 m), which the cascades split from.
     let base = state.camera.camera_data(viewport);
     let camera = state.camera.camera_data_like(&lab::layout::CameraData {
         near_plane: CAMERA_NEAR,

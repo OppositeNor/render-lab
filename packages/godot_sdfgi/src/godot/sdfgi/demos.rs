@@ -460,7 +460,9 @@ fn regions_demo(state: &ShotState, content: &mut FrameContent) {
     }
     let static_light = sim::omni(
         Vec3::new(state.p("lightX"), state.p("lightHeight"), state.p("lightZ")),
-        15.0,
+        // A range that reaches the moved cascades' dirty slabs, so the cull's
+        // slot bookkeeping is visible in the readout (the bug reproduces there).
+        35.0,
         1.0,
         cascades.settings.y_mult(),
     );

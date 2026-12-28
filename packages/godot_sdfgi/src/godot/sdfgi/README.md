@@ -62,7 +62,7 @@ selftest reproduces F1, F2, F4, F26, and F27); all of them are listed with their
   the same cells are relit whatever the order. The CPU mirror and the light demonstration keep Godot's list order.
 - SDFGI follows a camera that stays at the room's centre; the viewer's camera only looks. The world is run 60 frames
   from creation at the default settings; the screen pass reads its maps.
-- The screen pass is evaluated per fragment of the scene pass, without the specular march below roughness 0.2.
+- The specular march below roughness 0.2 is not run; the probes' radiance is used at every roughness.
 - The ceiling panel stands for a dynamic AreaLight3D (range 10 m, attenuation 2, energy chosen so Godot's forward
   pass would match the lab's direct light), and its mesh is left out of the voxels.
 - Textures are sampled with full-precision weights; the probes' sky is the lab's environment at full resolution

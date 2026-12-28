@@ -7,7 +7,7 @@ $[Import* o3de_lighting_story]
 $[Import* o3de_lighting_natives]
 # How O3DE Lights a Frame {#video subtitle="The lighting model of O3DE's Atom renderer, pass by pass: ported to WGSL and read from O3DE 26.05's source" engineVersion="26.05 (2.6.0)" commit=3db6943249d8bd7960b9ed7e9aee310b7668586e date=2026-10-30 fps=30 width=1920 height=1080}
 
-## Where the lighting runs {#c1 number=1 target=810 summary="The opaque frame of MainRenderPipeline: a depth pre-pass, tiled light culling, shadows, a forward pass into five targets, and the full-screen passes that finish its light." sources="engine-version, msaa-default, opaque-pass-order, forward-pixel, evaluate-lighting, forward-targets, target-formats, normal-encoding, forward-ibl-stencil, lighting-model-select, lowend-forward, deferred-inert"}
+## Where the lighting runs {#c1 number=1 target=810 summary="The opaque frame of MainRenderPipeline: a depth pre-pass, tiled light culling, shadows, a forward pass into five targets, and the full-screen passes that finish its light." sources="engine-version, msaa-default, msaa-resolve-custom, opaque-pass-order, depth-prepass, light-culling-pass, fullscreen-shadow, forward-pixel, evaluate-lighting, forward-targets, target-formats, normal-encoding, forward-ibl-stencil, brdf-execute-once, specular-preset, lighting-model-select, lowend-forward, deferred-inert"}
 
 ### Light, assembled pass by pass {#c1-open kind=3d density=0.4}
 
@@ -51,7 +51,7 @@ So this video answers one question.
 ${cue "key" {' {glide extraLights 24.0 sentence}}}
 How does O3DE light a room with many lights and the sky, without shading every pixel against every light?
 
-### The default pipeline {#c1-pipeline kind=3d density=0.3}
+### The default pipeline {#c1-pipeline kind=3d density=0.4}
 
 ${cue "key" {opening demoRoom panelHidden 1.0 {append baseLight {'
     {labels 0.0}
@@ -75,6 +75,11 @@ Android and iOS load a mobile one instead.
 ${cue "key" {' viewModeResolveDifference}}
 ${cue "key" {' {callout "msaa-default"}}}
 That default pipeline renders with multisampling, at two samples per pixel.
+
+${cue "key" {' {callout "msaa-resolve-custom"}}}
+It combines the specular samples with a custom filter instead of a plain average.
+
+The bright outlines show where that filter changes the light, drawn from zero to ten percent.
 
 ${cue "key" {' viewModeFinal}}
 The lab renders four, so its edges come out slightly smoother.
@@ -201,7 +206,9 @@ The forward pass then tests each pixel against that depth, so it shades only the
 
 ${cue "key" {' {inset "depth"} {imageFar 6.0} {blend 2.5}}}
 ${cue "key" {' {callout "depth-linear"}}}
-Another pass turns this depth into a plain distance from the camera, for the shadow pass and the ambient occlusion pass to read.
+Another pass turns this depth into a plain distance from the camera.
+
+The shadow pass and the ambient occlusion pass read that distance.
 
 ### Five targets, not one colour {#c1-targets kind=3d density=0.6}
 
@@ -333,7 +340,7 @@ ${cue "key" {pickTo atBoxTop objBox}}
 $settle Each is a four percent grey, which is how much light a dielectric reflects head on.
 
 ${cue "key" {' {glide specularF0Factor 1.0 sentence}}}
-$settle That four percent is the default specular factor, one half, times a maximum of eight percent.
+$settle That four percent is the default specular factor, a weight of one half on a maximum of eight percent.
 
 ${cue "key" {' {specularF0Factor 0.5} {blend 1.0} {glide sphereMetallic 1.0 sentence}}}
 $settle A metal would show its own colour here, because a metal's reflection is tinted by its base colour.
@@ -544,7 +551,7 @@ The stencil's top bit is worth one hundred and twenty-eight, and when it is set,
 
 ${cue "key" {' {glide forwardStage 2.0 sentence}}}
 ${cue "key" {pickTo atSphere objSphere}}
-The stencil's two lowest bits together make three.
+The stencil's two lowest bits are worth one and two, so both together make three.
 
 When those two bits are set, the reflection passes shade the pixel.
 
@@ -571,9 +578,9 @@ ${cue "key" {pickTo atBoxTop objBox}}
 $settle Every mesh here is teal.
 
 ${cue "key" {' {probes 1.0} {blend 1.5}}}
-$settle Later, the reflection probes of chapter six, local cubemaps for a box of space, raise that value in the pixels they cover.
+$settle In chapter six, the reflection probes, local cubemaps for a box of space, raise that value in the pixels they cover.
 
-The view draws those pixels brighter.
+The view draws the pixels a probe covers brighter.
 
 ${cue "key" {' {inset "st"} unmark}}
 ${overCallout
@@ -644,7 +651,9 @@ So no pixel loops over more than five lights of one kind.
 ### Deferred shading, present but off {#c1-alt-deferred kind=2d diagram=forward-one-target focus=VIS density=0.3}
 
 ${cue "key" {' {callout "deferred-inert"}}}
-O3DE also contains code for deferred shading through a visibility buffer, a buffer that stores only which triangle each pixel sees.
+O3DE also contains code for deferred shading through a visibility buffer.
+
+A visibility buffer stores only which triangle each pixel sees.
 
 But no pass uses that code.
 
@@ -680,7 +689,7 @@ The passes after it read those targets to add the sky, the reflections, and the 
 ${cue "key" {' {callout "forward-targets"}}}
 Every one of these steps was read from O3DE's source.
 
-Each of these steps, like every claim in this video, comes with a file, a symbol, and a line in the O3DE checkout.
+Every claim about O3DE in this video comes with a file, a symbol, and a line in the O3DE checkout.
 
 The video's build checks that the checkout is still at the commit those lines were read from.
 
@@ -733,13 +742,11 @@ That is eight thousand one hundred and sixty tiles, each with its own lists.
 
 The picture now shows two views side by side.
 
-The left view colours each pixel by how many lights the culling kept for it.
-
 ${cue "key" {pickTo atP objTeapot}}
 $settle Each tile's list is split again by depth, into slabs called depth bins, so that a pixel reads only the lights near its own depth.
 
 ${cue "key" {pickTo {' -1.67 0.62 -0.55 -1.0 0.0 0.0} objSphere}}
-$settle The left view counts, for each pixel, only the lights in the bin its depth falls in.
+$settle The left view colours each pixel by how many lights the culling kept for it in its bin.
 
 $settle ${cue "key" {'
     {label "few"}
@@ -869,6 +876,7 @@ ${cue "key" {'
     {inset "bins"}
     imageFromTileGrid
     {imageMode 2.0}
+    imageClickPickPixel
     imageCornerTopLeft
     {imageTitle "views-tile_bins"}}}
 ${cue "key" {' {callout "tile-prepare"}}}
@@ -1112,10 +1120,10 @@ ${cue "key" {' {inset "list"} unmark}}
 ${cue "key" {' {inset "list"} {imageWalked 12.0} {blend 6.0}}}
 ${cue "key" {' {sphereLight 1.0} {blend 1.0}}}
 ${cue "key" {' {callout "tile-iterator"}}}
-Inside that list, the forward pass reads one group at a time.
+The forward pass reads the list one group at a time.
 
 ${cue "key" {' {decals 1.0} {blend 1.0}}}
-Inside that walk, each light type has its own inner loop, which reads indices until it meets its group's marker.
+Each group is one light type, and each has its own inner loop, which reads indices until it reaches the group's marker.
 
 ${cue "key" {' {inset "list"} {imageWalked 24.0} {blend 3.0}}}
 ${cue "key" {' {callout "point-light-loop"}}}
@@ -1129,7 +1137,7 @@ ${cue "key" {' {callout "directional-lux"}}} One kind of light skips the lists.
 ${cue "key" {' {glide sunLux 40.0 sentence}}}
 Directional lights are not culled at all.
 
-Every pixel loops over the directional lights first, before its tile's list.
+Every pixel loops over the directional lights first, before its tile's light groups.
 
 ### Every light fades to zero at its radius {#c2-falloff kind=3d density=0.7}
 
@@ -1159,9 +1167,9 @@ ${overCallout
 
 ${cue "key" {' {attenuationRadius 3.5} {blend 1.5}}}
 ${cue "key" {' {callout "point-light-auto-radius"}}}
-The editor, O3DE's tool for building scenes, can set that radius from the light's brightness, in its automatic mode.
+The light component can set that radius from the light's power in lumens, in its automatic mode.
 
-The radius is the distance where the light's intensity falls to a cutoff of zero point one.
+The radius is the distance where the light's power over the distance squared falls to zero point one.
 
 ### Lights with a size {#c2-types kind=3d density=0.5}
 
@@ -1197,7 +1205,7 @@ ${overText
 ${overCallout
     {' {sphereRoughnessRange 0.2 0.6}}
     "sphere-light-apply"
-    "The light's intensity is then normalised by the roughness, so the wider highlight does not add energy."}
+    "The light's intensity is then normalised by the bulb's size and the roughness, so the wider highlight does not add energy."}
 
 ${cue "key" {' {callout "area-lights"}}} Disks and capsules work the same way.
 
@@ -1508,7 +1516,7 @@ ${cue "key" {' {callout "emissive-input"}}}
 One more input is emission, the light a material gives off itself.
 
 ${cue "key" {' {callout "ev100-to-nits"} {ev100Label 1.0} {glide emissiveEv100 10.0 sentence}}}
-It is authored in EV100, a photographic exposure scale.
+It is authored in EV100, a photographic exposure scale that doubles the brightness with every step.
 
 The engine converts it to nits, a unit of luminance.
 
@@ -1652,7 +1660,7 @@ ${cue "key" {' {callout "specular-ggx"}}} As the light swings, H swings with it.
 
 Every term of the specular reflection is measured against these four directions.
 
-### D: how many microfacets face H {#c4-d kind=3d density=0.7}
+### D: how densely microfacets face H {#c4-d kind=3d density=0.7}
 
 ${cue "key" {opening demoSpecular panelValues 0.4 {'
     {sphereRoughness 0.35}
@@ -1670,7 +1678,7 @@ The surface is modelled as tiny mirrors, called microfacets.
 
 ${cue "key" {'
     {motion {' {eased easingSine {orbit {' lightX lightY} {' -1.05 1.24} 50.0 sentence}}}}}}
-D, the GGX distribution, says how many of them face exactly along H.
+D, the GGX distribution, says how densely the microfacets face exactly along H.
 
 ${cue "key" {'
     {motion {' {eased easingSine {orbit {' lightX lightY} {' -1.05 1.24} 50.0 sentence}}}}}}
@@ -1793,7 +1801,9 @@ ${overCallout
     "fresnel-roughness"
     "On rough surfaces, that Fresnel term rises less toward white."}
 
-So the Fresnel term stays near F zero, and the response stays near one minus F zero across the whole sphere.
+The Fresnel term therefore stays near F zero.
+
+The response is one minus the Fresnel term, so it stays near one minus F zero across the whole sphere.
 
 ### Per light: (diffuse + specular) × intensity × shadow {#c4-perlight kind=3d density=0.8}
 
@@ -1894,7 +1904,7 @@ ${cue "key" {' {callout "clear-coat-diffuse"}}}
 The code shows that a coat dims direct diffuse light twice.
 
 ${cue "key" {' {glide clearCoatFactor 0.3 sentence}}}
-It dims that light once through the diffuse response, and once more inside each light's own calculation.
+It dims that light once through the diffuse response, and once more for each light, by the coat's Fresnel at that light's angle.
 
 ### The BRDF look-up texture, built once {#c4-lut kind=3d density=0.6}
 
@@ -2006,7 +2016,9 @@ The light that bounces between facets is lost.
 ${overCallout
     {' {sphereRoughnessRange 0.2 0.95}}
     "multiscatter"
-    "A plus B is the reflection when F zero is one, so it is the share of the light that one bounce keeps."}
+    "A plus B is the reflection when F zero is one."}
+
+So it is the share of the light that one bounce keeps.
 
 That share shrinks as roughness grows.
 
@@ -2149,7 +2161,7 @@ $settle ${cue "key" {'
     {blend 0.6}}} The far cascades cover much more ground.
 
 ${cue "key" {' {inset "cm"} {imageCascade 4.0} {blend 0.6}}}
-$settle So in the far cascades, the same depth range spans far more of the world, and the whole room takes up only a sliver of it.
+$settle So in the far cascades, that bright-to-dark span covers far more of the world, and the whole room takes up only a sliver of it.
 
 So the room reads there as one flat bright patch.
 
@@ -2223,7 +2235,7 @@ A logarithmic split packs the cascades close to the camera.
 
 ${cue "key" {' {cascadeSplitRatio 0.9} {blend 1.5}}}
 ${cue "key" {' {callout "cascade-splits"}}}
-The splits start from this camera's near plane, zero point one metres.
+The splits start from the near plane of the lab's camera, zero point one metres.
 
 ${cue "key" {rowsTo 7.0}}
 With the default ratio, these thirty metres split at about one point one, three point one, and eight point seven metres.
@@ -2370,6 +2382,7 @@ ${cue "key" {'
     {inset "sb"}
     imageFromShadowBuffer
     {imageBlurred 0.0}
+    imageClickPickPixel
     imageCornerTopLeft
     {imageTitle "views-shadow_buffer"}}}
 ${cue "key" {' {callout "shadow-caster-state"}}}
@@ -2444,6 +2457,7 @@ ${cue "key" {'
     {inset "sb"}
     imageFromShadowBuffer
     {imageBlurred 0.0}
+    imageClickPickPixel
     imageCornerTopLeft
     {imageTitle "views-shadow_buffer"}}}
 ${cue "key" {' {callout "fullscreen-shadow"}}}
@@ -2486,6 +2500,7 @@ ${cue "key" {'
     {inset "raw"}
     imageFromShadowBuffer
     {imageBlurred 0.0}
+    imageClickPickPixel
     imageCornerTopLeft
     {imageTitle "views-shadow_buffer"}}}
 ${cue "key" {' {callout "shadow-filter-default"}}}
@@ -2495,6 +2510,7 @@ ${cue "key" {'
     {inset "blur"}
     imageFromShadowBuffer
     {imageBlurred 1.0}
+    imageClickPickPixel
     imageCornerTopLeft
     {imageTitle "views-shadow_buffer"}}}
 ${overCallout
@@ -2505,7 +2521,7 @@ ${overCallout
 ${cue "key" {' {glide shadowBlurStrength 0.9 sentence}}}
 The blur reaches eight pixels to each side.
 
-A setting called the constant falloff, two thirds by default, says how much a pixel's weight fades from one pixel to the next on a flat surface.
+A setting called the constant falloff, two thirds by default, says how much a pixel's weight in the blur fades from one pixel to the next on a flat surface.
 
 $settle ${cue "key" {'
     {inset "raw"}
@@ -2529,7 +2545,7 @@ ${cue "key" {' {glide shadowBlurSharpness 0.0 sentence}}}
 ${cue "key" {' {inset "raw"} unmark}}
 ${cue "key" {' {inset "blur"} unmark}}
 ${cue "key" {' {callout "shadow-blur-settings"}}}
-Where the depth's slope changes, at an object's edge, the blur stops mixing, so a shadow does not bleed onto a surface behind it.
+At an object's edge, where the depth's slope changes, the blur stops mixing, so a shadow does not bleed onto a surface behind it.
 
 That is why it is called a depth-aware blur.
 
@@ -2570,7 +2586,7 @@ ${cue "key" {' {sphereLight 1.0} {blend 1.0}}}
 ${cue "key" {' {callout "shadow-atlas"}}}
 Spot, disk, and sphere lights can cast shadows too, but their shadows are off by default.
 
-Their maps share one atlas, a large texture that holds many maps side by side.
+Their maps share one atlas, a texture array whose slices hold the maps.
 
 ${cue "key" {' {glide atlasMaps 1.0 sentence}}}
 The lab renders no shadows from these lights, so it draws an example atlas on the back wall.
@@ -2608,6 +2624,7 @@ ${cue "key" {'
     {inset "blur"}
     imageFromShadowBuffer
     {imageBlurred 1.0}
+    imageClickPickPixel
     imageCornerTopLeft
     {imageTitle "views-shadow_buffer"}}}
 So the sun's shadow is computed once per pixel, from four cascades.
@@ -2908,10 +2925,12 @@ ${overCallout
 
 ${cue "key" {' viewModeProbeStencil}}
 ${cue "key" {' {callout "probe-stencil"}}}
-A stencil pass counts how many inner boxes hold each pixel's surface, so later passes know how deeply each pixel's probes are nested.
+A stencil pass counts how many inner boxes hold each pixel's surface.
+
+That count tells the later passes how deeply the pixel's probes are nested.
 
 ${cue "key" {' {glide probeInnerScale 0.6 sentence}}}
-Every mesh already wrote three into the two low bits, as chapter one showed, so with no inner box the count is three.
+Every mesh here starts with three in its two low bits, as chapter one showed, so with no inner box the count is three.
 
 ${cue "key" {' {glide probeInnerScale 0.6 sentence}}}
 Each inner box that holds the surface adds one.
@@ -2979,7 +2998,7 @@ ${cue "key" {' {callout "probe-render-outer"}}}
 Each probe then adds its own reflection.
 
 ${cue "key" {' {glide probeInnerScale 0.75 sentence}}}
-Where probes overlap, each probe's weight is divided by the sum of all their weights.
+Where their weights add up to more than one, each probe's weight is divided by their sum.
 
 ${cue "key" {' viewModeFinal}}
 ${cue "key" {' {probeInnerScale 0.55} {blend 1.5}}}
@@ -3004,13 +3023,13 @@ So the specular occlusion in the albedo target's fourth channel never reaches a 
 Only the sky's reflection is occluded.
 
 ${cue "key" {' {ibl 0.0} {blend 1.0}}}
-Inside a probe's inner box, a pixel can have the image-based light flag of chapter one switched off.
+Inside a probe's inner box, a pixel can have the image-based light flag off, because its material takes that light in the forward pass.
 
 ${cue "key" {' {glide probeInnerScale 0.5 sentence}}}
 ${cue "key" {' {callout "reflection-clear"}}}
 The code also clears the reflection target to a grey of zero point four, which the reflections normally write over.
 
-A pixel with that flag off keeps the grey, and the grey is added to its specular, which brightens it.
+The probe passes skip a pixel with that flag off, so it keeps the grey, which is added to its specular and brightens it.
 
 ${cue "key" {' {ibl 1.0} {blend 1.0}}}
 Both findings come from reading the code, not from running the engine.
@@ -3148,7 +3167,7 @@ $settle ${cue "key" {'
     {blend 0.6}}} The target is darker in the creases, such as where the wall meets the floor.
 
 ${cue "key" {' {glide ssaoSamples 52.0 sentence}}}
-$settle There, SSAO reads depths around each pixel from the depth buffer.
+$settle For each pixel, SSAO reads depths around it from that half-resolution copy.
 
 Many of those depths lie on the other surface, above the pixel's own.
 
@@ -3182,7 +3201,7 @@ ${cue "key" {' {motion {' swayYaw}}}}
 
 ${cue "key" {' {glide cameraYaw 34.0 sentence}}}
 ${cue "key" {' {callout "ssao-view-position"}}}
-We follow a floor point at the teapot's foot.
+We follow a new point, on the floor at the teapot's foot.
 
 For that point's half-resolution pixel, the shader rebuilds the position in view space from the depth.
 
@@ -3230,6 +3249,8 @@ ${cue "key" {' {glide ssaoSamples 30.0 sentence}}}
 The sixteen pixels of a four by four block share one spiral.
 
 In each round, a pixel fetches one depth itself, and reads three more that other pixels of its block fetched.
+
+That sharing gives the block one depth fetch per pixel a round, not four.
 
 ${cue "key" {' {glide ssaoRadius 0.08 sentence}}}
 ${cue "key" {'
@@ -3295,7 +3316,7 @@ As the camera pulls back, the same spiral on screen reaches much farther across 
 ${overCallout
     {' {ssaoRadiusRange 0.02 0.1}}
     "ssao-defaults"
-    "A larger radius spreads the darkening wider and softer."}
+    "A larger radius spreads the darkening wider."}
 
 ### One minus AO, to the power 2.2, blurred and upsampled {#c7-output kind=3d density=0.7}
 
@@ -3350,6 +3371,7 @@ ${cue "key" {'
     {inset "up"}
     imageFromSsaoStage
     {imageStage 3.0}
+    imageClickPickPixel
     imageCornerTopLeft
     {imageTitle "views-ssao_stage"}}}
 ${cue "key" {' {callout "depth-upsample"}}}
@@ -3401,7 +3423,7 @@ ${cue "key" {' {callout "ssao-modulate"}}}
 So even the sunlit side of a crease darkens.
 
 ${cue "key" {' {glide sunYaw 120.0 sentence}}}
-The specular target is left alone, along with the emitted light the forward pass wrote into it.
+The specular target is left alone, along with the emitted light the forward pass wrote into that target.
 
 ${cue "key" {' {callout "ssao-modulate"}}}
 An ambient-only occlusion would darken only the sky's light.
@@ -3461,6 +3483,7 @@ ${cue "key" {'
     {inset "up"}
     imageFromSsaoStage
     {imageStage 3.0}
+    imageClickPickPixel
     imageCornerTopLeft
     {imageTitle "views-ssao_stage"}}}
 So occlusion has two sources, SSAO on the screen every frame, and the material's maps.
@@ -3556,7 +3579,7 @@ ${cue "key" {' {transmissionPower 6.0} {blend 1.0}}}
 ${overCallout
     {' {transmissionThicknessRange 0.05 0.9}}
     "back-lighting"
-    "The glow also depends on the thickness, the depth of the object between the point and the sun."}
+    "The glow also depends on the thickness, the larger of the depth through the object toward the sun and the material's own thickness."}
 
 ${cue "key" {' {glide sunPitch 30.0 sentence}}}
 As the thickness grows, the glow fades as e to the power of minus four times the thickness.
@@ -3677,7 +3700,7 @@ The other is a shift that the thin mode makes into the surface.
 
 With the default biases, the two shifts nearly cancel.
 
-So the measured thickness is about zero, and the glow runs at full strength.
+So in thin mode the measured thickness is about zero, and the glow runs at full strength.
 
 ${cue "key" {' {glide transmissionScale 0.0 sentence}}}
 One question is left, where the glow is added.
@@ -3788,7 +3811,9 @@ Above that, the value comes back rounded, and the quality's byte with it.
 
 ${cue "key" {' {glide sssScale 1.5 sentence}}}
 ${cue "key" {' {callout "sss-kernel"}}}
-A compute pass then blurs the diffuse light, spreading each pixel by a curve of how far light travels under the surface.
+A compute pass then blurs the diffuse light.
+
+The blur follows a curve of how far light travels under the surface.
 
 That curve is Burley's normalised diffusion profile.
 
@@ -3981,16 +4006,14 @@ ${cue "key" {' viewModeMultiscatter}}
 So its direct light uses a compensation factor of one.
 
 ${cue "key" {' viewModeFinal}}
-Even so, the hills still write the flag of chapter one that asks for multiscatter compensation, in the normal target's alpha.
+Even so, the normal target's alpha still carries the flag that asks the reflection pass for multiscatter compensation.
 
 So the sky's reflection pass still compensates the hills.
 
 ${overCallout
     {' {multiscatterRange 1.0 0.0}}
     "terrain-multiscatter-flags"
-    "Turning the flag off changes only the sky's reflection on the hills."}
-
-That is because their direct light was never compensated.
+    "Their direct light was never compensated, so turning the flag off changes only the sky's reflection on the hills."}
 
 ${cue "key" {' {multiscatter 1.0} {blend 1.0}}}
 ${cue "key" {' {callout "terrain-height-blend-option"}}}
@@ -4002,7 +4025,7 @@ Up close, detail materials replace it, finer materials assigned to areas of the 
 
 Where several of them meet, they are blended by plain weights.
 
-Detail materials could also blend by height instead, but that option is off by default.
+Detail materials could also blend by height instead, using each material's own height, but that option is off by default.
 
 ${cue "key" {' {glide cameraDistance 22.0 sentence}}}
 The lab's hills have no detail materials, so the ring on screen only marks where they would apply.

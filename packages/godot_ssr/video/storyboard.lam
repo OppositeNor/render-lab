@@ -7,7 +7,7 @@ $[Import* godot_ssr_story]
 $[Import* godot_ssr_natives]
 # How Godot's SSR Reflects a Room {#video subtitle="Screen-space reflections in Godot 4.7, followed through the source and ported pass by pass" engineVersion=4.7.2-stable commit=ed1daf0bf001b61586d9930840f2f1394092c079 date=2026-11-03 fps=30 width=1920 height=1080}
 
-## Where SSR runs {#c1 number=1 target=245 summary="What SSR adds, the problem it solves, the passes of Godot's frame it is made of, and what switches it on." sources="gating, ssr-normal-roughness, process-ssr, copy-last-frame, env-defaults, half-size-setting"}
+## Where SSR runs {#c1 number=1 target=245 summary="What SSR adds, the problem it solves, the passes of Godot's frame it is made of, and what switches it on." sources="gating, ssr-normal-roughness, process-ssr, copy-last-frame, env-defaults, half-size-setting, ssr-blend, last-frame-color"}
 
 ### SSR puts the room into the floor {#c1-adds kind=3d density=0.5}
 
@@ -31,7 +31,7 @@ This is the lab's study room, and its floor is a sheet of polished metal.
 
 A metal floor shows only what it reflects, ${overText
     {' {floorMetallicRange 0.0 1.0}}
-    "so with nothing to reflect it is black"}.
+    "so with the sky's reflection off it is black"}.
 
 ${overText {' {ssrEnabledRange 0.0 1.0}} "Now Godot's screen-space reflections are on"}.
 
@@ -438,7 +438,7 @@ ${overText
 
 The next chapter makes that walk much shorter.
 
-### Where to read {#c2-sources kind=2d density=0.0 sources="ssr-normal-roughness, nr-write, encode24, best-fit-table, limiter, ssr-size, pass-downsample, downsample-winner, downsample-normal, geom-normal"}
+### Where to read {#c2-sources kind=2d density=0.0 sources="ssr-normal-roughness, nr-write, encode24, pass-downsample, downsample-winner, downsample-normal"}
 
 These are the lines of Godot's source that this chapter followed.
 
@@ -449,7 +449,6 @@ They are the pre-pass, its encoding of the normal, and the downsample.
 ### One pixel per step is many steps {#c3-why kind=3d density=0.6}
 
 ${cue "key" {opening demoTrace panelValues {append baseRoom {' {traceStep 0.0}}}}}
-${cue "key" {' {motion {' {cameraTurn {' {aim 18.0 10.0} {aim 24.0 13.0}}}}}}}
 
 ${overText
     {' {traceStepRange 0.0 2.0}}
@@ -509,9 +508,7 @@ ${cue "key" {' {inset "hizGpu"} {attr "image.level" 1.0}}}${overText
     {append {' {hizLevelRange 1.0 2.0}} {view "field" {' {fieldLevelRange 1.0 2.0}}}}
     "Level zero is that half-size depth, and each level above it is half as wide and half as tall"}.
 
-${overText
-    {' {pickXRange 250.0 290.0}}
-    "So a texel on a higher level covers a square cell of the screen"}.
+So a texel on a higher level covers a square cell of the screen.
 
 ${cue "key" {' {callout "hiz-max"} {highlightCode "pyramid" {' "max"}}}}${overText
     {append {' {hizLevelRange 2.0 3.0}} {view "field" {' {fieldLevelRange 2.0 3.0}}}}
@@ -557,7 +554,7 @@ ${overText
 ${cue "key" {opening demoTrace panelValues {append baseRoom {append spoutCamera {append spoutPick
     {' {traceStep 0.0}}}}}}}
 
-For this example, P moves from the floor to a pixel on the inside of the teapot's spout.
+For this example, we move P from the floor to a pixel on the inside of the teapot's spout.
 
 ${overText
     {' {traceStepRange 0.0 17.0}}
@@ -565,7 +562,7 @@ ${overText
 
 The ray lands on the body.
 
-${cue "key" {' {traceStep 0.0}}}${overText
+${overText
     {view "profile" {' {profileShowRange 0.0 0.4}}}
     "Lay out the depths along that ray, as a cross-section"}.
 
@@ -640,7 +637,7 @@ ${cue "key" {' {callout "bias"} {floorRoughness 0.15} {highlightCode "trace" {' 
 ${cue "key" {' {highlightCode "trace" {' "bias"}}}}${cue "key" {'
     {glide cameraDistance 4.6 sentence}}}${overText
         {' {startStepRange 1.0 2.0}}
-        "Then it pushes the start off the surface, along the true normal from chapter two"}.
+        "It also pushes the start off the surface, along the true normal from chapter two"}.
 
 ${overText
     {' {traceStepRange 0.0 1.0}}
@@ -687,19 +684,13 @@ ${overText
     {view "field" {' {fieldMorphRange 0.5 1.0}}}
     "So the t at which the ray reaches a given depth is simply that depth minus the start's depth, with no division"}.
 
-${cue "key" {' {callout "camera-clip"}}}If the point one unit along the ray lies behind the camera, it cannot be projected, so the trace first pulls it back to the camera's plane.
+${cue "key" {' {callout "camera-clip"}}}${overText
+    {view "field" {' {fieldShowRange 1.0 0.0}}}
+    "If the point one unit along the ray lies behind the camera, it cannot be projected, so the trace first pulls it back to the camera's plane"}.
 
-${cue "key" {' {callout "t-max"}}}${overText
-    {' {pickXRange 280.0 120.0}}
-    "The trace also finds the t where the ray leaves the screen, because it must stop there"}.
+${cue "key" {' {callout "t-max"}}}The trace also finds the t where the ray leaves the screen, because it must stop there.
 
-${cue "key" {'
-    {callout "start-advance"}
-    {highlightCode "trace" {' "start"}}
-    {pickX -1.0}
-    {traceStep 0.0}}}${overText
-        {view "field" {' {fieldShowRange 1.0 0.0}}}
-        "The ray is now ready to walk"}.
+${cue "key" {' {callout "start-advance"} {highlightCode "trace" {' "start"}} {traceStep 0.0}}}The ray is now ready to walk.
 
 ${overText
     {' {traceStepRange 0.0 0.2}}
@@ -833,7 +824,7 @@ ${over
     {' {ssrMaxStepsRange 8.0 64.0}}
     {overText
         {' {pickXRange 366.0 398.0} {pickYRange 294.0 277.0}}
-        "It also ends when the ray leaves the screen, at the t the trace found at the start"}}.
+        "It also ends when a ray leaves the screen, at the t the trace found at the start"}}.
 
 ### The slowest lane sets the time {#c4-lanes kind=3d density=0.7}
 
@@ -877,7 +868,7 @@ ${overText
 
 The next chapter asks whether that hit is a reflection, and what colour it is.
 
-### Where to read {#c4-sources kind=2d density=0.0 sources="pass-main, trace-sky, trace-rough, bias, bounce, camera-clip, parametric-t, t-max, start-advance, loop, hit-test, tolerance, level-step"}
+### Where to read {#c4-sources kind=2d density=0.0 sources="pass-main, bias, bounce, parametric-t, t-max, loop"}
 
 These are the lines of Godot's source that this chapter followed.
 
@@ -954,7 +945,7 @@ The squared confidence multiplies the validity.
 
 One more factor guards the edge of the image.
 
-${cue "key" {' {callout "margin"} panelValues unhighlight}}}${cue "key" {'
+${cue "key" {' {callout "margin"} panelValues unhighlight}}${cue "key" {'
     {glide cameraYaw 30.0 sentence}}}A hit whose colour would come from near the edge of last frame's image is faded out, over a margin along that edge.
 
 That fade keeps the reflection from ending in a hard line.
@@ -990,7 +981,7 @@ ${overText
 
 Their product peaks at ${spoken {fadePeak}} hundredths, for a ray ${spoken {fadePeakLength}} hundredths of the screen long.
 
-So SSR never covers more than ${spoken {fadePeak}} hundredths of the sky's reflection under it.
+So SSR never covers more than ${spoken {fadePeak}} hundredths of the sky's reflection.
 
 Chapter seven shows that blend.
 
@@ -1073,7 +1064,7 @@ ${overText
 
 The next chapter blurs that colour by the floor's roughness.
 
-### Where to read {#c5-sources kind=2d density=0.0 sources="validity, edge-sky, backface, confidence, margin, fades, reprojection, last-frame-size, last-frame-color, compress"}
+### Where to read {#c5-sources kind=2d density=0.0 sources="validity, edge-sky, backface, reprojection, last-frame-color, compress"}
 
 These are the lines of Godot's source that this chapter followed.
 
@@ -1274,7 +1265,7 @@ ${overText
 
 The next chapter asks how much of that reflection the floor shows.
 
-### Where to read {#c6-sources kind=2d density=0.0 sources="cone, blur-radius, mip-bias, mip-store, mip-level-texture, pass-filter, filter-weights, filter-weight, filter-sample, pass-resolve, resolve-taps, resolve-weights, resolve-uncompress, resolve-flag"}
+### Where to read {#c6-sources kind=2d density=0.0 sources="cone, blur-radius, mip-bias, filter-weights, resolve-taps, resolve-weights"}
 
 These are the lines of Godot's source that this chapter followed.
 
@@ -1411,7 +1402,7 @@ ${overText {' {skyReflectionRange 0.0 1.0}} "Where SSR found a hit, the floor re
 
 The last chapter follows P, the floor pixel in front of the teapot, back through the whole frame.
 
-### Where to read {#c7-sources kind=2d density=0.0 sources="reflection-source, f0, sky-reflection, spec-occlusion, ssr-fade, ssr-blend, env-brdf"}
+### Where to read {#c7-sources kind=2d density=0.0 sources="reflection-source, sky-reflection, spec-occlusion, ssr-fade, ssr-blend, env-brdf"}
 
 These are the lines of Godot's source that this chapter followed.
 

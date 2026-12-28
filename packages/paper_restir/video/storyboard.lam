@@ -6,7 +6,7 @@ $[Import* paper_restir]
 $[Import* paper_restir_story]
 # How ReSTIR Lights a Room of Many Lights {#video subtitle="Bitterli et al. 2020, spatiotemporal reservoir resampling, implemented from the paper" date=2026-11-12 fps=30 width=1920 height=1080}
 
-## The paper and its problem {#c1 number=1 target=245 summary="The paper, the problem it solves, how it solves it, and its contributions." sources="problem, approach, reservoir-intro, pdfs-not-colors, biased-mode, first-vertex"}
+## The paper and its problem {#c1 number=1 target=252 summary="The paper, the problem it solves, how it solves it, and its contributions." sources="problem, approach, reservoir-intro, pdfs-not-colors, biased-mode, first-vertex, name"}
 
 ### The paper {#c1-paper kind=2d density=0.1 diagram=paper}
 
@@ -23,7 +23,7 @@ ${cue "key" {opening demoReuse panelHidden {append baseRoom {append roomCamera {
     {' {restirSeed 5.0} {lightCount 1.0}}}}}}}
 ${cue "key" floatRoom}
 
-${overText {' {lightCountRange 1.0 12.0}} "The paper's problem shows up in a room like this one"}.
+${overText {' {lightCountRange 1.0 12.0}} "The paper's problem shows up in a demonstration room"}.
 
 It is lit by ${overText {' {lightCountRange 12.0 64.0}} "sixty-four small lights"}, and ${overText
     {' {lightPhaseRange 0.0 0.04}}
@@ -64,7 +64,7 @@ That estimate is cheap, because it needs no ray.
 
 The pixel then ${overText
     {' {restirCandidatesRange 8.0 32.0}}
-    "keeps one guess, chosen in proportion to its estimate"}.
+    "keeps one guess, chosen by its estimate divided by the chance it was drawn"}.
 
 ${overText
     {' {restirSpatialPassesRange 0.0 2.0}}
@@ -186,7 +186,7 @@ Then it ${overText {' {restirStageRange 1.0 2.0}} "borrows from the previous fra
 
 ### Last frame feeds the next {#c1-map-loop kind=3d density=0.5}
 
-${cue "key" {opening demoReuse panelValues {append baseRoom {append pickCamera {'
+${cue "key" {opening demoReuse panelHidden {append baseRoom {append pickCamera {'
     {restirSpatialPasses 0.0}
     {restirTemporal 0.0}
     {restirView 2.0}}}}}}
@@ -194,9 +194,11 @@ ${cue "key" floatPick}
 
 Each frame keeps the reservoirs it ends with.
 
+This view shows M, how many candidates each pixel's reservoir stands for.
+
 The next frame ${overText {' {restirTemporalRange 0.0 1.0}} "borrows from them"}, so the frames form a loop.
 
-### What this story teaches {#c1-teach kind=3d density=0.2}
+### What this video teaches {#c1-teach kind=3d density=0.2}
 
 ${cue "key" {opening demoRoom panelHidden {append baseRoom {append roomCamera {'
     {restirStage 0.0}
@@ -223,7 +225,7 @@ The lab implements the paper's algorithms from its text.
 
 This chapter follows the paper's introduction, on its first two pages.
 
-## Related work {#c2 number=2 target=472 summary="What ReSTIR replaces, and the two ideas it is built from: resampled importance sampling and weighted reservoir sampling." sources="many-lights, hierarchies, tiled, path-reuse, denoisers, eq3, eq4, eq5, eq6, ris-unbiased, ris-converges, reservoir-history, wrs, eq9, alg2"}
+## Related work {#c2 number=2 target=506 summary="What ReSTIR replaces, and the two ideas it is built from: resampled importance sampling and weighted reservoir sampling." sources="many-lights, hierarchies, tiled, path-reuse, denoisers, eq3, eq4, eq5, eq6, ris-unbiased, ris-converges, reservoir-history, wrs, eq9, alg2"}
 
 ### Other ways to light many lights {#c2-others kind=2d density=0.1 diagram=related focus=OTHERS}
 
@@ -255,7 +257,7 @@ But it traces a new shadow ray every time it reuses a path.
 
 ### Denoisers {#c2-denoise kind=2d density=0.3 diagram=related focus=DENOISE}
 
-${cue "key" {' {callout "denoisers"}}}Denoisers blur the noisy colours after rendering.
+${cue "key" {' {callout "denoisers"}}}Denoisers filter the noisy colours after rendering.
 
 ReSTIR does not replace them, but gives them better samples to start from.
 
@@ -303,7 +305,7 @@ Multiple importance sampling mixes ${overText {' playOverIsStep6} "several ways 
 
 ${cue "key" {' playIsAt6}}
 
-${cue "key" {' {callout "eq5"}}}So for a single p, the best choice would follow ${overText
+${cue "key" {' {callout "eq5"}}}So the best p would follow ${overText
     {' {lightPhaseRange 0.0 0.03} playOverIsStep7}
     "what each light sample brings to P"}.
 
@@ -327,7 +329,7 @@ ${overText {' playOverIsStep14} "That cheap choice is the lab's starting point"}
 
 ### Resampled importance sampling {#c2-ris kind=3d density=0.5}
 
-${cue "key" {opening demoRis panelValues {append baseRoom {append pickCamera {append
+${cue "key" {opening demoRis panelHidden {append baseRoom {append pickCamera {append
     {noReuse 8.0}
     {' {restirSeed 5.0} {risStep 0.0} {risWeigh 0.0}}}}}}}
 ${cue "key" floatPick}
@@ -451,7 +453,7 @@ ${overText {' playOverToyStep20} "Without dividing by the probability"}, the est
 
 ${overText {' playOverToyStep21} "The rarely drawn B then counts for far too little"}.
 
-${overText {' playOverToyStep22} "So W needs both"}, ${formulaSaid f"{W = \frac{\sum w}{M\, \hat{p}(y)}}" "the sum of the weights, over the count M, over the kept candidate's target"
+${overText {' playOverToyStep22} "So W needs both"}, ${formulaSaid f"{W = \frac{\sum w}{M\, \hat{p}(y)}}" "the sum of the weights divided by the count M and by the kept candidate's target"
     {'}}.
 
 With only two candidates, ${overText
@@ -474,7 +476,9 @@ So the noise in the room falls ${overText
 
 But ${overText {' {restirCandidatesRange 32.0 64.0}} "the cost rises too"}, because every candidate has to be weighted.
 
-${cue "key" {' {restirView 4.0}}}And the target ignores shadows, so a kept candidate may still be hidden from P.
+${cue "key" {' {restirView 4.0}}}This view marks the sample each pixel kept, green where P sees it and red where it does not.
+
+The target ignores shadows, so a kept candidate may still be hidden from P.
 
 ${cue "key" {' {restirView 0.0}}}RIS with these candidates is the first pass of ReSTIR.
 
@@ -553,6 +557,8 @@ At the end, each candidate has been kept ${overText
     {' playOverWrsStep16}
     "with a chance in proportion to its weight"}, exactly as RIS needs.
 
+P's next eight candidates fill a second reservoir.
+
 ${cue "key" {' {callout "combine"}}}And two reservoirs can be merged into one, ${overText
     {' playOverWrsStep17}
     "as if both their streams had passed through a single reservoir"}.
@@ -579,7 +585,7 @@ That merge is what will let pixels share.
 
 The related work is in section seven, and these two ideas are in section two.
 
-## Streaming RIS {#c3 number=3 target=196 summary="RIS through one reservoir per pixel: what it stores, the paper's choices, and what it costs." sources="alg3, storage, candidates-param, alias, target-param, streaming-cost"}
+## Streaming RIS {#c3 number=3 target=208 summary="RIS through one reservoir per pixel: what it stores, the paper's choices, and what it costs." sources="alg3, storage, candidates-param, alias, target-param, streaming-cost"}
 
 ### One reservoir per pixel {#c3-alg3 kind=3d density=0.7}
 
@@ -622,11 +628,13 @@ Neighbouring pixels on one surface ${overText
     {' {lightPhaseRange 0.0 0.04}}
     "often keep the same lights"}, because those lights matter to all of them.
 
-${cue "key" {' {restirView 3.0}}}This view shows W instead, which is larger where the kept sample was unlikely to be drawn.
+${cue "key" {' {restirView 3.0}}}This view shows W instead, brighter where W is larger, which is where the kept sample was unlikely to be drawn.
 
 A larger W lets that rare sample count for more.
 
-${cue "key" {' {restirView 2.0}}}And this one shows M, thirty-two in every lit pixel, ${overText
+${cue "key" {' {restirView 2.0}}}This is the M view again, deeper blue for more candidates, on a log scale from one to a thousand or more.
+
+Every lit pixel reads thirty-two, ${overText
     {' {restirCandidatesRange 32.0 64.0}}
     "one for each candidate it drew"}.
 
@@ -707,7 +715,9 @@ ${cue "key" {' {callout "alias"}}}Those candidates are directions, drawn from an
 
 The lab's room has no ceiling, so its sky lights the room from above.
 
-${cue "key" {' {restirView 1.0}}}In this view, ${overText
+The trees in that sky shade parts of the walls.
+
+${cue "key" {' {restirView 1.0}}}In this view of each pixel's light, ${overText
     {' {lightPhaseRange 0.0 0.03}}
     "pixels whose sample is on the sky are blue"}.
 
@@ -780,7 +790,7 @@ ${overText
 
 ${overText
     {' playOverCombineStep8}
-    "Times M, P's own reservoir gets back exactly its sum of weights, because W divided that sum by M"}.
+    "Times M, P's own reservoir gets back exactly its sum of weights, because W divided that sum by M and by P's target"}.
 
 So ${overText {' playOverCombineStep9} "a reservoir counts as much as all the candidates behind it"}.
 
@@ -797,7 +807,7 @@ Here every reservoir drew thirty-two candidates, so ${overText
 
 It matters in the next chapter, ${overText
     {' playOverCombineStep13}
-    "where the frame before can stand for far more"}.
+    "where the previous frame can stand for far more"}.
 
 ${cue "key" {' {callout "alg4"}}}The combined reservoir ${overText
     {' playOverCombineStep14}
@@ -883,7 +893,7 @@ ${cue "key" {opening demoReservoirs panelHidden {append baseRoom {append roomCam
     {restirView 2.0}}}}}}
 ${cue "key" floatRoom}
 
-This view shows M, now ${overText
+This is the M view again, now showing counts ${overText
     {' {restirSpatialPassesRange 0.0 2.0}}
     "far larger than the thirty-two each pixel drew"}.
 
@@ -913,7 +923,9 @@ ${cue "key" {opening demoSpatial panelValues {append baseRoom {append pickCamera
     {pickV 0.64}}}}}}
 ${cue "key" floatPick}
 
-But a neighbour ${overText {' {restirNeighboursRange 4.0 12.0}} "across an object's edge"} sees different light from P.
+${cue "key" {' {glide cameraYaw 28.0 sentence}}}But a neighbour ${overText
+    {' {restirNeighboursRange 4.0 12.0}}
+    "across an object's edge"} sees different light from P.
 
 ${cue "key" {' {callout "geometry-test"}}}So the paper's biased version ${overText
     {' {restirGeometryTestRange 0.0 1.0}}
@@ -921,7 +933,9 @@ ${cue "key" {' {callout "geometry-test"}}}So the paper's biased version ${overTe
 
 It also skips one whose normal differs by more than twenty-five degrees.
 
-Here the skipped neighbours are drawn in red.
+${cue "key" {' {glide cameraYaw 22.0 sentence}}}Here ${overText
+    {' {pickVRange 0.64 0.66}}
+    "the skipped neighbours are drawn in red"}.
 
 ${overText
     {' {restirGeometryTestRange 1.0 0.0}}
@@ -945,7 +959,7 @@ ${cue "key" {opening demoReuse panelValues {append baseRoom {append pickCamera {
     {restirSpatialPasses 0.0}
     {restirTemporal 0.0}
     {restirTemporalClamp 1.0}
-    {pickV 0.52}}}}}}
+    {pickV 0.56}}}}}}
 ${cue "key" floatPick}
 
 Neighbours share across the screen, and ${overText
@@ -1016,7 +1030,7 @@ ${cue "key" {' {callout "visibility"}}}So before any reuse, each pixel ${overTex
 
 ${cue "key" {' {callout "alg5"}}}${cue "key" {' {glide cameraYaw 22.0 sentence}}}If the ray is blocked, W becomes zero.
 
-The reservoir still keeps M, the count of candidates it stands for.
+The reservoir still keeps M, the count of candidates it stands for, because later combinations still add it to their counts.
 
 In this view, ${overText
     {' {lightPhaseRange 0.04 0.1}}
@@ -1155,7 +1169,7 @@ An image would then come out ${overText
     {' {lightIntensityRange 1.0 0.6} playOverBiasStep15}
     "too dark"}.
 
-${cue "key" {' {callout "approx-pdf"}}}In ReSTIR, each reservoir a pixel combines acts like the step, ${overText
+${cue "key" {' {callout "approx-pdf"}}}In ReSTIR, each reservoir a pixel combines can act like the step, ${overText
     {' {biasMarkRange 0.75 0.2} playOverBiasStep16}
     "a source that covers only some of the places"}.
 
@@ -1199,7 +1213,7 @@ That is because ${overText
 
 ${cue "key" {' {callout "eq22"}}}${cue "key" {' {biasMark -1.0}}}${overText
     {' {biasWeightRange 1.0 2.0} playOverBiasStep24}
-    "The paper's better weight asks, for each candidate, how likely its own distribution was to produce the sample"}.
+    "The paper's better weight asks, for the kept candidate, how likely its own distribution was to produce the sample"}.
 
 ${overText
     {' playOverBiasStep25}
@@ -1342,7 +1356,9 @@ Here the lab makes that image ${overText
 
 Streaming RIS is unbiased, so this average has no bias, and enough frames leave almost no noise.
 
-${cue "key" {' {restirAccumulate 0.0}}}That an average of independent, unbiased estimates ${overText
+${cue "key" {' {restirAccumulate 0.0}}}Watch the average start over.
+
+That an average of independent, unbiased estimates ${overText
     {' {restirAccumulateRange 0.0 1.0}}
     "settles on the true value"} is the strong law of large numbers, or SLLN.
 
@@ -1356,7 +1372,7 @@ An experiment that comes with this video measures how far each version's image i
 
 The paper's own results are in section six.
 
-## Conclusion {#c8 number=8 target=90 summary="The frame once more, the paper's conclusion and limits, three takeaways, and the references." sources="conclusion, limitations, screen-space"}
+## Conclusion {#c8 number=8 target=96 summary="The frame once more, the paper's conclusion and limits, three takeaways, and the references." sources="conclusion, limitations, screen-space"}
 
 ### The frame once more {#c8-recap kind=3d density=0.5}
 
@@ -1392,7 +1408,7 @@ ${cue "key" floatRoom}
 
 ${cue "key" {' {callout "conclusion"}}}The authors conclude that ${overText
     {' {restirSpatialPassesRange 0.0 2.0}}
-    "filtering need not come only after rendering"}, as a denoiser does it.
+    "filtering need not come only after rendering"}, as denoisers do.
 
 ${cue "key" {' {restirView 1.0}}}ReSTIR already filters while it samples, but what it filters is the chance of picking each light, not the colours.
 
@@ -1400,7 +1416,7 @@ ${cue "key" {' {restirView 0.0}}}A denoiser can still run afterwards, on its bet
 
 ${cue "key" {' {callout "limitations"}}}ReSTIR's gain shrinks where neighbouring pixels differ, because then their samples help each other less.
 
-Neighbouring pixels differ most where hidden surfaces come into view, where the lighting changes sharply, and ${overText
+Neighbouring pixels differ most where hidden surfaces come into view, where the lighting changes sharply, where the geometry is complex, and ${overText
     {' {lightPhaseRange 0.0 0.2}}
     "where lights move fast"}.
 

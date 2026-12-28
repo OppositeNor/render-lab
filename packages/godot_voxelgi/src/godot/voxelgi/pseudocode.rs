@@ -24,6 +24,7 @@ static LISTINGS: PackageListings = PackageListings::new(
         "update-mipmaps",
         "dynamic-object",
         "cone-trace",
+        "process-gi",
         "voxel-gi-compute",
         "compose",
     ],

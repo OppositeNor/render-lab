@@ -7,7 +7,7 @@ $[Import* godot_voxelgi_story]
 $[Import* godot_voxelgi_natives]
 # How Godot's VoxelGI Lights a Room {#video subtitle="Baked voxel global illumination in Godot 4.7, followed through the source at the engine's sizes" engineVersion=4.7.2-stable commit=ed1daf0bf001b61586d9930840f2f1394092c079 date=2026-10-31 fps=30 width=1920 height=1080}
 
-## Where VoxelGI runs {#c1 number=1 target=305 summary="What VoxelGI adds, the problem it solves, the parts it is made of, and what decides whether it runs." sources="frame-order, voxelgi-gate, voxelgi-doc, mobile-stub, gles3-stub, node-defaults, quality-setting"}
+## Where VoxelGI runs {#c1 number=1 target=305 summary="What VoxelGI adds, the problem it solves, the parts it is made of, and what decides whether it runs." sources="frame-order, voxelgi-gate, bake-entry, sdf-edt, relight-gate, process-gi, dynamic-views, gi-buffer-mix, voxelgi-doc, mobile-stub, gles3-stub, node-defaults, quality-setting"}
 
 ### VoxelGI adds the light that bounced off the room {#c1-room kind=3d density=0.6}
 
@@ -165,7 +165,7 @@ ${cue "key" {' {callout "node-defaults"}}}${overText
     {' {focusRowRange 1.0 4.0}}
     "A VoxelGI is a node placed in the scene"}.
 
-${overText {' {showBoxRange 0.0 1.0}} "By default it is a box twenty metres on each side"}.
+By default it is a box twenty metres on each side.
 
 ${cue "key" {' {callout "gles3-stub"}}}${overText
     {' {voxelgiMixRange 1.0 0.0}}
@@ -245,7 +245,7 @@ ${overText
 
 Everything VoxelGI can light starts in the bake, so the next chapter follows the bake.
 
-### Where to read {#c1-sources kind=2d density=0 sources="frame-order, voxelgi-gate, voxelgi-doc, mobile-stub, gles3-stub, node-defaults, quality-setting"}
+### Where to read {#c1-sources kind=2d density=0 sources="frame-order, voxelgi-gate, bake-entry, sdf-edt, relight-gate, process-gi, dynamic-views, gi-buffer-mix, voxelgi-doc, mobile-stub, gles3-stub, node-defaults, quality-setting"}
 
 These are the lines this chapter followed, from the frame's VoxelGI steps to the node's defaults.
 
@@ -553,7 +553,7 @@ ${overText
     {' {cellViewRange 1.0 0.0}}
     "The other holds the emission, scaled by the material's emission energy, its brightness multiplier"}.
 
-The emission is also scaled by the exposure from the VoxelGI's own camera settings, which is one when it has none.
+The emission is also scaled by the exposure in the VoxelGI's camera attributes, so it matches that camera's exposure, or one when none are set.
 
 ${overText {' {cutHeightRange 3.2 1.0}} "Here each leaf shows the albedo it received"}.
 
@@ -956,15 +956,15 @@ ${overText
 Those three settings are the dynamic range, the propagation, and whether the second bounce is on.
 
 ${cue "key" {' {callout "light-cache"}}}${overText
-    {' {lightXRange 0.9 0.4}}
+    {' {lightXRange 0.9 0.55}}
     "Every frame, the culling from chapter one also checks each visible light"}.
 
 ${overText
-    {' {lightXRange 0.4 0.2}}
+    {' {lightXRange 0.55 0.35}}
     "For each VoxelGI in view, it compares that light's settings with a copy saved earlier"}.
 
 ${overText
-    {' {lightXRange 0.2 -0.6}}
+    {' {lightXRange 0.35 0.2}}
     "Move a light, and the cells are lit again, here the floor under its new position"}.
 
 ${cue "key" {' {callout "max-lights"}}}At most thirty-two lights take part, which is the engine's limit.
@@ -1351,7 +1351,7 @@ ${overText
     {' {focusRowRange 2.0 3.0}}
     "The cone stops once it is ninety-five percent opaque, or when it runs out of distance"}.
 
-${cue "key" {' {stop {' "marchCone"}}}}${overText
+${cue "key" {' {coneSteps 6.0} {stop {' "marchCone"}}}}${overText
     {' {conesShownRange 1.0 6.0}}
     "The last of the six cones never gets that opaque, and ends after eleven steps only about two thirds opaque"}.
 
@@ -1886,8 +1886,8 @@ ${cue "key" {' panelValues}}${overText
 ### A check that is always true {#c7-quirk kind=3d density=0.5}
 
 ${cue "key" {opening demoPixel panelCode 0.3 {'
-    listingVoxelGiCompute
-    {highlightCode "voxel-gi-compute" {' "space"}}
+    listingProcessGi
+    {highlightCode "process-gi" {' "normal"}}
     {workedPixel 1.0}
     {conesShown 4.0}
     {specCone 0.0}}}}
@@ -1971,8 +1971,6 @@ ${cue "key" {' {highlightPasses {' "voxelgiGiCS"}}}}${overText
 A row shows the pass's name, a bar for its share of the frame, and its average time in milliseconds.
 
 ${cue "key" {' {highlightPasses {' "scene pass" "voxelgiGiCS"}}}}The row called scene pass is the lab's pass that shades the room itself.
-
-It takes most of the frame.
 
 ${over
     {' {qualityRange 0.0 1.0}}

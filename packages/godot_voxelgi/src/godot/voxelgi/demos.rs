@@ -514,12 +514,22 @@ fn draw_level(state: &ShotState, w: &World, content: &mut FrameContent, level: u
 
 /// The worked element's mark: a ring about it and its label.
 fn mark(content: &mut FrameContent, state: &ShotState, p: Vec3, r: f32) {
+    mark_text(content, state, p, r, tr("demos-worked_label"));
+}
+
+/// The worked pixel's mark: the same ring, labelled "worked pixel".
+fn mark_pixel(content: &mut FrameContent, state: &ShotState, p: Vec3, r: f32) {
+    mark_text(content, state, p, r, tr("demos-worked_pixel_label"));
+}
+
+/// A ring and a label about `p`.
+fn mark_text(content: &mut FrameContent, state: &ShotState, p: Vec3, r: f32, text: &str) {
     circle(content, p, r, palette::SELECTED, 1.0);
     label(
         content,
         state,
         p + Vec3::Y * (r + 0.05),
-        tr("demos-worked_label").into(),
+        text.into(),
         palette::SELECTED,
     );
 }

@@ -194,16 +194,19 @@ highlights, and complex geometry; with more render time, unbiased eventually has
 ## 6. Where the lab differs or chooses
 
 - **Scene and lights**: the lab's own room with many small emissive lights the lab places (the paper's scenes are not
-  available); emitters are point-like or small quads chosen by the lab.
-- **Visibility**: no hardware ray tracing in the lab (wgpu without ray queries); shadow rays are traced by the lab's
-  own means (decided in Phase 3), stated as the lab's.
+  available); the emitters are 64 small spheres (the paper's are emissive triangles).
+- **Visibility**: shadow rays are traced in hardware (wgpu ray queries; the package requires `ray-tracing`) against the
+  room's triangles; the lights and room planes do not block them, except that the planes block a ray toward the sky.
 - **Candidate generation**: the paper samples a triangle by power with an alias table, then a uniform point; the lab
-  follows "by power" with a CDF or an alias table over its own emitters.
-- **Neighbour sequence**: "a low-discrepancy sequence" in a 30-pixel disc is all the paper says; the lab's sequence
-  is its choice.
+  does the same over its own spheres' powers, with an alias table.
+- **Neighbour sequence**: "a low-discrepancy sequence" in a 30-pixel disc is all the paper says; the lab uses R2.
 - **Material**: the paper's GGX-over-Lambert; the lab's study-room material is the lab's.
-- **Environment map**: none in the lab's scene; the 25% split does not apply.
-- **N**: the lab runs N = 1 for both variants unless the dock asks for more (the paper's biased N = 4 is noted).
+- **Environment map**: the lab's sky (the dock's Environment map, off by default); while it is on, a quarter of the
+  candidates come from it, as in the paper; its texels are drawn by luminance times solid angle (the paper does not
+  give its weights), and its shadow rays are blocked by the walls and floor.
+- **Moving lights**: a candidate is a light and a point on it; the point is recomputed at the light's current position,
+  so a reused sample moves with its light (the paper does not describe this).
+- **N**: the lab runs N = 1 for both variants (the paper's biased N = 4 is noted).
 - **Resolution, frame rate**: the lab's viewport, measured on the viewer's machine.
 
 ## 7. Open questions

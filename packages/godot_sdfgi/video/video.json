@@ -13,7 +13,10 @@
   },
   "engineLabel": "Godot 4.7.2-stable · ed1daf0b",
   "checkoutEnv": "GODOT_SOURCE_DIR",
-  "durationMinutes": [27, 38],
+  "durationMinutes": [
+    27,
+    38
+  ],
   "readingPath": [
     "frame-order",
     "sdfgi-update",
@@ -44,7 +47,7 @@
   "documents": {
     "en": {
       "guideTitle": "Source-reading guide: SDFGI in Godot 4.7",
-      "intro": "**What this is.** A narrated walkthrough of how Godot 4.7's Forward+ renderer computes signed distance field global illumination (SDFGI), built from 3D demonstrations rendered by the Rust/wgpu lab in `render-lab`, Python pseudo-code of the Godot functions involved, and a diagram of its frame. The lab follows SDFGI on the CPU at the engine's sizes (four cascades of 128 cubed cells), shades its own study room with a WGSL port of Godot's screen pass, and checks the WGSL ports of the light pass, the probe rays, and the probe store against the CPU model; the scene is the lab's own.",
+      "intro": "**What this is.** A narrated walkthrough of how Godot 4.7's Forward+ renderer computes signed distance field global illumination (SDFGI), built from 3D demonstrations rendered by the Rust/wgpu lab in `render-lab`, Python pseudo-code of the Godot functions involved, and a diagram of its frame. The frame runs Godot's own passes on the GPU at the engine's sizes (four cascades of 128 cubed cells): the voxelizer, the jump flood and STORE, the light, the probe rays and their store. The depth pre-pass and the screen gather then shade the lab's own study room with a WGSL port of Godot's screen pass, and the selftest compares the WGSL ports of the light pass, the probe rays, and the probe store with the CPU model; only the cascades' update and culling run on the CPU, as in Godot.",
       "demos": {
         "room": "the study room with SDFGI",
         "cascades": "the cascades and the camera's walk",
@@ -58,18 +61,18 @@
         "pixel": "a pixel's eight probes"
       },
       "simplifications": [
-        "The voxels are found by tracing each pixel of the engine's three orthographic views through the room's shapes on the CPU, with the shapes' exact normals, rather than by rasterizing triangles; writes the GPU orders by scheduling follow the lab's loop order.",
-        "SDFGI follows a camera that stays at the room's centre; the viewer's camera only looks. The light and the probes run 60 frames from creation at the default settings, and the screen pass reads the maps of that state.",
-        "The screen pass is evaluated per fragment of the scene pass, not as a compute pass over the depth and normal buffers, and without the specular march below roughness 0.2.",
+        "The voxels are rasterized as the engine rasterizes them, on the GPU and in the CPU mirror alike: the room's meshes, in the three orthographic views, double-sided, without a depth test. Where two objects' fragments land in one cell, the GPU port and the CPU mirror keep the largest packed albedo word, so a still does not depend on scheduling (the selftest checks position, albedo, and facing).",
+        "SDFGI follows a camera that stays at the room's centre; the viewer's camera only looks. The world is run 60 frames from creation at the default settings, and the screen pass reads the maps of that state.",
+        "The specular march below roughness 0.2 is not run; the probes' radiance is used at every roughness.",
         "The room's ceiling panel stands for a dynamic AreaLight3D of its size (range 10 m, attenuation 2) with its energy chosen so Godot's forward pass would match the lab's direct light; its mesh is left out of the voxels.",
         "Textures are sampled with full-precision weights; the probes' sky is the lab's environment at full resolution where Godot reads mip 2; hashf3's sin is evaluated in f32 on the CPU, so a probe's ray rotation differs from a GPU's.",
-        "Occlusion is recomputed over the whole cascade after a scroll, where Godot recomputes only the windows a new slab touches.",
-        "Where the dynamic light pass relights only every Nth cell, the GPU port picks the cells by a phase of their position, (x + 3y + 5z) mod N, where Godot takes every Nth entry of a list whose order the GPU's atomics decide; a cell two objects share keeps the larger packed albedo word, not the last one written."
+        "Occlusion is recomputed over the whole cascade after a scroll, where Godot recomputes only the windows a new slab touches; records are shown as readouts, not in the struct panel.",
+        "When the dynamic light pass relights only every Nth cell, Godot takes every Nth entry of the solid-cell list, whose order the GPU's atomics decide; the GPU port takes the cells whose phase, (x + 3y + 5z) mod N, is this frame's, so the same cells are relit whatever the order. The CPU mirror and the light demonstration keep Godot's list order."
       ]
     },
     "zh-CN": {
       "guideTitle": "源码阅读指南：Godot 4.7 的 SDFGI",
-      "intro": "**内容简介。** 本片讲解 Godot 4.7 的 Forward+ 渲染器如何计算基于有符号距离场的全局光照（SDFGI）。画面是 `render-lab` 中 Rust/wgpu 实验室渲染的 3D 演示，并配有相关 Godot 函数的 Python 伪代码和帧图。实验室按引擎尺寸（四个边长为 128 个单元格的级联）在 CPU 上复现 SDFGI；以 Godot 屏幕渲染阶段的 WGSL 移植为书房着色，并将光照阶段、探针光线和探针存储的 WGSL 移植与 CPU 模型逐项对比。场景由实验室自行构建。",
+      "intro": "**内容简介。** 本片讲解 Godot 4.7 的 Forward+ 渲染器如何计算基于有符号距离场的全局光照（SDFGI）。画面是 `render-lab` 中 Rust/wgpu 实验室渲染的 3D 演示，并配有相关 Godot 函数的 Python 伪代码和帧图。一帧在 GPU 上以引擎尺寸（四个边长为 128 个单元格的级联）运行 Godot 自己的渲染阶段：体素化、跳跃洪泛与 STORE、光照、探针光线及其存储。随后深度预处理和屏幕收集用 Godot 屏幕渲染阶段的 WGSL 移植为实验室的书房着色，自检则把光照阶段、探针光线和探针存储的 WGSL 移植与 CPU 模型逐项对比；与 Godot 一样，只有级联的更新和剔除在 CPU 上运行。场景由实验室自行构建。",
       "demos": {
         "room": "使用 SDFGI 的书房",
         "cascades": "级联与相机的移动",
@@ -83,13 +86,13 @@
         "pixel": "一个像素的八个探针"
       },
       "simplifications": [
-        "CPU 沿引擎三个正交视图的每个像素追踪穿过书房形状的光线，据此生成体素；使用形状的精确法线，而非光栅化三角形。GPU 写入顺序则由实验室循环顺序决定，不模拟 GPU 的调度顺序。",
-        "SDFGI 跟随一台固定在书房中央的相机，查看器相机只用于观察。默认设置下，光照和探针从创建起运行 60 帧；屏幕渲染阶段读取此时的贴图。",
-        "屏幕渲染阶段在场景阶段的每个片元上计算，而不是作为计算阶段读取深度和法线缓冲；也不包含粗糙度低于 0.2 时的高光步进。",
+        "体素按引擎的方式光栅化，GPU 和 CPU 镜像都一样：房间的网格，在三个正交视图中，双面，没有深度测试。当两个物体的片元落在同一个单元中时，GPU 移植版和 CPU 镜像都保留打包后最大的反照率字，因此静帧不依赖调度顺序（自检会检查位置、反照率和朝向）。",
+        "SDFGI 跟随一台固定在书房中央的相机，查看器相机只用于观察。世界从创建起以默认设置运行 60 帧；屏幕渲染阶段读取此时的贴图。",
+        "粗糙度低于 0.2 时的镜面步进没有实现；所有粗糙度都使用探针的辐亮度。",
         "书房天花板面板代表一个尺寸相同的动态 AreaLight3D（范围 10 m，衰减 2）。选择其能量，使 Godot 前向阶段的直接光与实验室结果一致；面板网格不参与体素化。",
         "纹理采样使用全精度权重。探针采样实验室的全分辨率天空环境，而 Godot 读取 mip 2；hashf3 的 sin 在 CPU 上以 f32 计算，因此探针光线旋转与 GPU 不同。",
-        "级联滚动后，实验室会在整个级联上重新计算遮蔽；Godot 只重算新区域涉及的窗口。",
-        "动态光照阶段每帧只重新照亮每 N 个单元格中的一个时，GPU 移植按单元格位置的相位 (x + 3y + 5z) mod N 选取；Godot 则取列表中的每第 N 项，而列表顺序由 GPU 的原子操作决定。两个物体共用的单元格保留较大的打包反照率值，而不是最后写入的值。"
+        "级联滚动后，实验室会在整个级联上重新计算遮蔽；Godot 只重算新区域涉及的窗口；记录以读数显示，不在结构体面板中。",
+        "动态光照阶段每帧只重新照亮每 N 个单元格中的一个时，Godot 取实心单元列表中的每第 N 项，而列表顺序由 GPU 的原子操作决定；GPU 移植按单元格位置的相位 (x + 3y + 5z) mod N 选取，所以无论顺序如何，重新照亮的都是同一批单元。CPU 镜像和光照演示保留 Godot 的列表顺序。"
       ]
     }
   },

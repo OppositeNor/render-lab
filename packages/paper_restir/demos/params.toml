@@ -1,5 +1,5 @@
 # Choosing a light by power in the math scenes' example world (examples.rs): the paper's alias table and the lab's
-# binary search; its math scene (script/params.lam) shows them in place of the room.
+# alias table; its math scene (script/params.lam) shows them in place of the room.
 
 key = "params"
 title-text = "shot-params_title"

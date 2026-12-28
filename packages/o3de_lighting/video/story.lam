@@ -39,7 +39,7 @@ A target of the frame's chain in an inset: the inset's name, the target's index,
 rest (its title's `imageTitle` written at the cue, where the text check finds its key).
 
 $[# {chainTarget name target corner more} {append
-    {' {inset name} imageFromChainTarget {imageTarget target} corner}
+    {' {inset name} imageFromChainTarget {imageTarget target} imageClickPickPixel corner}
     more}]
 
 A key a moment into the sentence, before its first words.

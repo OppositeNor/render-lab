@@ -10,7 +10,7 @@ A beat's opening keys: its demonstration and panel, the callout and the insets c
 
 $[# {opening demo panel more} {append {' demo {callout ""} {inset ""} panel} more}]
 
-The method as the lab runs it: the paper's parameters (64 rays a probe, α 0.95, the distance lobe's power 50), the
+The method as the lab runs it: the lab's parameters (64 rays a probe, α 0.95, the distance lobe's power 32), the
 grid of 8 × 4 × 8 probes, every weight on, the probes updating with bounces, the sun in through the door, the probes
 hidden, the ceiling and the front wall cut away, X on the sphere's upper side (inside its cell of probes: the lowest
 probes stand 0.3 m above the floor, so no point of the floor or walls is), and the worked probe 140 beside the teapot.
