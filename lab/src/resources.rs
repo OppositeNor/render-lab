@@ -19,6 +19,7 @@ use anyhow::{Context, Result, anyhow};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 pub struct Resource {
     decl: Declaration,
@@ -40,6 +41,7 @@ struct Registry {
 }
 
 static ROOT: OnceLock<PathBuf> = OnceLock::new();
+static ROOT_EXPLICIT: AtomicBool = AtomicBool::new(false);
 static REGISTRY: OnceLock<Registry> = OnceLock::new();
 
 /// Sets the lab's root (a source checkout: the repository's directory)
@@ -50,6 +52,7 @@ pub fn set_root(root: PathBuf) {
         ROOT.set(root).is_ok(),
         "the lab's root is set once, before any resource is loaded"
     );
+    ROOT_EXPLICIT.store(true, Ordering::Release);
 }
 
 /// The lab's root: the source checkout whose packages are built, and the
@@ -60,6 +63,11 @@ pub fn root() -> &'static Path {
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from(env!("LAB_ROOT")))
     })
+}
+
+/// Whether the lab's root was chosen with `--root` or `RENDER_LAB_ROOT`, rather than built in.
+pub fn root_explicit() -> bool {
+    ROOT_EXPLICIT.load(Ordering::Acquire) || std::env::var_os("RENDER_LAB_ROOT").is_some()
 }
 
 /// Where the built packages are: `RENDER_LAB_PACKAGES`, or `packages/` beside the binary.

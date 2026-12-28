@@ -130,6 +130,17 @@ pub fn same_file(a: &Path, b: &Path) -> bool {
     a.len() == b.len() && a.modified().ok() == b.modified().ok()
 }
 
+/// A script can be replaced without changing its size or timestamps. Compare distinct files byte for byte.
+fn same_script(a: &Path, b: &Path) -> bool {
+    let (Ok(source), Ok(output)) = (fs::metadata(a), fs::symlink_metadata(b)) else {
+        return false;
+    };
+    output.is_file()
+        && (crate::platform::fs::same_file(&source, &output)
+            || (source.len() == output.len()
+                && matches!((fs::read(a), fs::read(b)), (Ok(left), Ok(right)) if left == right)))
+}
+
 /// Links (or copies) `from` to `to`.
 fn link(from: &Path, to: &Path) -> Result<(), String> {
     if let Some(dir) = to.parent() {
@@ -232,6 +243,19 @@ fn build(
         .map(String::from)
         .collect();
     check_lamlet_paths(package, &sources)?;
+    for key in &package.tools {
+        let path = packages::tools::file(key);
+        if sources
+            .resources
+            .iter()
+            .any(|decl| decl.output().eq_ignore_ascii_case(&path))
+        {
+            return Err(format!(
+                "packages: {}: resource would overwrite {path}",
+                package.manifest
+            ));
+        }
+    }
     let collection = built_collection(&sources, (out, &previous), (&mut kept_files, report))?;
     // Its Lamlet collections travel with it, evaluated again where it loads: copies of what the cook evaluated.
     for (bytes, local) in &sources.lamlets.files {
@@ -250,6 +274,14 @@ fn build(
             report.libraries.push(package.name.clone());
         }
         kept_files.insert(format!("lib/{file}"));
+    }
+    for key in &package.tools {
+        let file = packages::tools::file(key);
+        let (from, to) = (package.dir.join(&file), out.join(&file));
+        if !same_script(&from, &to) {
+            link(&from, &to)?;
+        }
+        kept_files.insert(file);
     }
     // Its notices' terms travel with it.
     for file in package.notices.iter().filter_map(|n| n.license.as_ref()) {
@@ -694,6 +726,26 @@ fn built_manifest(package: &Package, source: &str) -> String {
         quote(source)
     )
     .unwrap();
+    for key in &package.tools {
+        writeln!(
+            manifest,
+            "\n[[provides]]\ntype = \"tool\"\nkey = {}\nruntime = \"python3\"",
+            quote(key)
+        )
+        .unwrap();
+    }
+    for integration in &package.integrations {
+        use packages::integration::Format;
+        let (field, values) = match &integration.format {
+            Format::Command(words) => ("command", words),
+            Format::Json(path) => ("json-path", path),
+        };
+        writeln!(manifest, "\n[[provides]]\ntype = \"integration\"\nkey = {}\ntitle-text = {}\ntool = {}\n{field} = {}",
+            quote(&integration.key), quote(&integration.title), quote(&integration.tool), list(values)).unwrap();
+        if let Some(key) = &integration.prompt {
+            writeln!(manifest, "prompt-text = {}", quote(key)).unwrap();
+        }
+    }
     write_demos(&mut manifest, &package.demos);
     for series in &package.series {
         let by_language = |m: &std::collections::BTreeMap<String, String>| {

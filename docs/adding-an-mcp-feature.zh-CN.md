@@ -2,10 +2,8 @@
 
 [Render Lab](../README.zh-CN.md) · [构建](../BUILD.zh-CN.md) · [English](adding-an-mcp-feature.md)
 
-**设计提案。** 实验室已经提供 [JSON-RPC 接口和命令行工具](usage.zh-CN.md)。
-[MCP 适配器](https://github.com/OppositeNor/render-lab/issues/41)还在规划中。
-本文的 shell 命令现在就能运行。Python 示例展示了拟用于 `tools/mcp/` 的接口。
-适配器实现后，请以注册表和测试中的名称为准。
+[MCP 包](../packages/mcp/manifest.toml)提供标准输入输出服务器。请按[配置说明](usage.zh-CN.md#mcp)连接客户端。
+实验室负责启动 Python 工具并提供 [RPC 接口](usage.zh-CN.md)。MCP 初始化、工具选择及 RPC 结果转换由包负责。
 
 一项功能可以包含多个相关工具。先明确智能体要做的一件事，例如“在不打断当前演示的情况下，
 检查 Rust 结构体与着色器的数据布局是否一致”。列出输入、结果、副作用和 GPU 需求，再选择执行方式。
@@ -41,7 +39,21 @@ printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"describe","params":{}}' |
 在 [RPC 后端](../lab/src/rpc/backend.rs)将 `Refusal` 映射为 RPC 错误。
 需要执行 I/O 时，通过 [`Effect`](../lab/src/viewer/effect.rs) 交给运行时处理。
 
-## 2. 实现一个查询
+## 2. 将 RPC 方法提供给 MCP
+
+以[服务器](../packages/mcp/tools/mcp.py)中的 `camera.get` 为例。它在 `METHODS` 中，对应的工具名为
+`session_camera_get`。启动时，`catalog` 调用 `describe`，仅保留当前独立会话支持的方法。
+描述和输入模式都来自运行中的实验室。要添加输入输出都是 JSON 的方法，请将其 RPC 名称加入列表，并检查工具名有无冲突。
+
+如果结果需要转换，请参考 `call` 中的 `session_read`。该工具只返回 PNG，因此 `catalog` 会去掉格式选项，
+`call` 会请求 PNG，默认最长边为 1024 像素。图像和帧信息分别放在图像块和文本块中。RPC 出错时，工具保留错误码和详情。
+
+构建发布版后运行 `python3 -m unittest tools/test_package_tools.py`。在 `test_mcp_stdio` 中检查工具的模式、
+调用结果和错误处理。设置 `RENDER_LAB_TEST_GPU=1` 可运行离屏测试。需要 GPU 时，先打开演示，确认后续调用使用同一会话。GPU 检查逐个运行。
+目前只提供列表中的方法。下文的作业、取消、命令行封装和共享调度是后续设计提案。
+
+### 独立查询提案
+
 
 以[查询功能提案](https://github.com/OppositeNor/render-lab/issues/44)中的布局查询为例。
 `query_layout` 接受必填字符串 `package`，返回实验室提供的 `wgsl` 和 `checks` 字段。
@@ -56,7 +68,7 @@ target/release/render-lab --package godot_ssr layout --json
 工具应该保留这一区别。布局不一致说明检查已经完成并发现问题。
 如果进程启动失败或输出的 JSON 无法解析，工具就没有拿到报告。
 
-按照提案，在 `tools/mcp/features/introspection.py` 中添加工具。
+未来封装命令行时可以考虑以下注册表设计。此处为伪代码。
 
 ```python
 from ..context import Context
@@ -79,7 +91,7 @@ def register(registry: ToolRegistry) -> None:
 如果要在同一模块中再加一项查询，只需增加一个带装饰器的函数。名称应能说明返回的内容。
 例如，`query_resources` 返回包的资源目录，`graph_resources` 返回展示当前帧资源的图像。
 
-## 3. 处理共享状态和输出
+## 3. 后续设计建议 · 处理共享状态和输出
 
 - **会话工具**使用适配器的 RPC 长连接。如果调用依赖特定演示，传入 `open` 返回的 `instance`，
   这样就能发现演示已被替换。两个客户端仍然可以修改同一个演示，因此相互独立的工作应使用不同会话。
@@ -96,9 +108,9 @@ def register(registry: ToolRegistry) -> None:
 - **错误处理**应保留 RPC 错误码、类别和详情，或命令行退出状态和相关的标准错误输出。
   由执行器统一处理超时。不要隐式构建实验室。
 
-## 4. 验证功能
+## 4. 提案测试 · 验证功能
 
-在 `tools/mcp/tests/` 中与同类工具一起放置测试。先用模拟执行器测试 `query_layout`，
+将测试加入 `tools/test_package_tools.py`。先用模拟执行器测试 `query_layout`，
 再与已安装的二进制文件对照。
 
 | 场景 | 预期结果 |

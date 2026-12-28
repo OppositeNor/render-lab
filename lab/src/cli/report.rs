@@ -334,6 +334,11 @@ pub(super) fn packages(json: bool) -> Result<()> {
             let url = d.url.as_ref().map(|u| format!(", {u}")).unwrap_or_default();
             println!("    dependency {}: {state}{url}", d.name);
         }
+        for key in &m.tools {
+            let state =
+                crate::packages::tools::problem(status.active().is_some()).unwrap_or("available");
+            println!("    tool {}.{key} (python3): {state}", m.name);
+        }
         for d in &m.demos {
             let narrates = d.narrates.as_ref().map(|p| format!(" (for {p})"));
             println!(

@@ -263,6 +263,17 @@ enum Command {
     /// images), and the points and arrow sets its story's arrows and labels
     /// can name; a story can also show a PNG resource by its key.
     Images,
+    /// List installed package tools and their availability.
+    Tools {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Run a package tool by package.key or by its unique key. Use -- before tool arguments.
+    Tool {
+        key: String,
+        #[arg(last = true)]
+        args: Vec<std::ffi::OsString>,
+    },
     /// List the installed packages: each one's status and what it misses,
     /// metadata, imports, optional imports, exports, dependencies, library, and demos.
     Packages {
@@ -653,6 +664,8 @@ pub fn main(app: App) -> Result<()> {
             });
         }
         // The package reports and the cook need no investigation: they list what waits or is refused when none can run.
+        Command::Tools { json } => return crate::packages::tools::list(json),
+        Command::Tool { key, args } => return crate::packages::tools::run(&key, args),
         Command::Packages { json } => return packages(json),
         Command::Resources { json } => return resources(json),
         Command::Cook => return cook(),

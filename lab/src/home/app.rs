@@ -124,6 +124,7 @@ impl HomeApp<'_> {
             (enabled(self.home), choice)
         });
         let choice = choice.or_else(|| self.home.send(HomeMsg::Open(agent?)));
+        self.home.poll_clipboard();
         if self.home.view.take_click()
             && let Some(click) = self.click.as_mut()
         {
