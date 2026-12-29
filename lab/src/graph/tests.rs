@@ -653,3 +653,61 @@ fn a_raster_pass_is_a_node_of_what_it_reads_and_writes() {
         unwritten.errors
     );
 }
+
+#[test]
+fn program_passes_use_their_configured_entry_points() {
+    use crate::investigation::{PassKind, ProgramPass, ShadingProgram};
+    static PASSES: &[ProgramPass] = &[
+        ProgramPass {
+            name: "candidates",
+            kind: PassKind::Compute {
+                entry: "candidatesCS",
+                workgroup: [8, 8, 1],
+            },
+            uses: &[],
+            instances: 1,
+        },
+        ProgramPass {
+            name: "voxelize",
+            kind: PassKind::Raster {
+                vertex: "voxelizeVS",
+                fragment: "voxelizeFS",
+                targets: &[],
+                depth: None,
+            },
+            uses: &[],
+            instances: 1,
+        },
+    ];
+    static PROGRAM: ShadingProgram = ShadingProgram {
+        images: &[],
+        buffers: &[],
+        passes: PASSES,
+        scene_uses: &[],
+        init: || Box::new(()),
+        plan: |_, _| Vec::new(),
+        warmup: 0,
+        record_history: false,
+    };
+    let base = shading(&[], &[]);
+    let s: &'static SceneShading = Box::leak(Box::new(SceneShading {
+        program: Some(&PROGRAM),
+        ..*base
+    }));
+    let node = |name: &'static str, step: Step| Node {
+        name,
+        step,
+        reads: Vec::new(),
+        writes: Vec::new(),
+        timing: name,
+        cached: false,
+    };
+    assert_eq!(
+        source_of(Some(s), &node("candidates", Step::Program(0))),
+        (s.module, vec!["candidatesCS"])
+    );
+    assert_eq!(
+        source_of(Some(s), &node("voxelize", Step::Program(1))),
+        (s.module, vec!["voxelizeVS", "voxelizeFS"])
+    );
+}

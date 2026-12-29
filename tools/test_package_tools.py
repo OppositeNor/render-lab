@@ -494,6 +494,15 @@ class McpFrameGraphTools(unittest.TestCase):
                 self.assertIn("number or a list of numbers", bad["content"][0]["text"])
                 self.assertEqual(len(calls), before)
 
+    def test_pass_source_program_entries(self) -> None:
+        env = {"RENDER_LAB_ONLY_PACKAGES": "render_lab,mcp,paper_restir,godot_voxelgi,godot_sdfgi"}
+        compute = lab("--package", "paper_restir", "pass-source", "--json", "restirCandidates", **env)
+        self.assertEqual(compute.returncode, 0, compute.stderr)
+        self.assertEqual(json.loads(compute.stdout)["entries"], ["restirCandidatesCS"])
+        raster = lab("--package", "godot_sdfgi", "pass-source", "--json", "sdfgiVoxelize", **env)
+        self.assertEqual(raster.returncode, 0, raster.stderr)
+        self.assertEqual(json.loads(raster.stdout)["entries"], ["sdfgiVoxelizeVS", "sdfgiVoxelizeFS"])
+
     @unittest.skipUnless(os.environ.get("RENDER_LAB_TEST_GPU"), "requires an offscreen GPU")
     def test_mcp_graph_inspection_gpu(self) -> None:
         requests: list[dict[str, Any]] = [

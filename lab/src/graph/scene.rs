@@ -317,8 +317,26 @@ pub fn source_of(shading: Option<&SceneShading>, node: &Node) -> (&'static str, 
         (Step::Composite, _) => (crate::shaders::SCENE, vec!["fullscreenVS", "compositeFS"]),
         (Step::Scene, _) => (crate::shaders::SCENE, vec!["sceneVS", "sceneFS"]),
         (Step::Raster(i), Some(s)) => (s.module, raster_entries(s, i)),
+        (Step::Program(i), Some(s)) => (
+            s.module,
+            s.program
+                .and_then(|program| program.passes.get(i))
+                .map(program_entries)
+                .unwrap_or_else(|| vec![entry]),
+        ),
         (_, Some(s)) => (s.module, vec![entry]),
         (_, None) => (crate::shaders::SCENE, vec![entry]),
+    }
+}
+
+/// The entry points program pass `pass` runs: its compute entry, or its vertex and fragment entries.
+fn program_entries(pass: &crate::investigation::ProgramPass) -> Vec<&'static str> {
+    use crate::investigation::PassKind;
+    match pass.kind {
+        PassKind::Compute { entry, .. } => vec![entry],
+        PassKind::Raster {
+            vertex, fragment, ..
+        } => vec![vertex, fragment],
     }
 }
 
