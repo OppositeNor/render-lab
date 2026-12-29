@@ -1,7 +1,6 @@
 """End-to-end tests against the release binary. No GPU or Python dependencies needed."""
 
 import base64
-import importlib.util
 import json
 import os
 from pathlib import Path
@@ -9,11 +8,13 @@ import struct
 import subprocess
 import sys
 import tempfile
-import types
-from typing import Any
 import unittest
-from unittest import mock
+from typing import Any
+from unittest.mock import patch
 import zlib
+
+from packages.mcp.tools import mcp as adapter
+from packages.mcp.tools import mcp_utils as utils
 
 LAB = Path(__file__).resolve().parents[1] / "target/release/render-lab"
 if os.name == "nt":
@@ -27,6 +28,72 @@ def lab(*args: str, lines: str = "", timeout: int = 90, **env: str) -> subproces
         [LAB, *args], env=settings, input=lines, capture_output=True,
         text=True, encoding="utf-8", timeout=timeout,
     )
+
+
+class McpUtilities(unittest.TestCase):
+    def test_registration(self) -> None:
+        schema = utils.parameters(["page"], page={"type": "string"})
+        tools = {}
+        utils.add_tool(tools, "snapshot", "Draw a page", schema)
+        self.assertFalse(tools["snapshot"]["inputSchema"]["additionalProperties"])
+        with self.assertRaises(ValueError):
+            utils.add_tool(tools, "snapshot", "Duplicate", {})
+
+    @patch.dict(os.environ, RENDER_LAB_BIN="render-lab")
+    def test_cli_errors(self) -> None:
+        with patch("subprocess.run", side_effect=subprocess.TimeoutExpired("render-lab", 3)):
+            with self.assertRaisesRegex(RuntimeError, "timed out after 3s"):
+                utils.cli("--list", timeout=3)
+        report = subprocess.CompletedProcess([], 1, b'{"passed":false}', b"failed")
+        with patch("subprocess.run", return_value=report):
+            result = utils.run_cli("graph", "--json", package="godot_ssr")
+            self.assertEqual(result.returncode, 1)
+            self.assertFalse(json.loads(result.stdout)["passed"])
+            with self.assertRaisesRegex(RuntimeError, "exited with 1: failed"):
+                utils.cli("--list")
+
+    @patch.dict(os.environ, RENDER_LAB_BIN=str(LAB), RENDER_LAB_ONLY_PACKAGES="render_lab,mcp,godot_ssr")
+    @unittest.skipUnless(os.environ.get("RENDER_LAB_TEST_GPU"), "requires an offscreen GPU")
+    def test_standalone_snapshot(self) -> None:
+        with tempfile.TemporaryDirectory() as root:
+            path = utils.snapshot(Path(root), "loading", "godot_ssr", width=320, height=180)
+            data = path.read_bytes()
+            self.assertEqual(int.from_bytes(data[16:20], "big"), 320)
+            self.assertEqual(int.from_bytes(data[20:24], "big"), 180)
+            block = utils.png_block(data)
+            self.assertEqual(base64.b64decode(block["data"], validate=True), data)
+            self.assertEqual(utils.png_block(block["data"]), block)
+
+    def test_snapshot_rejects_side_effects(self) -> None:
+        for page in ("select-download-install", "viewer-remote", "--help", 123):
+            with self.assertRaises(ValueError):
+                utils.snapshot(Path("."), page)
+
+    def test_snapshot_dimensions(self) -> None:
+        with tempfile.TemporaryDirectory() as root, patch.object(utils, "cli") as cli:
+            for size in (63, 8193, True, 64.5):
+                with self.assertRaises(ValueError):
+                    utils.snapshot(Path(root), "loading", width=size)
+                with self.assertRaises(ValueError):
+                    utils.snapshot(Path(root), "loading", height=size)
+            cli.assert_not_called()
+            self.assertEqual(list(Path(root).iterdir()), [])
+
+    def test_failed_snapshot_removes_only_its_own_directory(self) -> None:
+        def partial(*args: str, package: str | None = None) -> str:
+            Path(args[2]).write_bytes(b"partial")
+            raise RuntimeError("CLI failed")
+
+        with tempfile.TemporaryDirectory() as root:
+            kept = Path(root) / "previous"
+            kept.mkdir()
+            with patch.object(utils, "cli", side_effect=partial):
+                with self.assertRaisesRegex(RuntimeError, "CLI failed"):
+                    utils.snapshot(Path(root), "loading", width=64, height=8192)
+            with patch.object(utils, "cli", return_value=""):
+                with self.assertRaisesRegex(RuntimeError, "did not write"):
+                    utils.snapshot(Path(root), "loading")
+            self.assertEqual(list(Path(root).iterdir()), [kept])
 
 
 class PackageTools(unittest.TestCase):
@@ -212,26 +279,6 @@ class PackageTools(unittest.TestCase):
         self.assertEqual(json.loads(metadata["text"])["width"], 256)
 
 
-MCP = Path(__file__).resolve().parents[1] / "packages/mcp/tools/mcp.py"
-
-
-def load_mcp() -> types.ModuleType:
-    spec = importlib.util.spec_from_file_location("render_lab_mcp", MCP)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-def reply_json(result: dict[str, Any]) -> Any:
-    return json.loads(result["content"][0]["text"])
-
-
-def png_dimensions(data: bytes) -> tuple[int, int]:
-    width, height = struct.unpack(">II", data[16:24])
-    return width, height
-
-
 # In the default 1600x900 snapshot pages, GPU timing readouts vary from run to run. The DAG and
 # resources pages also pick the costliest pass to inspect, which can move the focus outline, the
 # inspector inset, the footer, and the bottom dock. These regions hold only stable page content:
@@ -242,6 +289,15 @@ STABLE_REGIONS: dict[str, tuple[tuple[int, int, int, int], ...]] = {
     "dag": ((0, 0, 1600, 140), (24, 70, 700, 725), (1372, 522, 1480, 580)),
     "graph_resources": ((0, 0, 1600, 140), (24, 70, 700, 725), (1008, 160, 1148, 296)),
 }
+
+
+def reply_json(result: dict[str, Any]) -> Any:
+    return json.loads(result["content"][0]["text"])
+
+
+def fake_png(width: int = 1600, height: int = 900) -> bytes:
+    """Just the PNG signature and IHDR fields png_size reads."""
+    return b"\x89PNG\r\n\x1a\n" + b"\x00\x00\x00\rIHDR" + struct.pack(">II", width, height)
 
 
 def decode_rgba(data: bytes) -> tuple[int, int, bytes]:
@@ -306,29 +362,8 @@ def region_pixels(width: int, pixels: bytes, box: tuple[int, int, int, int]) -> 
     return b"".join(pixels[y * stride + x0 * 4:y * stride + x1 * 4] for y in range(y0, y1))
 
 
-class FakeCli:
-    """Records the CLI command a standalone MCP tool asks for, without drawing a frame."""
-
-    def __init__(self) -> None:
-        self.calls: list[tuple[str, Any, str | None]] = []
-
-    def json(self, args: list[str], package: str | None = None, allow_error_json: bool = False) -> Any:
-        self.calls.append(("json", (args, allow_error_json), package))
-        if args == ["graph", "--json"]:
-            return {"nodes": [], "errors": ["a finding"]}
-        return {"timestamps": False, "passes": []}
-
-    def text(self, args: list[str], package: str | None = None) -> str:
-        self.calls.append(("text", args, package))
-        return "fn pass() {}\n"
-
-    def snapshot(self, package: str, page: str, name: str) -> tuple[dict[str, Any], bytes]:
-        self.calls.append(("snapshot", page, package))
-        return {"page": page, "width": 1, "height": 1, "path": "image.png"}, b"png"
-
-
-class McpStandaloneTools(unittest.TestCase):
-    def test_standalone_tools_are_generic_and_run(self) -> None:
+class McpFrameGraphTools(unittest.TestCase):
+    def test_standalone_tools_catalog_and_cli(self) -> None:
         graph = lab("--package", "godot_ssr", "graph", "--json")
         self.assertEqual(graph.returncode, 0, graph.stderr)
         expected_graph = json.loads(graph.stdout)
@@ -368,6 +403,7 @@ class McpStandaloneTools(unittest.TestCase):
         self.assertEqual(values[1]["items"], {"type": "number"})
         self.assertEqual(values[1]["minItems"], 1)
         self.assertNotIn("godot_ssr", json.dumps({name: tools[name] for name in standalone}))
+        self.assertIn("60 more frames", tools["performance"]["description"])
         self.assertEqual(reply_json(replies["graph"]["result"]), expected_graph)
         source = replies["source"]["result"]
         self.assertFalse(source["isError"])
@@ -382,71 +418,81 @@ class McpStandaloneTools(unittest.TestCase):
         self.assertTrue(replies["missing"]["result"]["isError"])
         self.assertIn("`resource` must be a non-empty string", replies["missing"]["result"]["content"][0]["text"])
 
-    def test_standalone_tool_pages_and_arguments(self) -> None:
-        mcp = load_mcp()
-        cli = FakeCli()
-        server = object.__new__(mcp.Server)
-        server.cli = cli
-        graph = server.call_standalone("frame_graph", {"package": "pkg"})
-        self.assertEqual(reply_json(graph), {"nodes": [], "errors": ["a finding"]})
-        self.assertEqual(cli.calls[-1], ("json", (["graph", "--json"], True), "pkg"))
-        source = server.call_standalone("pass_source", {"package": "pkg", "node": "pass"})
-        self.assertEqual(source["content"][0]["text"], "fn pass() {}\n")
-        self.assertEqual(cli.calls[-1], ("text", ["pass-source", "--", "pass"], "pkg"))
-        performance = server.call_standalone("performance", {"package": "pkg", "demo": "room"})
-        self.assertEqual(reply_json(performance)["passes"], [])
-        self.assertEqual(cli.calls[-1], ("json", (["performance", "--json", "--demo", "room"], False), "pkg"))
-        inspect = server.call_standalone("inspect", {
-            "package": "pkg", "node": "blur", "resource": "blurred",
-            "show": "depth", "params": {"range": [0, 1], "word": 2},
-        })
-        self.assertFalse(inspect["isError"])
-        self.assertEqual(inspect["content"][1]["type"], "image")
-        self.assertEqual(cli.calls[-1], ("snapshot", "viewer-inspect:blur.blurred/depth?range=0,1&word=2", "pkg"))
-        self.assertEqual(reply_json(inspect)["node"], "blur")
-        dag = server.call_standalone("dag", {"package": "pkg", "demo": "room", "nodes": ["a", "b"]})
-        self.assertEqual(cli.calls[-1], ("snapshot", "viewer-dag:room@a,b", "pkg"))
-        self.assertFalse(dag["isError"])
-        resources = server.call_standalone("graph_resources", {"package": "pkg"})
-        self.assertEqual(cli.calls[-1], ("snapshot", "viewer-resources", "pkg"))
-        self.assertFalse(resources["isError"])
-        bad = server.call_standalone("inspect", {
-            "package": "pkg", "node": "blur", "resource": "blurred", "params": {"range": "bad"},
-        })
-        self.assertTrue(bad["isError"])
-        self.assertEqual(reply_json(bad)["error"]["kind"], "arguments")
+    def test_standalone_reports_with_stubs(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            finding = subprocess.CompletedProcess([], 1, b'{"nodes": [], "errors": ["finding"]}', b"Error: 1 problem")
+            with patch.object(adapter.utils, "run_cli", return_value=finding) as run_cli:
+                result = adapter.standalone(root, "frame_graph", {"package": "pkg"})
+                self.assertFalse(result["isError"])
+                self.assertEqual(reply_json(result), {"nodes": [], "errors": ["finding"]})
+                self.assertEqual(run_cli.call_args.args, ("graph", "--json"))
+                self.assertEqual(run_cli.call_args.kwargs["package"], "pkg")
+            failed = subprocess.CompletedProcess([], 2, b"", b"Error: no investigation in package `bad`\n")
+            with patch.object(adapter.utils, "run_cli", return_value=failed):
+                result = adapter.standalone(root, "frame_graph", {"package": "bad"})
+                self.assertTrue(result["isError"])
+                self.assertIn("exited with 2", result["content"][0]["text"])
+                self.assertIn("no investigation in package", result["content"][0]["text"])
+            with patch.object(adapter.utils, "run_cli", return_value=subprocess.CompletedProcess([], 0, b"no json", b"")):
+                result = adapter.standalone(root, "frame_graph", {"package": "pkg"})
+                self.assertTrue(result["isError"])
+                self.assertIn("did not print JSON", result["content"][0]["text"])
+            with patch.object(adapter.utils, "cli", return_value="fn pass() {}\n") as cli:
+                result = adapter.standalone(root, "pass_source", {"package": "pkg", "node": "--help"})
+                self.assertFalse(result["isError"])
+                self.assertEqual(result["content"][0]["text"], "fn pass() {}\n")
+                self.assertEqual(cli.call_args.args, ("pass-source", "--", "--help"))
+                self.assertEqual(cli.call_args.kwargs["package"], "pkg")
+            with patch.object(adapter.utils, "cli", return_value='{"timestamps": false, "passes": []}') as cli:
+                result = adapter.standalone(root, "performance", {"package": "pkg", "demo": "room"})
+                self.assertEqual(reply_json(result)["passes"], [])
+                self.assertEqual(cli.call_args.args, ("performance", "--json", "--demo", "room"))
+                result = adapter.standalone(root, "performance", {"package": "pkg"})
+                self.assertEqual(cli.call_args.args, ("performance", "--json"))
 
-    def test_cli_reports_failures_and_timeouts(self) -> None:
-        mcp = load_mcp()
-        cli = object.__new__(mcp.Cli)
-        cli.binary = "render-lab"
-        cli.timeout = 12.0
-        finding = subprocess.CompletedProcess(["render-lab"], 1, '{"errors":["bad"]}', "Error: 1 problem")
-        with mock.patch("subprocess.run", return_value=finding):
-            self.assertEqual(cli.json(["graph", "--json"], "pkg", allow_error_json=True), {"errors": ["bad"]})
-        failed = subprocess.CompletedProcess(["render-lab"], 2, "", "Error: no frame-graph node `x`\n")
-        with mock.patch("subprocess.run", return_value=failed):
-            with self.assertRaises(mcp.ToolFailure) as caught:
-                cli.json(["pass-source", "x"], "pkg")
-        error = caught.exception.payload()["error"]
-        self.assertEqual(error["kind"], "cli-exit")
-        self.assertEqual(error["status"], 2)
-        self.assertIn("no frame-graph node", error["stderr"])
-        timeout = subprocess.TimeoutExpired(["render-lab"], 12.0, output=b"", stderr=b"still drawing")
-        with mock.patch("subprocess.run", side_effect=timeout):
-            with self.assertRaises(mcp.ToolFailure) as caught:
-                cli.run(["home"])
-        error = caught.exception.payload()["error"]
-        self.assertEqual(error["kind"], "timeout")
-        self.assertIsNone(error["status"])
-        self.assertIn("timed out", error["message"])
-        self.assertIn("still drawing", error["stderr"])
-        with tempfile.TemporaryDirectory() as output:
-            cli.output_dir = output
-            with mock.patch("subprocess.run", return_value=failed):
-                with self.assertRaises(mcp.ToolFailure):
-                    cli.snapshot("pkg", "viewer-dag", "dag")
-            self.assertEqual(list(Path(output).iterdir()), [])
+    def test_standalone_image_pages_with_stubs(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            calls: list[tuple[Path, str, str | None]] = []
+
+            def fake_snapshot(root_arg: Path, page: str, package: str | None = None) -> Path:
+                calls.append((root_arg, page, package))
+                path = root_arg / f"snapshot-{len(calls)}.png"
+                path.write_bytes(fake_png())
+                return path
+
+            with patch.object(adapter.utils, "snapshot", side_effect=fake_snapshot):
+                inspect = adapter.standalone(root, "inspect", {
+                    "package": "pkg", "node": "blur", "resource": "blurred",
+                    "show": "depth", "params": {"range": [0, 1], "word": 2},
+                })
+                self.assertFalse(inspect["isError"])
+                metadata = reply_json(inspect)
+                self.assertEqual(metadata["page"], "viewer-inspect:blur.blurred/depth?range=0,1&word=2")
+                self.assertEqual((metadata["width"], metadata["height"]), (1600, 900))
+                self.assertEqual(metadata["show"], "depth")
+                self.assertEqual(inspect["content"][1]["mimeType"], "image/png")
+                self.assertEqual(base64.b64decode(inspect["content"][1]["data"]), fake_png())
+                self.assertEqual(calls[-1], (root, metadata["page"], "pkg"))
+                query = adapter.standalone(root, "inspect", {
+                    "package": "pkg", "node": "blur", "resource": "blurred", "params": "?exposure=0",
+                })
+                self.assertEqual(reply_json(query)["page"], "viewer-inspect:blur.blurred?exposure=0")
+                dag = adapter.standalone(root, "dag", {
+                    "package": "pkg", "demo": "room", "nodes": ["a", "b"],
+                })
+                self.assertEqual(reply_json(dag)["page"], "viewer-dag:room@a,b")
+                self.assertEqual(reply_json(dag)["nodes"], ["a", "b"])
+                resources = adapter.standalone(root, "graph_resources", {"package": "pkg"})
+                self.assertEqual(reply_json(resources)["page"], "viewer-resources")
+                before = len(calls)
+                bad = adapter.standalone(root, "inspect", {
+                    "package": "pkg", "node": "blur", "resource": "blurred", "params": {"range": []},
+                })
+                self.assertTrue(bad["isError"])
+                self.assertIn("number or a list of numbers", bad["content"][0]["text"])
+                self.assertEqual(len(calls), before)
 
     @unittest.skipUnless(os.environ.get("RENDER_LAB_TEST_GPU"), "requires an offscreen GPU")
     def test_mcp_graph_inspection_gpu(self) -> None:
