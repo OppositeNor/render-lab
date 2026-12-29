@@ -90,7 +90,8 @@ claude mcp add render-lab -- /absolute/path/to/render-lab tool mcp.mcp
 - 用 `list_investigations` 或 `packages` 查看已安装的包。一个包有多项研究时使用 `包名:引擎/功能`。
 - 调用 `session_open`，传入 `package` 和可选的 `demo`，再调用 `session_values_set`、
   `session_step` 和 `session_read` 获取 PNG。可用的 RPC 方法都带有 `session_` 前缀，
-  方法名中的点换成下划线。收到回复后再关闭标准输入。关闭时，服务器会放弃排队的调用，并请求取消正在运行的作业。
+  方法名中的点换成下划线。收到回复后再关闭标准输入。要撤回排队的调用，请发送带有 `requestId` 的 `notifications/cancelled`。
+  关闭标准输入时，服务器会放弃排队的调用、中断 `session_wait`，并请求取消正在运行的作业。已经开始的绘制会持有 GPU 锁直到结束。
 - `query_layout`、`query_graph`、`query_values`、`check_scripts` 和 `snapshot` 分别运行独立命令，
   超时为 120 秒。查询和脚本检查需要 `package`。`snapshot` 可选 `package`、`width` 和 `height`（64–8192 像素），
   需要传入本地页面 `page`，如 `viewer:room`

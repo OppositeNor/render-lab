@@ -217,6 +217,88 @@ for line in sys.stdin:
                 await call
             self.assertIsNone(server.gpu.file)
 
+    async def test_cancel_queued_requests_by_id(self) -> None:
+        server = self.server
+        server.refresh = AsyncMock()
+        server.rpc.request = AsyncMock(return_value={"result": {}})
+        methods = [{"name": key, "params": {"properties": {"values": {}}}, "description": key,
+                    "available": True, "needsSession": False} for key in ("values.set", "selftest")]
+        server.tools, server.methods = mcp.catalog(methods, True)
+
+        def request(key: int | str, name: str) -> bytes:
+            args = {"values": {"scale": 1}} if name == "values_set" else {}
+            return json.dumps({"jsonrpc": "2.0", "id": key, "method": "tools/call",
+                               "params": {"name": "session_" + name, "arguments": args}}).encode()
+
+        async with server.queue:
+            calls = [asyncio.create_task(server.respond(request(key, name))) for key, name in
+                     [(7, "values_set"), ("job", "selftest"), ("7", "values_set")]]
+            await asyncio.sleep(0)
+            self.assertEqual(len(server.waiters), 3)
+            for key in (7, "job"):
+                cancel = {"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": key}}
+                self.assertIsNone(await server.respond(json.dumps(cancel).encode()))
+        first, second, kept = await asyncio.gather(*calls)
+        self.assertIsNone(first)
+        self.assertIsNone(second)
+        self.assertEqual(kept["id"], "7")
+        server.rpc.request.assert_awaited_once_with("values.set", {"values": {"scale": 1}})
+        self.assertFalse(server.requests)
+        self.assertFalse(server.cancelled)
+
+    async def test_cancel_during_package_validation(self) -> None:
+        server = self.server
+        server.refresh = AsyncMock()
+        server.tools, server.methods = mcp.catalog([], True)
+        server.lab.standalone = AsyncMock()
+        validating = asyncio.Event()
+        resume = asyncio.Event()
+
+        async def validate(package: str) -> None:
+            validating.set()
+            await resume.wait()
+
+        server.lab.validate = validate
+        request = {"jsonrpc": "2.0", "method": "tools/call", "id": 0, "params": {
+            "name": "snapshot", "arguments": {"package": "pkg", "page": "loading"}}}
+        call = asyncio.create_task(server.respond(json.dumps(request).encode()))
+        await asyncio.wait_for(validating.wait(), 1)
+        await server.respond(b'{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":0}}')
+        resume.set()
+        self.assertIsNone(await call)
+        server.lab.standalone.assert_not_awaited()
+        self.assertIsNone(server.gpu.file)
+
+    async def test_disconnect_interrupts_active_wait(self) -> None:
+        server = self.server
+        server.refresh = AsyncMock()
+        methods = [{"name": "wait", "params": {"properties": {"seconds": {}}}, "description": "wait",
+                    "available": True, "needsSession": False}]
+        server.tools, server.methods = mcp.catalog(methods, True)
+        spawn = subprocess.Popen
+
+        def sleeper(command: list[str], **kwargs: object) -> subprocess.Popen[str]:
+            return spawn([sys.executable, "-c", "import sys,time; sys.stdin.readline(); time.sleep(5)"], **kwargs)
+
+        with patch.object(subprocess, "Popen", sleeper):
+            await server.rpc.start(1)
+        child = server.rpc.client.process
+        read, write = os.pipe()
+        with os.fdopen(read, "rb") as stream, os.fdopen(write, "wb") as client, patch.object(sys, "stdin", stream):
+            client.write(b'{"jsonrpc":"2.0","id":1,"method":"tools/call","params":'
+                         b'{"name":"session_wait","arguments":{"seconds":5}}}\n')
+            client.flush()
+            run = asyncio.create_task(server.run())
+            for _ in range(100):
+                if server.rpc.waiting:
+                    break
+                await asyncio.sleep(0.01)
+            self.assertTrue(server.rpc.waiting)
+            client.close()
+            await asyncio.wait_for(run, 2)
+        self.assertIsNotNone(child.poll())
+        self.assertIsNone(server.rpc.client)
+
     async def test_disconnect_abandons_gpu_and_queue_waiters(self) -> None:
         server = self.server
         self.step_catalog()

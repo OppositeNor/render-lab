@@ -149,6 +149,12 @@ class AsyncRpc:
         self.lock = asyncio.Lock()
         self.stamp: int | None = None
         self.notify: Callable[[Object], None] | None = None
+        self.waiting = False
+
+    def interrupt_wait(self) -> None:
+        if self.waiting and self.client:
+            # The read holds the RPC lock until the private child replies or exits.
+            self.client.process.terminate()
 
     def alive(self) -> bool:
         return self.client is not None and self.client.process.poll() is None
@@ -166,7 +172,11 @@ class AsyncRpc:
             # Deliver each poll's notifications on the event loop before publishing its reply.
             notify = self.notify
             notes: list[Object] = []
-            reply = await asyncio.to_thread(client.request, method, params, notes.append if notify else None)
+            self.waiting = method == "wait"
+            try:
+                reply = await asyncio.to_thread(client.request, method, params, notes.append if notify else None)
+            finally:
+                self.waiting = False
             if notify:
                 for note in notes:
                     notify(note)
@@ -280,6 +290,8 @@ class Server:
         self.monitor: asyncio.Task[None] | None = None
         self.closing = False
         self.waiters: set[asyncio.Task[object]] = set()
+        self.requests: dict[int | str, asyncio.Task[object]] = {}
+        self.cancelled: set[asyncio.Task[object]] = set()
 
     async def refresh(self) -> None:
         stamp = self.lab.binary.stat().st_mtime_ns
@@ -392,6 +404,8 @@ class Server:
             raise RuntimeError("MCP input closed")
         current = asyncio.current_task()
         assert current is not None
+        if current in self.cancelled:
+            raise asyncio.CancelledError
         self.waiters.add(current)
         try:
             await acquire()
@@ -447,6 +461,9 @@ class Server:
                 await self.lab.validate(args["package"])
             if self.closing:
                 raise RuntimeError("MCP input closed")
+            if asyncio.current_task() in self.cancelled:
+                # Cancellation may have arrived during catalog refresh or package validation.
+                raise asyncio.CancelledError
             return {"result": await self.call(name, args, params)}
         finally:
             if gpu and not self.monitor:
@@ -498,16 +515,37 @@ class Server:
         if "method" not in request:
             return request
         method = request["method"]
+        params = request.get("params", {})
         if "id" not in request:
             if method == "notifications/initialized" and self.version:
                 self.ready = True
+            elif method == "notifications/cancelled" and isinstance(params, dict):
+                target = params.get("requestId")
+                task = self.requests.get(target) if type(target) in (int, str) else None
+                if task:
+                    # Interrupt only queue and lock waits. Active draws retain ownership until completion.
+                    self.cancelled.add(task)
+                    if task in self.waiters:
+                        task.cancel()
             return None
-        response = {"id": request["id"]}
-        params = request.get("params", {})
+        key = request["id"]
+        response = {"id": key}
+        if key in self.requests:
+            return response | utils.error(-32600, "Request ID already in use")
+        current = asyncio.current_task()
+        assert current is not None
+        self.requests[key] = current
         try:
             return response | await self.handle(method, params)
+        except asyncio.CancelledError:
+            if current not in self.cancelled:
+                raise
+            return None
         except (RuntimeError, OSError, ValueError, RecursionError) as exc:
             return response | utils.error(-32603, str(exc))
+        finally:
+            del self.requests[key]
+            self.cancelled.discard(current)
 
     async def send(self, line: bytes) -> None:
         response = await self.respond(line)
@@ -526,6 +564,7 @@ class Server:
                 request.add_done_callback(pending.discard)
         finally:
             self.closing = True
+            self.rpc.interrupt_wait()
             for waiter in self.waiters:
                 waiter.cancel()
             if pending:

@@ -123,7 +123,9 @@ any running job ends. Open the demonstration again.
 - Call `session_open` with `package` and optionally `demo`, then `session_values_set`,
   `session_step` and `session_read` for a PNG. Available RPC methods become `session_*`
   tools with dots replaced by underscores. Keep stdin open until the replies arrive.
-  Closing it abandons queued calls and requests cancellation of a running job.
+  To withdraw a queued call, send `notifications/cancelled` with its `requestId`.
+  Closing stdin abandons queued calls, interrupts `session_wait` and requests cancellation
+  of a running job. A draw already in progress keeps the GPU lock until it finishes.
 - `query_layout`, `query_graph`, `query_values`, `check_scripts` and `snapshot` run separate
   commands with a 120-second timeout. The queries and script check require `package`.
   For `snapshot`, pass a local `page` such as `viewer:room` or `viewer-graph`. The package,
