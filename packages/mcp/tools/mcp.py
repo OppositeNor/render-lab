@@ -11,6 +11,8 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+import threading
+from functools import partial
 from typing import Any, Awaitable, BinaryIO, Callable
 from uuid import uuid4
 
@@ -125,7 +127,14 @@ class Lab:
         if name == "packages":
             return content(await self.cli("packages", "--json"))
         if name == "snapshot":
-            png = await asyncio.to_thread(utils.snapshot, self.output, **args, env=self.env)
+            render = partial(utils.snapshot, self.output, **args, env=self.env)
+            worker = asyncio.get_running_loop().run_in_executor(None, render)
+            try:
+                png = await asyncio.shield(worker)
+            except asyncio.CancelledError:
+                # Cancelling the request cannot stop subprocess.run. Keep the GPU until it reaps the child.
+                await worker
+                raise
             return image({"path": str(png)}, png.read_bytes())
         _, *command = QUERIES[name]
         return content(await self.cli(*command, package=args["package"], text=name == "check_scripts"))
@@ -154,14 +163,14 @@ class AsyncRpc:
         async with self.lock:
             if client is None or client is not self.client:
                 raise RuntimeError("Render Lab RPC is not running")
-            loop = asyncio.get_running_loop()
+            # Deliver each poll's notifications on the event loop before publishing its reply.
             notify = self.notify
-
-            def forward(note: Object) -> None:
-                if notify:
-                    loop.call_soon_threadsafe(notify, note)
-
-            return await asyncio.to_thread(client.request, method, params, forward)
+            notes: list[Object] = []
+            reply = await asyncio.to_thread(client.request, method, params, notes.append if notify else None)
+            if notify:
+                for note in notes:
+                    notify(note)
+            return reply
 
     async def close(self) -> None:
         async with self.lock:
@@ -234,6 +243,24 @@ class Job:
             if self.task_id:
                 progress["_meta"] = {RELATED: {"taskId": self.task_id}}
             emit({"method": "notifications/progress", "params": progress})
+
+
+def read_input(stream: BinaryIO, loop: asyncio.AbstractEventLoop, lines: asyncio.Queue[bytes]) -> None:
+    """Read a private copy of stdin so shutdown never waits for a blocked executor thread."""
+    with stream:
+        while not loop.is_closed():
+            try:
+                line = stream.readline()
+            except OSError:
+                # A disconnected pipe ends the session just like EOF.
+                line = b""
+            try:
+                loop.call_soon_threadsafe(lines.put_nowait, line)
+            except RuntimeError:
+                # The event loop closed while the client still held the pipe open.
+                return
+            if not line:
+                return
 
 
 class Server:
@@ -448,15 +475,16 @@ class Server:
             return utils.error(-32601, "Unknown method")
         if not isinstance(params.get("_meta", {}), dict):
             return utils.error(-32602, "Expected a metadata object")
-        name = params.get("name")
-        if method == "tools/call" and "task" not in params:
-            # A queued draw must never keep the caller from stopping the job ahead of it.
+        status = (method == "tools/call" and params.get("name") == "status"
+                  and "task" not in params and params.get("arguments", {}) == {})
+        try:
             busy = self.queue.locked() or (self.monitor and not self.monitor.done())
             stopped = self.rpc.stamp is not None and not self.rpc.alive()
-            if name == "status" and params.get("arguments", {}) == {} and (busy or stopped):
-                return {"result": self.status()}
-        try:
-            reply = await self.execute(method, params)
+            if status and (busy or stopped):
+                # Keep status responsive while a draw holds the queue.
+                reply = {"result": self.status()}
+            else:
+                reply = await self.execute(method, params)
             if self.version == "2024-11-05":
                 reply.get("result", {}).pop("structuredContent", None)
             return reply
@@ -488,11 +516,15 @@ class Server:
 
     async def run(self) -> None:
         pending: set[asyncio.Task[None]] = set()
+        lines: asyncio.Queue[bytes] = asyncio.Queue()
+        stream = os.fdopen(os.dup(sys.stdin.fileno()), "rb")
+        threading.Thread(target=read_input, args=(stream, asyncio.get_running_loop(), lines), daemon=True).start()
         try:
-            while line := await asyncio.to_thread(sys.stdin.buffer.readline):
+            while line := await lines.get():
                 request = asyncio.create_task(self.send(line))
                 pending.add(request)
                 request.add_done_callback(pending.discard)
+        finally:
             self.closing = True
             for waiter in self.waiters:
                 waiter.cancel()
@@ -500,7 +532,6 @@ class Server:
                 await asyncio.wait(pending)
             if self.monitor:
                 await self.monitor
-        finally:
             await self.rpc.close()
 
 

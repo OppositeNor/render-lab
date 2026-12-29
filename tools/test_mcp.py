@@ -35,6 +35,8 @@ class Adapter(unittest.IsolatedAsyncioTestCase):
             await self.lab.cli("-c", "print('bad')")
         with self.assertRaisesRegex(RuntimeError, "exited with 3: detail"):
             await self.lab.cli("-c", "import sys; print('detail', file=sys.stderr); sys.exit(3)")
+        with self.assertRaisesRegex(RuntimeError, "diagnostic: incomplete"):
+            await self.lab.cli("-c", "import sys; print('{}'); print('incomplete', file=sys.stderr)")
         self.lab.timeout = 0.1
         with self.assertRaisesRegex(RuntimeError, "timed out"):
             await self.lab.cli("-c", "import time; time.sleep(20)")
@@ -167,6 +169,54 @@ for line in sys.stdin:
         self.server.tools, self.server.methods = mcp.catalog(methods, True)
         self.server.draws = {"step"}
 
+    async def test_shutdown_with_input_still_open(self) -> None:
+        read, write = os.pipe()
+        with os.fdopen(read, "rb") as stream, os.fdopen(write, "wb") as client, patch.object(sys, "stdin", stream):
+            run = asyncio.create_task(self.server.run())
+            await asyncio.sleep(0)
+            run.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await asyncio.wait_for(run, 1)
+            self.assertFalse(client.closed)
+
+    async def test_legacy_status_shortcuts(self) -> None:
+        server = self.server
+        server.version = "2024-11-05"
+        async with server.queue:
+            busy = await asyncio.wait_for(server.handle("tools/call", {"name": "status"}), 1)
+        server.rpc.stamp = 123
+        stopped = await server.handle("tools/call", {"name": "status"})
+        for reply in (busy, stopped):
+            self.assertNotIn("structuredContent", reply["result"])
+            self.assertIn("rpcAlive", reply["result"]["content"][0]["text"])
+
+    async def test_cancelled_snapshot_keeps_lock_until_worker_exits(self) -> None:
+        server = self.server
+        server.tools, server.methods = mcp.catalog([], True)
+        server.refresh = AsyncMock()
+        started = asyncio.Event()
+        finish = threading.Event()
+        loop = asyncio.get_running_loop()
+
+        def render(*args: object, **kwargs: object) -> Path:
+            loop.call_soon_threadsafe(started.set)
+            finish.wait(3)
+            return self.binary
+
+        with patch.object(mcp.utils, "snapshot", render):
+            call = asyncio.create_task(server.handle("tools/call", {"name": "snapshot", "arguments": {"page": "trial"}}))
+            await asyncio.wait_for(started.wait(), 1)
+            call.cancel()
+            try:
+                await asyncio.sleep(0)
+                self.assertFalse(call.done())
+                self.assertIsNotNone(server.gpu.file)
+            finally:
+                finish.set()
+            with self.assertRaises(asyncio.CancelledError):
+                await call
+            self.assertIsNone(server.gpu.file)
+
     async def test_disconnect_abandons_gpu_and_queue_waiters(self) -> None:
         server = self.server
         self.step_catalog()
@@ -177,25 +227,17 @@ for line in sys.stdin:
         self.addCleanup(other.release)
         line = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
                            "params": {"name": "session_step"}}).encode()
-        eof = threading.Event()
-        self.addCleanup(eof.set)
-        lines = iter([line, line.replace(b'"id": 1', b'"id": 2')])
-
-        def readline() -> bytes:
-            if data := next(lines, None):
-                return data
-            eof.wait(3)
-            return b""
-
-        with patch.object(sys, "stdin") as stream:
-            stream.buffer.readline.side_effect = readline
+        read, write = os.pipe()
+        with os.fdopen(read, "rb") as stream, os.fdopen(write, "wb") as client, patch.object(sys, "stdin", stream):
+            client.write(line + b"\n" + line.replace(b'"id": 1', b'"id": 2') + b"\n")
+            client.flush()
             run = asyncio.create_task(server.run())
             for _ in range(100):
                 if len(server.waiters) == 2:
                     break
                 await asyncio.sleep(0.01)
             self.assertEqual(len(server.waiters), 2)
-            eof.set()
+            client.close()
             await asyncio.wait_for(run, 1)
         self.assertFalse(server.queue.locked())
         self.assertFalse(server.waiters)

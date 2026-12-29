@@ -113,6 +113,16 @@ def cli(*args: str, package: str | None = None, timeout: float = 120,
     if child.returncode:
         detail = child.stderr[-4096:].decode("utf-8", "replace").strip()
         raise RuntimeError(f"Render Lab exited with {child.returncode}: {detail}")
+    # Cooking packages and writing a snapshot both report successful output on stderr.
+    snapshot = args[2] if args[:2] == ("home", "--snapshot") and len(args) > 2 else None
+    diagnostics = []
+    for line in child.stderr.decode("utf-8", "replace").splitlines():
+        if line.startswith("packages: built ") or (snapshot and f": {snapshot} " in line):
+            continue
+        if line.strip():
+            diagnostics.append(line)
+    if diagnostics:
+        raise RuntimeError("Render Lab diagnostic: " + "\n".join(diagnostics)[-4096:])
     return child.stdout.decode("utf-8")
 
 

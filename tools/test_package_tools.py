@@ -88,6 +88,16 @@ class McpUtilities(unittest.TestCase):
             with self.assertRaises(ValueError):
                 utils.snapshot(Path("."), page)
 
+    def test_local_pages(self) -> None:
+        def render(*args: str, **kwargs: object) -> str:
+            Path(args[2]).touch()
+            return ""
+
+        with tempfile.TemporaryDirectory() as root, patch.object(utils, "cli", side_effect=render) as cli:
+            for page in ("config", "title-card", "trial", "select-download"):
+                utils.snapshot(Path(root), page)
+                self.assertEqual(cli.call_args.args[3:], ("--page", page))
+
     def test_snapshot_dimensions(self) -> None:
         with tempfile.TemporaryDirectory() as root, patch.object(utils, "cli") as cli:
             for size in (63, 8193, True, 64.5):
