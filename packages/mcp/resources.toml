@@ -9,3 +9,9 @@ id = "text/zh-cn"
 kind = "file"
 source = "text/zh-CN.ftl"
 license = "MIT"
+
+[[resource]]
+id = "tools/mcp-utils"
+kind = "file"
+source = "tools/mcp_utils.py"
+license = "MIT"

@@ -45,13 +45,14 @@ printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"describe","params":{}}' |
 `session_camera_get`。启动时，`catalog` 调用 `describe`，仅保留当前独立会话支持的方法。
 描述和输入模式都来自运行中的实验室。要添加输入输出都是 JSON 的方法，请将其 RPC 名称加入列表，并检查工具名有无冲突。
 
-如果结果需要转换，请参考 `call` 中的 `session_read`。该工具只返回 PNG，因此 `catalog` 会去掉格式选项，
+如果结果需要转换，请参考 `call` 中的 `session_read`。该工具只返回 PNG，因此 `utils.add_session_tool` 会去掉格式选项，
 `call` 会请求 PNG，默认最长边为 1024 像素。图像和帧信息分别放在图像块和文本块中。RPC 出错时，工具保留错误码和详情。
 
 构建发布版后运行 `python3 -m unittest tools/test_package_tools.py`。在 `test_mcp_stdio` 中检查工具的模式、
 调用结果和错误处理。设置 `RENDER_LAB_TEST_GPU=1` 可运行离屏测试。需要 GPU 时，先打开演示，确认后续调用使用同一会话。GPU 检查逐个运行。
-目前只提供列表中的方法。独立图像工具见 `image_tools` 和 `image_call`。命令行调用和会话请求依次执行，
-每次调用的 PNG 保留到服务器退出。下文的作业、取消、通用查询封装和共享调度是后续设计提案。
+目前只提供列表中的方法。独立图像工具见 `add_image_tools` 和 `image_call`。请用[共享函数](../packages/mcp/tools/mcp_utils.py)
+注册工具、执行命令、绘制快照并返回 PNG 图像块。命令行调用和会话请求依次执行，
+成功绘制的 PNG 保留到服务器退出。下文的作业、取消、通用查询封装和共享调度是后续设计提案。
 
 ### 独立查询提案
 

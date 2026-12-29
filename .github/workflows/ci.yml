@@ -292,8 +292,7 @@ jobs:
         run: cargo build --release --locked
       # The viewer's pages show SSR (its frames do not vary); VoxelGI's bounds demonstration shows its measured bake
       # time. SDFGI's stills no longer vary between runs (issue #4); the offscreen job checks its room still after a different one.
-      # On Packages the MCP setup preview prints the executable path. Only the suffix starting at the
-      # checkout directory differs between /base/target/release/render-lab and /render-lab/target/release/render-lab.
+      # The Packages setup prompt shows the executable path. Only its suffix differs between the two checkout folders.
       - name: Compare
         run: |
           python3 tools/frame_identity.py --base ../base/target/release/render-lab \

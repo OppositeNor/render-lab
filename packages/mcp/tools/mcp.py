@@ -1,115 +1,60 @@
 """A stdio MCP server for one private Render Lab RPC session."""
 
-import base64
+import importlib.util
 from io import BytesIO
-import json
 import os
 from pathlib import Path
-import subprocess
+import shutil
 import sys
 import tempfile
-from typing import Any
 
-Object = dict[str, Any]
-# 2025-03-26 requires receiving JSON-RPC batches; this loop handles single messages.
-VERSIONS = ("2025-11-25", "2025-06-18", "2024-11-05")
+# The isolated Python launcher omits the script directory from the import path.
+spec = importlib.util.spec_from_file_location("mcp_utils", Path(__file__).with_name("mcp_utils.py"))
+assert spec and spec.loader
+utils = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(utils)
+
+Object = utils.Object
+Rpc = utils.Rpc
 METHODS = {"session_" + key.replace(".", "_"): key for key in (
     "investigations", "packages", "open", "step", "read", "images.list",
     "values.list", "values.set", "camera.get", "camera.set", "graph", "perf",
 )}
 
 
-def encode(value: object) -> str:
-    return json.dumps(value, allow_nan=False, separators=(",", ":"))
-
-
-class Rpc:
-    def __init__(self) -> None:
-        self.process = subprocess.Popen(
-            [os.environ["RENDER_LAB_BIN"], "rpc"],
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8",
-        )
-        self.sequence = 0
-
-    def request(self, method: str, params: Object) -> Object:
-        self.sequence += 1
-        message = {"jsonrpc": "2.0", "id": self.sequence, "method": method, "params": params}
-        assert self.process.stdin and self.process.stdout
-        print(encode(message), file=self.process.stdin, flush=True)
-        for line in self.process.stdout:
-            reply = json.loads(line)
-            if "id" not in reply:
-                continue
-            if reply["id"] != self.sequence:
-                raise RuntimeError("Unexpected Render Lab RPC response ID")
-            return reply
-        raise RuntimeError("Render Lab RPC stopped. Restart the MCP server.")
-
-    def close(self) -> None:
-        try:
-            self.process.communicate(timeout=3)
-        except subprocess.TimeoutExpired:
-            self.process.kill()
-            self.process.communicate()
-
-
 def catalog(rpc: Rpc) -> dict[str, Object]:
     reply = rpc.request("describe", {})
     if "error" in reply:
-        raise RuntimeError(encode(reply["error"]))
+        raise RuntimeError(utils.encode(reply["error"]))
     tools = {}
     available = {m["name"]: m for m in reply["result"]["methods"] if m["available"]}
     for name, key in METHODS.items():
         if key not in available:
             continue
-        method = available[key]
-        schema = method["params"]
-        description = method["description"]
-        if method["needsSession"]:
-            description += " Call session_open first."
-        if key == "read":
-            schema["properties"].pop("format")
-            description = "Return a PNG image of the requested target. Call session_open first."
-        tools[name] = {"name": name, "description": description, "inputSchema": schema}
+        utils.add_session_tool(tools, name, available[key])
+    add_image_tools(tools)
     return tools
-
-
-def content(value: object, failed: bool = False) -> Object:
-    return {"content": [{"type": "text", "text": encode(value)}], "isError": failed}
 
 
 def call(rpc: Rpc, method: str, args: Object) -> Object:
     if method == "read":
         if "format" in args:
-            return content("session_read always returns PNG", True)
+            return utils.content("session_read always returns PNG", True)
         args = {"maxSide": 1024, **args, "format": "png"}
     reply = rpc.request(method, args)
     if "error" in reply:
-        return content(reply["error"], True)
+        return utils.content(reply["error"], True)
     result = reply["result"]
     if method == "read":
         data = result.pop("data")
-        response = content(result)
-        response["content"].append({"type": "image", "mimeType": "image/png", "data": data})
+        response = utils.content(result)
+        response["content"].append(utils.png_block(data))
         return response
-    return content(result)
-
-
-def cli(*args: str) -> str:
-    try:
-        result = subprocess.run(
-            [os.environ["RENDER_LAB_BIN"], *args], stdin=subprocess.DEVNULL,
-            capture_output=True, encoding="utf-8", errors="replace", timeout=180,
-        )
-    except subprocess.TimeoutExpired as exc:
-        raise RuntimeError("Render Lab timed out after 180 seconds") from exc
-    if result.returncode:
-        raise RuntimeError(f"Render Lab exited with {result.returncode}: {result.stderr.strip()}")
-    return result.stdout
+    return utils.content(result)
 
 
 def page_help() -> str:
-    lines = iter(cli("home", "--help").splitlines())
+    lines = iter(utils.cli("home", "--help").splitlines())
     for line in lines:
         if line.strip().startswith("--page "):
             # Keep the feature pages that the binary appends to the option's long help.
@@ -122,37 +67,30 @@ def page_help() -> str:
     raise RuntimeError("Missing --page in Render Lab home --help")
 
 
-def parameters(required: list[str], **properties: Object) -> Object:
-    return {"type": "object", "properties": properties, "required": required, "additionalProperties": False}
-
-
-def image_tools() -> dict[str, Object]:
+def add_image_tools(tools: dict[str, Object]) -> None:
     string = {"type": "string", "minLength": 1}
-    dimension = {"type": "integer", "minimum": 1, "maximum": 8192}
+    dimension = {"type": "integer", "minimum": 64, "maximum": 8192}
     preview = {"type": "integer", "minimum": 1,
                "description": "Limit the longest returned side in pixels. Originals stay full size."}
-    snapshot = parameters(["page"], page=string, package=string, width=dimension, height=dimension)
-    source = {"oneOf": [snapshot, {**string, "description": "Local PNG path"}]}
+    page = dict(page=string, package=string, width=dimension, height=dimension)
+    source = {"oneOf": [utils.parameters(["page"], **page), {**string, "description": "Local PNG path"}]}
     frames = {"type": "array", "minItems": 1, "items": {"type": "integer", "minimum": 0}}
-    tools = {}
+    size = {**string, "description": "WIDTHxHEIGHT or a render preset such as 720p"}
 
-    def add(name: str, description: str, schema: Object) -> None:
-        schema["properties"]["max_side"] = preview
-        tools[name] = {"name": name, "description": description, "inputSchema": schema}
-
-    add("snapshot", "Render an offscreen PNG. " + page_help(),
-        parameters(["page"], **snapshot["properties"]))
-    add("demo", "Render viewer:<demo> for an installed investigation.",
-        parameters(["package", "demo"], package=string, demo=string))
-    add("timeline_frames", "Render zero-based frames from a local timeline JSON in request order.",
-        parameters(["package", "timeline", "frames"], package=string, timeline=string, frames=frames,
-                   size={**string, "description": "WIDTHxHEIGHT or a render preset such as 720p"}))
-    add("compare", "Return A, B and their absolute pixel difference. Compare full-size RGBA pixels "
-        "from snapshot arguments or local PNG paths of equal dimensions.", parameters(["a", "b"], a=source, b=source))
-    return tools
+    utils.add_tool(tools, "snapshot", "Render an offscreen PNG. MCP excludes viewer-remote and "
+                   "select-download-install from the CLI pages. " + page_help(),
+                   utils.parameters(["page"], **page, max_side=preview))
+    utils.add_tool(tools, "demo", "Render viewer:<demo> for an installed investigation.",
+                   utils.parameters(["package", "demo"], package=string, demo=string, max_side=preview))
+    utils.add_tool(tools, "timeline_frames", "Render zero-based frames from a local timeline JSON in request order.",
+                   utils.parameters(["package", "timeline", "frames"], package=string, timeline=string,
+                                    frames=frames, size=size, max_side=preview))
+    utils.add_tool(tools, "compare", "Return A, B and their absolute pixel difference. Compare full-size RGBA "
+                   "pixels from snapshot arguments or local PNG paths of equal dimensions.",
+                   utils.parameters(["a", "b"], a=source, b=source, max_side=preview))
 
 
-def validate(value: Any, schema: Object, key: str) -> None:
+def validate(value: object, schema: Object, key: str) -> None:
     if "oneOf" in schema:
         # Comparison inputs are either a path or the same arguments as a snapshot.
         snapshot, path = schema["oneOf"]
@@ -176,24 +114,13 @@ def validate(value: Any, schema: Object, key: str) -> None:
         raise ValueError(f"Expected a nonempty {kind} for {key}")
 
 
-def draw_page(args: Object, path: Path) -> Path:
-    if args["page"] == "select-download-install":
-        raise ValueError("Snapshots cannot install packages")
-    command = ["--package", args["package"]] if "package" in args else []
-    command += ["home", "--snapshot", str(path), "--page", args["page"]]
-    for key in ("width", "height"):
-        if key in args:
-            command.extend(["--" + key, str(args[key])])
-    cli(*command)
-    return path
-
-
 def draw_frames(args: Object, directory: Path) -> list[Path]:
     frames = args["frames"]
-    command = ["--package", args["package"], "render", "--timeline", args["timeline"]]
+    command = ["render", "--timeline", args["timeline"]]
     if "size" in args:
         command.extend(["--resolution", args["size"]])
-    cli(*command, "--snapshot", ",".join(map(str, frames)), "--snapshot-dir", str(directory))
+    utils.cli(*command, "--snapshot", ",".join(map(str, frames)), "--snapshot-dir", str(directory),
+              package=args["package"], timeout=180)
     paths = [directory / f"frame-{frame:06d}.png" for frame in frames]
     for frame, path in zip(frames, paths):
         if not path.is_file():
@@ -208,8 +135,7 @@ def compare(args: Object, directory: Path, metadata: Object) -> list[Path]:
     paths = []
     for key in ("a", "b"):
         source = args[key]
-        path = directory / f"{key}.png"
-        original = draw_page(source, path) if isinstance(source, dict) else Path(source)
+        original = utils.snapshot(directory, **source) if isinstance(source, dict) else Path(source)
         if not original.is_file():
             raise ValueError(f"Expected a PNG file at {original}")
         try:
@@ -218,9 +144,10 @@ def compare(args: Object, directory: Path, metadata: Object) -> list[Path]:
         except (Image.DecompressionBombError, IndexError, OSError, SyntaxError, ValueError) as exc:
             raise ValueError(f"Cannot decode {original}: {exc}") from exc
         if isinstance(source, str):
-            pixels.save(path)
+            original = directory / f"{key}.png"
+            pixels.save(original)
         images.append(pixels)
-        paths.append(path)
+        paths.append(original)
     if images[0].size != images[1].size:
         raise ValueError(f"Image sizes differ: {images[0].size} and {images[1].size}")
     red, green, blue, alpha = ImageChops.difference(*images).split()
@@ -233,55 +160,54 @@ def compare(args: Object, directory: Path, metadata: Object) -> list[Path]:
     return [*paths, diff]
 
 
-def png_block(path: Path, limit: int | None) -> Object:
+def preview_png(path: Path, limit: int | None) -> bytes:
     if limit is None:
-        data = path.read_bytes()
-    else:
-        from PIL import Image
+        return path.read_bytes()
+    from PIL import Image
 
-        with Image.open(path) as image:
-            image.thumbnail((limit, limit))
-            buffer = BytesIO()
-            image.save(buffer, format="PNG")
-            data = buffer.getvalue()
-    return {"type": "image", "mimeType": "image/png", "data": base64.b64encode(data).decode("ascii")}
+    with Image.open(path) as image:
+        image.thumbnail((limit, limit))
+        buffer = BytesIO()
+        image.save(buffer, format="PNG")
+        return buffer.getvalue()
 
 
-def image_call(tool: Object, args: Object, root: str) -> Object:
+def image_call(tool: Object, args: Object, root: Path) -> Object:
     name = tool["name"]
+    directory = None
     try:
         validate(args, tool["inputSchema"], name)
-        directory = Path(tempfile.mkdtemp(dir=root))
         metadata: Object = {}
-        if name == "compare":
-            paths = compare(args, directory, metadata)
-        elif name == "timeline_frames":
-            paths = draw_frames(args, directory)
-            metadata["frames"] = args["frames"]
+        if name in ("snapshot", "demo"):
+            page = "viewer:" + args["demo"] if name == "demo" else args["page"]
+            path = utils.snapshot(root, page, args.get("package"), width=args.get("width"), height=args.get("height"))
+            directory = path.parent
+            paths = [path]
         else:
-            if name == "demo":
-                args = {**args, "page": "viewer:" + args["demo"]}
-            paths = [draw_page(args, directory / "snapshot.png")]
+            directory = Path(tempfile.mkdtemp(dir=root))
+            if name == "compare":
+                paths = compare(args, directory, metadata)
+            else:
+                paths = draw_frames(args, directory)
+                metadata["frames"] = args["frames"]
         metadata["originals"] = [str(path) for path in paths]
-        response = content(metadata)
-        response["content"].extend(png_block(path, args.get("max_side")) for path in paths)
+        response = utils.content(metadata)
+        response["content"].extend(utils.png_block(preview_png(path, args.get("max_side"))) for path in paths)
         return response
     except ImportError:
-        return content("compare and max_side require Pillow in the Render Lab Python environment", True)
+        message = "compare and max_side require Pillow in the Render Lab Python environment"
     except (RuntimeError, OSError, ValueError) as exc:
-        return content(str(exc), True)
-
-
-def error(code: int, message: str) -> Object:
-    return {"error": {"code": code, "message": message}}
+        message = str(exc)
+    if directory is not None:
+        shutil.rmtree(directory, ignore_errors=True)
+    return utils.content(message, True)
 
 
 class Server:
-    def __init__(self, rpc: Rpc, root: str) -> None:
+    def __init__(self, rpc: Rpc, root: Path) -> None:
         self.root = root
         self.rpc = rpc
         self.tools = catalog(rpc)
-        self.tools.update(image_tools())
         self.initialized = False
         self.ready = False
 
@@ -291,64 +217,54 @@ class Server:
         if method == "initialize" and not self.initialized:
             version = params.get("protocolVersion")
             if not isinstance(version, str):
-                return error(-32602, "Expected protocolVersion")
+                return utils.error(-32602, "Expected protocolVersion")
             self.initialized = True
             return {"result": {
-                "protocolVersion": version if version in VERSIONS else VERSIONS[0],
+                "protocolVersion": utils.negotiate(version),
                 "capabilities": {"tools": {}},
                 "serverInfo": {"name": "render-lab", "version": os.environ["RENDER_LAB_VERSION"]},
             }}
         if not self.ready:
-            return error(-32600, "Complete initialization first")
+            return utils.error(-32600, "Complete initialization first")
         if method == "tools/list":
             return {"result": {"tools": list(self.tools.values())}}
         if method != "tools/call":
-            return error(-32601, "Unknown method")
+            return utils.error(-32601, "Unknown method")
         name, args = params.get("name"), params.get("arguments", {})
         if not isinstance(name, str) or name not in self.tools or not isinstance(args, dict):
-            return error(-32602, "Expected a listed tool name and an arguments object")
+            return utils.error(-32602, "Expected a listed tool name and an arguments object")
         if name in METHODS:
             return {"result": call(self.rpc, METHODS[name], args)}
         return {"result": image_call(self.tools[name], args, self.root)}
 
     def respond(self, line: bytes) -> Object | None:
-        response = {"jsonrpc": "2.0", "id": None}
-        try:
-            request = json.loads(line.decode("utf-8"))
-        except (ValueError, RecursionError):
-            return response | error(-32700, "Invalid JSON")
-        if not isinstance(request, dict) or request.get("jsonrpc") != "2.0":
-            return response | error(-32600, "Invalid request")
-        method = request.get("method")
-        if not isinstance(method, str):
-            return response | error(-32600, "Expected a method")
+        request = utils.parse(line)
+        if "method" not in request:
+            return request
+        method = request["method"]
         if "id" not in request:
             if method == "notifications/initialized" and self.initialized:
                 self.ready = True
             return None
-        if type(request["id"]) not in (int, str):
-            return response | error(-32600, "Expected an integer or string ID")
-        response["id"] = request["id"]
+        response = {"jsonrpc": "2.0", "id": request["id"]}
         params = request.get("params", {})
-        if not isinstance(params, dict):
-            return response | error(-32602, "Expected an object")
         try:
             return response | self.handle(method, params)
         except (RuntimeError, OSError, ValueError) as exc:
-            return response | error(-32603, str(exc))
+            return response | utils.error(-32603, str(exc))
 
 
 def main() -> None:
-    rpc = Rpc()
-    try:
-        with tempfile.TemporaryDirectory(prefix="render-lab-") as root:
-            server = Server(rpc, root)
+    with tempfile.TemporaryDirectory(prefix="render-lab-") as root:
+        rpc = Rpc()
+        try:
+            server = Server(rpc, Path(root))
             for line in sys.stdin.buffer:
                 response = server.respond(line)
                 if response is not None:
-                    print(encode(response), flush=True)
-    finally:
-        rpc.close()
+                    print(utils.encode(response), flush=True)
+        finally:
+            rpc.close()
 
 
 if __name__ == "__main__":

@@ -10,8 +10,10 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 import zlib
-from typing import Any
+
+from packages.mcp.tools import mcp_utils as utils
 
 LAB = Path(__file__).resolve().parents[1] / "target/release/render-lab"
 if os.name == "nt":
@@ -25,6 +27,72 @@ def lab(*args: str, lines: str = "", **env: str) -> subprocess.CompletedProcess[
         [LAB, *args], env=settings, input=lines, capture_output=True,
         text=True, encoding="utf-8", timeout=90,
     )
+
+
+class McpUtilities(unittest.TestCase):
+    def test_registration(self) -> None:
+        schema = utils.parameters(["page"], page={"type": "string"})
+        tools = {}
+        utils.add_tool(tools, "snapshot", "Draw a page", schema)
+        self.assertFalse(tools["snapshot"]["inputSchema"]["additionalProperties"])
+        with self.assertRaises(ValueError):
+            utils.add_tool(tools, "snapshot", "Duplicate", {})
+
+    @patch.dict(os.environ, RENDER_LAB_BIN="render-lab")
+    def test_cli_errors(self) -> None:
+        with patch("subprocess.run", side_effect=subprocess.TimeoutExpired("render-lab", 3)):
+            with self.assertRaisesRegex(RuntimeError, "timed out after 3s"):
+                utils.cli("--list", timeout=3)
+        report = subprocess.CompletedProcess([], 1, b'{"passed":false}', b"failed")
+        with patch("subprocess.run", return_value=report):
+            result = utils.run_cli("graph", "--json", package="godot_ssr")
+            self.assertEqual(result.returncode, 1)
+            self.assertFalse(json.loads(result.stdout)["passed"])
+            with self.assertRaisesRegex(RuntimeError, "exited with 1: failed"):
+                utils.cli("--list")
+
+    @patch.dict(os.environ, RENDER_LAB_BIN=str(LAB), RENDER_LAB_ONLY_PACKAGES="render_lab,mcp,godot_ssr")
+    @unittest.skipUnless(os.environ.get("RENDER_LAB_TEST_GPU"), "requires an offscreen GPU")
+    def test_standalone_snapshot(self) -> None:
+        with tempfile.TemporaryDirectory() as root:
+            path = utils.snapshot(Path(root), "loading", "godot_ssr", width=320, height=180)
+            data = path.read_bytes()
+            self.assertEqual(int.from_bytes(data[16:20], "big"), 320)
+            self.assertEqual(int.from_bytes(data[20:24], "big"), 180)
+            block = utils.png_block(data)
+            self.assertEqual(base64.b64decode(block["data"], validate=True), data)
+            self.assertEqual(utils.png_block(block["data"]), block)
+
+    def test_snapshot_rejects_side_effects(self) -> None:
+        for page in ("select-download-install", "viewer-remote", "--help", 123):
+            with self.assertRaises(ValueError):
+                utils.snapshot(Path("."), page)
+
+    def test_snapshot_dimensions(self) -> None:
+        with tempfile.TemporaryDirectory() as root, patch.object(utils, "cli") as cli:
+            for size in (63, 8193, True, 64.5):
+                with self.assertRaises(ValueError):
+                    utils.snapshot(Path(root), "loading", width=size)
+                with self.assertRaises(ValueError):
+                    utils.snapshot(Path(root), "loading", height=size)
+            cli.assert_not_called()
+            self.assertEqual(list(Path(root).iterdir()), [])
+
+    def test_failed_snapshot_removes_only_its_own_directory(self) -> None:
+        def partial(*args: str, package: str | None = None) -> str:
+            Path(args[2]).write_bytes(b"partial")
+            raise RuntimeError("CLI failed")
+
+        with tempfile.TemporaryDirectory() as root:
+            kept = Path(root) / "previous"
+            kept.mkdir()
+            with patch.object(utils, "cli", side_effect=partial):
+                with self.assertRaisesRegex(RuntimeError, "CLI failed"):
+                    utils.snapshot(Path(root), "loading", width=64, height=8192)
+            with patch.object(utils, "cli", return_value=""):
+                with self.assertRaisesRegex(RuntimeError, "did not write"):
+                    utils.snapshot(Path(root), "loading")
+            self.assertEqual(list(Path(root).iterdir()), [kept])
 
 
 class PackageTools(unittest.TestCase):
@@ -219,7 +287,7 @@ class PackageTools(unittest.TestCase):
         self.assertEqual(int.from_bytes(png[16:20], "big"), 256)
         self.assertEqual(json.loads(metadata["text"])["width"], 256)
 
-    def image_tool(self, name: str, args: dict[str, Any], **env: str) -> dict[str, Any]:
+    def image_tool(self, name: str, args: utils.Object, **env: str) -> utils.Object:
         requests = [
             {"id": 1, "method": "initialize", "params": {"protocolVersion": "2025-11-25"}},
             {"method": "notifications/initialized"},
@@ -236,6 +304,8 @@ class PackageTools(unittest.TestCase):
     def test_image_errors(self) -> None:
         for name, args, message in [
             ("snapshot", {"page": "title", "max_side": False}, "integer"),
+            ("snapshot", {"page": "title", "width": 63}, "width"),
+            ("snapshot", {"page": "viewer-remote"}, "local offscreen"),
             ("demo", {"package": "godot_ssr"}, "demo"),
             ("timeline_frames", {"package": "x", "timeline": "t", "frames": []}, "array"),
             ("compare", {"a": {"page": "title", "extra": 1}, "b": "b.png"}, "extra"),
@@ -259,6 +329,9 @@ class PackageTools(unittest.TestCase):
             image.putpixel((1, 0), (10, 20, 30, 255))
             image.save(b)
             args = {"a": str(a), "b": str(b)}
+            blocked = self.image_tool("compare", {"a": {"page": "select-download-install"}, "b": str(b)})
+            self.assertTrue(blocked["isError"])
+            self.assertIn("local offscreen", blocked["content"][0]["text"])
             result = self.image_tool("compare", args)
             self.assertFalse(result["isError"], result["content"][0])
             info, _, _, diff = result["content"]
@@ -329,6 +402,12 @@ class PackageTools(unittest.TestCase):
                             result["content"][1]["data"]))) as actual:
                         self.assertEqual(expected.size, actual.size)
                         self.assertTrue(expected.convert("RGBA").tobytes() == actual.convert("RGBA").tobytes())
+            comparison = self.image_tool("compare", {
+                "a": dict(page="title", package="godot_ssr", width=960, height=540),
+                "b": str(Path(root) / "title.png"), "max_side": 128,
+            }, **env)
+            self.assertFalse(comparison["isError"], comparison["content"][0])
+            self.assertEqual(json.loads(comparison["content"][0]["text"])["different_pixels"], 0)
             frames = self.image_tool("timeline_frames", dict(package="godot_ssr", timeline=str(timeline),
                                                              frames=[1, 0], size="320x180"), **env)
             self.assertFalse(frames["isError"], frames["content"][0])
