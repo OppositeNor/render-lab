@@ -292,11 +292,14 @@ jobs:
         run: cargo build --release --locked
       # The viewer's pages show SSR (its frames do not vary); VoxelGI's bounds demonstration shows its measured bake
       # time. SDFGI's stills no longer vary between runs (issue #4); the offscreen job checks its room still after a different one.
+      # On Packages the MCP setup preview prints the executable path. Only the suffix starting at the
+      # checkout directory differs between /base/target/release/render-lab and /render-lab/target/release/render-lab.
       - name: Compare
         run: |
           python3 tools/frame_identity.py --base ../base/target/release/render-lab \
             --head target/release/render-lab --out frame-identity --prune $FRAMES_CHANGED \
             --page-package godot_ssr \
+            --ignore page/packages@792,394,1019,407 \
             --ignore demo/godot_voxelgi/bounds@1180,222,1270,246
       # report.md is written last, when the comparison finished; without it, the artifact holds only what was drawn.
       - name: Summary
