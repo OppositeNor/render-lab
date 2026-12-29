@@ -10,6 +10,13 @@ Notable changes to Render Lab. The format follows [Keep a Changelog](https://kee
 
 - Packages can provide Python tools. `render-lab tools` reports availability and `render-lab tool mcp` starts the optional stdio MCP server with a private RPC session. See [setup](docs/usage.md#mcp).
 
+- MCP frame graph and resource inspection tools (#43): `frame_graph` returns `graph --json`,
+  `pass_source` returns a pass's WGSL as text, `inspect` renders the `viewer-inspect` page as a
+  PNG, `dag` and `graph_resources` render the `viewer-dag` and `viewer-resources` pages, and
+  `performance` returns GPU time per pass. `render-lab pass-source` and `render-lab performance`
+  expose the new text and JSON outputs. Each standalone tool runs the binary once with
+  `--package`, leaving the open session's demonstration, values, and camera unchanged.
+
 ## [0.1.1] - 2026-12-23
 
 ### Added

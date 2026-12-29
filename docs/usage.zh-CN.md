@@ -61,6 +61,8 @@ cargo run --release -- home --autotest home.json      # 离屏点击测试主页
 cargo run --release -- --package o3de_lighting selftest --report o3de.json   # 移植代码对照其 CPU 镜像、画面与源码引用
 ```
 
+`graph --json` 打印帧图，`pass-source <node>` 以文本打印 pass 的 WGSL，`performance --json [--demo <key>]` 在离屏会话中测量每个 pass 的 GPU 耗时。
+
 ## MCP
 
 可选的 [MCP 包](../packages/mcp/manifest.toml)使用系统中的 Python 3（至少 3.10）及其标准库。
@@ -77,7 +79,7 @@ cargo run --release -- --package o3de_lighting selftest --report o3de.json   # �
 
 第一个 `mcp` 是包 ID，第二个是工具键。工具键唯一时可简写为 `render-lab tool mcp`。
 客户端启动独立的离屏会话。先调用 `session_investigations`，再用包 ID 调用 `session_open`，
-然后用 `session_read` 获取 PNG。还可以列出包、修改参数和相机、逐帧推进、列出图像、检查渲染图和 GPU 耗时。
+然后用 `session_read` 获取 PNG。还可以列出包、修改参数和相机、逐帧推进、列出图像、检查渲染图和 GPU 耗时。独立工具每次调用都以 `--package` 运行一次二进制文件，不改动已打开的会话：`frame_graph` 返回 `graph --json`，`pass_source` 以文本返回 pass 的 WGSL，`inspect` 把 `viewer-inspect` 页面渲染为 PNG，`dag` 和 `graph_resources` 渲染 `viewer-dag` 和 `viewer-resources` 页面，`performance` 测量每个 pass 的 GPU 耗时。图像工具返回一个 PNG 块和一个元数据块。
 调用依次执行。服务器在两次请求之间检查标准输入。若在 `session_step` 执行期间关闭标准输入，会话会在绘制完所请求的帧后结束。重新构建实验室后请重启服务器。
 
 ### 包中的 Python 工具

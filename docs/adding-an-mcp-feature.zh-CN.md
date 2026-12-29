@@ -50,7 +50,7 @@ printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"describe","params":{}}' |
 
 构建发布版后运行 `python3 -m unittest tools/test_package_tools.py`。在 `test_mcp_stdio` 中检查工具的模式、
 调用结果和错误处理。设置 `RENDER_LAB_TEST_GPU=1` 可运行离屏测试。需要 GPU 时，先打开演示，确认后续调用使用同一会话。GPU 检查逐个运行。
-目前只提供列表中的方法。下文的作业、取消、命令行封装和共享调度是后续设计提案。
+会话工具来自上面列出的 RPC 方法。独立工具通过[服务器](../packages/mcp/tools/mcp.py)中的 `Cli` 运行命令行：它会插入 `--package`、设置超时、在工具错误中保留退出状态和 stderr，且不改动 RPC 会话。下文的作业、取消和共享调度仍是后续设计提案。
 
 ### 独立查询提案
 

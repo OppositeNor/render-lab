@@ -213,6 +213,25 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Print the WGSL a frame-graph pass is compiled from (lab/src/shader_source.rs): its entry points and the
+    /// declarations they use, each piece under its file and line, as the full-screen DAG's source view shows it.
+    PassSource {
+        /// The node's name in the frame graph (`render-lab graph --json`).
+        node: String,
+        /// Print JSON: the module, its entry points, and each piece's file, line, and text.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Measure the frame's GPU time per pass in an offscreen session: mean, p95, and last time, and the recent
+    /// frames' GPU and wall-clock times.
+    Performance {
+        /// The demonstration's key (default: the investigation's first).
+        #[arg(long)]
+        demo: Option<String>,
+        /// Print it as JSON (the same fields as the RPC `perf` method).
+        #[arg(long)]
+        json: bool,
+    },
     /// List the current investigation's values (lab/src/values.rs): the
     /// keys its dock, timelines, and stories set, with each one's type,
     /// default, range, unit, labels, and what it is.
@@ -686,6 +705,7 @@ impl Command {
                 | Command::Render { .. }
                 | Command::Selftest { .. }
                 | Command::Experiment { .. }
+                | Command::Performance { .. }
         )
     }
 }

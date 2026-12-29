@@ -1,25 +1,30 @@
 """End-to-end tests against the release binary. No GPU or Python dependencies needed."""
 
 import base64
+import importlib.util
 import json
 import os
 from pathlib import Path
+import struct
 import subprocess
 import sys
 import tempfile
+import types
+from typing import Any
 import unittest
+from unittest import mock
 
 LAB = Path(__file__).resolve().parents[1] / "target/release/render-lab"
 if os.name == "nt":
     LAB = LAB.with_suffix(".exe")
 
 
-def lab(*args: str, lines: str = "", **env: str) -> subprocess.CompletedProcess[str]:
+def lab(*args: str, lines: str = "", timeout: int = 90, **env: str) -> subprocess.CompletedProcess[str]:
     settings = dict(os.environ, RENDER_LAB_PYTHON=sys.executable, RENDER_LAB_ONLY_PACKAGES="render_lab,mcp,godot_ssr")
     settings.update(env)
     return subprocess.run(
         [LAB, *args], env=settings, input=lines, capture_output=True,
-        text=True, encoding="utf-8", timeout=90,
+        text=True, encoding="utf-8", timeout=timeout,
     )
 
 
@@ -204,3 +209,213 @@ class PackageTools(unittest.TestCase):
         self.assertTrue(png.startswith(b"\x89PNG\r\n\x1a\n"))
         self.assertEqual(int.from_bytes(png[16:20], "big"), 256)
         self.assertEqual(json.loads(metadata["text"])["width"], 256)
+
+
+MCP = Path(__file__).resolve().parents[1] / "packages/mcp/tools/mcp.py"
+
+
+def load_mcp() -> types.ModuleType:
+    spec = importlib.util.spec_from_file_location("render_lab_mcp", MCP)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def reply_json(result: dict[str, Any]) -> Any:
+    return json.loads(result["content"][0]["text"])
+
+
+def png_dimensions(data: bytes) -> tuple[int, int]:
+    width, height = struct.unpack(">II", data[16:24])
+    return width, height
+
+
+class FakeCli:
+    """Records the CLI command a standalone MCP tool asks for, without drawing a frame."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, Any, str | None]] = []
+
+    def json(self, args: list[str], package: str | None = None, allow_error_json: bool = False) -> Any:
+        self.calls.append(("json", (args, allow_error_json), package))
+        if args == ["graph", "--json"]:
+            return {"nodes": [], "errors": ["a finding"]}
+        return {"timestamps": False, "passes": []}
+
+    def text(self, args: list[str], package: str | None = None) -> str:
+        self.calls.append(("text", args, package))
+        return "fn pass() {}\n"
+
+    def snapshot(self, package: str, page: str, name: str) -> tuple[dict[str, Any], bytes]:
+        self.calls.append(("snapshot", page, package))
+        return {"page": page, "width": 1, "height": 1, "path": "image.png"}, b"png"
+
+
+class McpStandaloneTools(unittest.TestCase):
+    def test_standalone_tools_are_generic_and_run(self) -> None:
+        graph = lab("--package", "godot_ssr", "graph", "--json")
+        self.assertEqual(graph.returncode, 0, graph.stderr)
+        expected_graph = json.loads(graph.stdout)
+        requests: list[dict[str, Any]] = [
+            {"id": 1, "method": "initialize", "params": {"protocolVersion": "2025-11-25"}},
+            {"method": "notifications/initialized"},
+            {"id": "list", "method": "tools/list"},
+            {"id": "graph", "method": "tools/call", "params": {
+                "name": "frame_graph", "arguments": {"package": "godot_ssr"}}},
+            {"id": "source", "method": "tools/call", "params": {
+                "name": "pass_source", "arguments": {"package": "godot_ssr", "node": "composite"}}},
+            {"id": "bad-package", "method": "tools/call", "params": {
+                "name": "frame_graph", "arguments": {"package": "no-such-package"}}},
+            {"id": "bad-node", "method": "tools/call", "params": {
+                "name": "pass_source", "arguments": {"package": "godot_ssr", "node": "no-such-node"}}},
+            {"id": "missing", "method": "tools/call", "params": {
+                "name": "inspect", "arguments": {"package": "godot_ssr", "node": "composite"}}},
+        ]
+        lines = "".join(json.dumps({"jsonrpc": "2.0", **request}) + "\n" for request in requests)
+        completed = lab("tool", "mcp", lines=lines)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        replies = {reply["id"]: reply for reply in (json.loads(line) for line in completed.stdout.splitlines())}
+        tools = {tool["name"]: tool for tool in replies["list"]["result"]["tools"]}
+        standalone = ("frame_graph", "inspect", "dag", "graph_resources", "pass_source", "performance")
+        for name in standalone:
+            self.assertIn(name, tools)
+            properties = tools[name]["inputSchema"]["properties"]
+            self.assertNotIn("ctx", properties)
+            self.assertEqual(tools[name]["inputSchema"]["required"][0], "package")
+        self.assertNotIn("resources", tools)
+        self.assertEqual(tools["inspect"]["inputSchema"]["required"], ["package", "node", "resource"])
+        self.assertNotIn("godot_ssr", json.dumps({name: tools[name] for name in standalone}))
+        self.assertEqual(reply_json(replies["graph"]["result"]), expected_graph)
+        source = replies["source"]["result"]
+        self.assertFalse(source["isError"])
+        self.assertIn("fn compositeFS", source["content"][0]["text"])
+        self.assertTrue(replies["bad-package"]["result"]["isError"])
+        self.assertIn("no investigation in package", replies["bad-package"]["result"]["content"][0]["text"])
+        self.assertTrue(replies["bad-node"]["result"]["isError"])
+        self.assertIn("no frame-graph node", replies["bad-node"]["result"]["content"][0]["text"])
+        self.assertTrue(replies["missing"]["result"]["isError"])
+        self.assertIn("`resource` must be a non-empty string", replies["missing"]["result"]["content"][0]["text"])
+
+    def test_standalone_tool_pages_and_arguments(self) -> None:
+        mcp = load_mcp()
+        cli = FakeCli()
+        server = object.__new__(mcp.Server)
+        server.cli = cli
+        graph = server.call_standalone("frame_graph", {"package": "pkg"})
+        self.assertEqual(reply_json(graph), {"nodes": [], "errors": ["a finding"]})
+        self.assertEqual(cli.calls[-1], ("json", (["graph", "--json"], True), "pkg"))
+        source = server.call_standalone("pass_source", {"package": "pkg", "node": "pass"})
+        self.assertEqual(source["content"][0]["text"], "fn pass() {}\n")
+        self.assertEqual(cli.calls[-1], ("text", ["pass-source", "pass"], "pkg"))
+        performance = server.call_standalone("performance", {"package": "pkg", "demo": "room"})
+        self.assertEqual(reply_json(performance)["passes"], [])
+        self.assertEqual(cli.calls[-1], ("json", (["performance", "--json", "--demo", "room"], False), "pkg"))
+        inspect = server.call_standalone("inspect", {
+            "package": "pkg", "node": "blur", "resource": "blurred",
+            "show": "depth", "params": {"range": [0, 1], "word": 2},
+        })
+        self.assertFalse(inspect["isError"])
+        self.assertEqual(inspect["content"][1]["type"], "image")
+        self.assertEqual(cli.calls[-1], ("snapshot", "viewer-inspect:blur.blurred/depth?range=0,1&word=2", "pkg"))
+        self.assertEqual(reply_json(inspect)["node"], "blur")
+        dag = server.call_standalone("dag", {"package": "pkg", "demo": "room", "nodes": ["a", "b"]})
+        self.assertEqual(cli.calls[-1], ("snapshot", "viewer-dag:room@a,b", "pkg"))
+        self.assertFalse(dag["isError"])
+        resources = server.call_standalone("graph_resources", {"package": "pkg"})
+        self.assertEqual(cli.calls[-1], ("snapshot", "viewer-resources", "pkg"))
+        self.assertFalse(resources["isError"])
+        bad = server.call_standalone("inspect", {
+            "package": "pkg", "node": "blur", "resource": "blurred", "params": {"range": "bad"},
+        })
+        self.assertTrue(bad["isError"])
+        self.assertEqual(reply_json(bad)["error"]["kind"], "arguments")
+
+    def test_cli_reports_failures_and_timeouts(self) -> None:
+        mcp = load_mcp()
+        cli = object.__new__(mcp.Cli)
+        cli.binary = "render-lab"
+        cli.timeout = 12.0
+        finding = subprocess.CompletedProcess(["render-lab"], 1, '{"errors":["bad"]}', "Error: 1 problem")
+        with mock.patch("subprocess.run", return_value=finding):
+            self.assertEqual(cli.json(["graph", "--json"], "pkg", allow_error_json=True), {"errors": ["bad"]})
+        failed = subprocess.CompletedProcess(["render-lab"], 2, "", "Error: no frame-graph node `x`\n")
+        with mock.patch("subprocess.run", return_value=failed):
+            with self.assertRaises(mcp.ToolFailure) as caught:
+                cli.json(["pass-source", "x"], "pkg")
+        error = caught.exception.payload()["error"]
+        self.assertEqual(error["kind"], "cli-exit")
+        self.assertEqual(error["status"], 2)
+        self.assertIn("no frame-graph node", error["stderr"])
+        timeout = subprocess.TimeoutExpired(["render-lab"], 12.0, output=b"", stderr=b"still drawing")
+        with mock.patch("subprocess.run", side_effect=timeout):
+            with self.assertRaises(mcp.ToolFailure) as caught:
+                cli.run(["home"])
+        error = caught.exception.payload()["error"]
+        self.assertEqual(error["kind"], "timeout")
+        self.assertIsNone(error["status"])
+        self.assertIn("timed out", error["message"])
+        self.assertIn("still drawing", error["stderr"])
+
+    @unittest.skipUnless(os.environ.get("RENDER_LAB_TEST_GPU"), "requires an offscreen GPU")
+    def test_mcp_graph_inspection_gpu(self) -> None:
+        requests: list[dict[str, Any]] = [
+            {"id": 1, "method": "initialize", "params": {"protocolVersion": "2025-11-25"}},
+            {"method": "notifications/initialized"},
+            {"id": "open", "method": "tools/call", "params": {
+                "name": "session_open", "arguments": {"package": "godot_ssr", "width": 640, "height": 360}}},
+            {"id": "camera-set", "method": "tools/call", "params": {
+                "name": "session_camera_set", "arguments": {"main": {"yaw": 0.0}}}},
+            {"id": "camera-before", "method": "tools/call", "params": {"name": "session_camera_get"}},
+            {"id": "values-before", "method": "tools/call", "params": {"name": "session_values_list"}},
+            {"id": "inspect", "method": "tools/call", "params": {"name": "inspect", "arguments": {
+                "package": "godot_ssr", "node": "composite", "resource": "hdr", "show": "color",
+                "params": {"exposure": 0}}}},
+            {"id": "dag", "method": "tools/call", "params": {"name": "dag", "arguments": {
+                "package": "godot_ssr", "demo": "room", "nodes": ["composite"]}}},
+            {"id": "graph_resources", "method": "tools/call", "params": {
+                "name": "graph_resources", "arguments": {"package": "godot_ssr"}}},
+            {"id": "performance", "method": "tools/call", "params": {
+                "name": "performance", "arguments": {"package": "godot_ssr"}}},
+            {"id": "camera-after", "method": "tools/call", "params": {"name": "session_camera_get"}},
+            {"id": "values-after", "method": "tools/call", "params": {"name": "session_values_list"}},
+        ]
+        lines = "".join(json.dumps({"jsonrpc": "2.0", **request}) + "\n" for request in requests)
+        completed = lab("tool", "mcp", lines=lines, timeout=300)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        replies = {reply["id"]: reply for reply in (json.loads(line) for line in completed.stdout.splitlines())}
+        self.assertEqual(
+            replies["camera-before"]["result"]["content"][0]["text"],
+            replies["camera-after"]["result"]["content"][0]["text"],
+        )
+        self.assertEqual(
+            replies["values-before"]["result"]["content"][0]["text"],
+            replies["values-after"]["result"]["content"][0]["text"],
+        )
+        pages = {
+            "inspect": "viewer-inspect:composite.hdr/color?exposure=0",
+            "dag": "viewer-dag:room@composite",
+            "graph_resources": "viewer-resources",
+        }
+        with tempfile.TemporaryDirectory() as root:
+            for key, page in pages.items():
+                reply = replies[key]["result"]
+                self.assertFalse(reply["isError"], reply["content"][0])
+                metadata, image = reply["content"]
+                png = base64.b64decode(image["data"], validate=True)
+                self.assertTrue(png.startswith(b"\x89PNG\r\n\x1a\n"))
+                width, height = png_dimensions(png)
+                self.assertEqual((json.loads(metadata["text"])["width"],
+                                  json.loads(metadata["text"])["height"]), (width, height))
+                direct = Path(root) / f"{key}.png"
+                rendered = lab("--package", "godot_ssr", "home", "--snapshot", str(direct), "--page", page)
+                self.assertEqual(rendered.returncode, 0, rendered.stderr)
+                cli_png = direct.read_bytes()
+                self.assertEqual(png_dimensions(cli_png), (width, height))
+                if key == "graph_resources":
+                    self.assertEqual(png, cli_png)
+        performance = replies["performance"]["result"]
+        self.assertFalse(performance["isError"], performance["content"][0])
+        perf = reply_json(performance)
+        self.assertEqual(sorted(perf), ["framesMs", "gpu", "passes", "timestamps", "totalsMs"])
+        self.assertIsInstance(perf["passes"], list)
