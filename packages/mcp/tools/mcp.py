@@ -86,7 +86,7 @@ def add_image_tools(tools: dict[str, Object]) -> None:
                    utils.parameters(["package", "timeline", "frames"], package=string, timeline=string,
                                     frames=frames, size=size, max_side=preview))
     utils.add_tool(tools, "compare", "Return A, B and their absolute pixel difference. Compare full-size RGBA "
-                   "pixels from snapshot arguments or local PNG paths of equal dimensions.",
+                   "pixels from snapshots or local PNGs of equal dimensions and up to 8 bits per channel.",
                    utils.parameters(["a", "b"], a=source, b=source, max_side=preview))
 
 
@@ -139,8 +139,14 @@ def compare(args: Object, directory: Path, metadata: Object) -> list[Path]:
         if not original.is_file():
             raise ValueError(f"Expected a PNG file at {original}")
         try:
-            with Image.open(original, formats=["PNG"]) as image:
-                pixels = image.convert("RGBA")
+            with original.open("rb") as stream:
+                # Read the IHDR bit depth before Pillow reduces 16-bit colour channels to 8 bits.
+                header = stream.read(25)
+                if header[12:16] == b"IHDR" and header[24:25] == b"\x10":
+                    raise ValueError("16-bit PNGs are unsupported. Use up to 8 bits per channel.")
+                stream.seek(0)
+                with Image.open(stream, formats=["PNG"]) as image:
+                    pixels = image.convert("RGBA")
         except (Image.DecompressionBombError, IndexError, OSError, SyntaxError, ValueError) as exc:
             raise ValueError(f"Cannot decode {original}: {exc}") from exc
         if isinstance(source, str):

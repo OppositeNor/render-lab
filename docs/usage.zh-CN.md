@@ -92,7 +92,8 @@ cargo run --release -- --package o3de_lighting selftest --report o3de.json   # �
 
 快照不支持 `viewer-remote` 和 `select-download-install`，因为它们会启动监听或安装包。
 `compare` 的每个输入可以是 `{"page":"fields"}` 这样的快照参数对象，也可以是本地 PNG 路径。
-两张图的尺寸必须相同。四个工具都可用 `max_side` 指定预览图最长边的像素数。原图和比较分辨率保持不变。
+两张图的尺寸必须相同。PNG 每个通道最多支持 8 位。工具会拒绝 16 位 PNG，以免转换时丢失差异。
+四个工具都可用 `max_side` 指定预览图最长边的像素数。原图和比较分辨率保持不变。
 比较和缩放需要在 `RENDER_LAB_PYTHON` 指定的解释器中安装 Pillow。
 
 ### 包中的 Python 工具

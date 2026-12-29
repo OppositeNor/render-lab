@@ -15,6 +15,13 @@ import zlib
 
 from packages.mcp.tools import mcp_utils as utils
 
+try:
+    from PIL import Image
+except ImportError:
+    Image = None
+
+requires_pillow = unittest.skipIf(Image is None, "requires Pillow")
+
 LAB = Path(__file__).resolve().parents[1] / "target/release/render-lab"
 if os.name == "nt":
     LAB = LAB.with_suffix(".exe")
@@ -256,6 +263,7 @@ class PackageTools(unittest.TestCase):
         self.assertEqual(replies[1]["result"], {})
 
     @unittest.skipUnless(os.environ.get("RENDER_LAB_TEST_GPU"), "requires an offscreen GPU")
+    @requires_pillow
     def test_mcp_demo(self) -> None:
         requests = [
             {"id": 1, "method": "initialize", "params": {"protocolVersion": "2025-11-25",
@@ -316,11 +324,8 @@ class PackageTools(unittest.TestCase):
                 self.assertTrue(result["isError"])
                 self.assertIn(message, result["content"][0]["text"])
 
+    @requires_pillow
     def test_compare_rgba(self) -> None:
-        try:
-            from PIL import Image
-        except ImportError:
-            self.skipTest("requires Pillow")
         with tempfile.TemporaryDirectory() as root:
             a, b = Path(root) / "a.png", Path(root) / "b.png"
             image = Image.new("RGBA", (4, 2), "black")
@@ -353,11 +358,18 @@ class PackageTools(unittest.TestCase):
             self.assertTrue(refused["isError"])
             self.assertIn("Cannot decode", refused["content"][0]["text"])
 
+    @requires_pillow
+    def test_compare_rejects_16_bit_pngs(self) -> None:
+        with tempfile.TemporaryDirectory() as root:
+            a, b = Path(root) / "a.png", Path(root) / "b.png"
+            Image.new("I;16", (1, 1), 1000).save(a)
+            Image.new("I;16", (1, 1), 1001).save(b)
+            result = self.image_tool("compare", {"a": str(a), "b": str(b)})
+            self.assertTrue(result["isError"])
+            self.assertIn("16-bit PNG", result["content"][0]["text"])
+
+    @requires_pillow
     def test_compare_malformed_png_keeps_server_alive(self) -> None:
-        try:
-            from PIL import Image
-        except ImportError:
-            self.skipTest("requires Pillow")
         with tempfile.TemporaryDirectory() as root:
             path = Path(root) / "broken.png"
             Image.new("RGB", (1, 1)).save(path)
@@ -370,9 +382,8 @@ class PackageTools(unittest.TestCase):
             self.assertIn("Cannot decode", result["content"][0]["text"])
 
     @unittest.skipUnless(os.environ.get("RENDER_LAB_TEST_GPU"), "requires an offscreen GPU")
+    @requires_pillow
     def test_image_pixels(self) -> None:
-        from PIL import Image
-
         with tempfile.TemporaryDirectory() as root:
             # Give viewer-timeline a short edition without touching any existing video build.
             packages = "render_lab,mcp,godot_ssr,godot_ssr_narration"

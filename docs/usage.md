@@ -124,7 +124,8 @@ These tools render independently of the open session. Each returns text with the
 
 Snapshots exclude `viewer-remote` and `select-download-install` because they start a listener or install a package.
 For `compare`, supply a snapshot object such as `{"page":"fields"}` or a local PNG path for
-each input. Both must have the same dimensions. All four tools accept `max_side` in pixels
+each input. Both must have the same dimensions. PNGs can have up to 8 bits per channel.
+The tool rejects 16-bit PNGs because conversion could hide differences. All four tools accept `max_side` in pixels
 to shrink returned previews while preserving the originals and comparing at full resolution.
 Comparison and resizing require Pillow in the interpreter selected by `RENDER_LAB_PYTHON`.
 
