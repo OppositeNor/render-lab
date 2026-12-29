@@ -387,7 +387,8 @@ class PackageTools(unittest.TestCase):
                 "fps": 10, "width": 640, "height": 360, "totalFrames": 10, "title": "Test", "engineLabel": "",
                 "chapters": [{"number": 1, "title": "Test", "startFrame": 0, "endFrame": 10}],
                 "beats": [{"id": "all", "chapter": 1, "kind": "3d", "startFrame": 0,
-                           "frames": 10, "headline": "", "captions": []}], "keys": [],
+                           "frames": 10, "headline": "", "captions": []}],
+                "keys": [{"frame": 0, "camera": {"yaw": -35}}, {"frame": 1, "camera": {"yaw": 35}}],
             }), encoding="utf-8")
             for page in ("title", "fields", "viewer", "viewer-timeline"):
                 with self.subTest(page=page):
@@ -408,11 +409,23 @@ class PackageTools(unittest.TestCase):
             }, **env)
             self.assertFalse(comparison["isError"], comparison["content"][0])
             self.assertEqual(json.loads(comparison["content"][0]["text"])["different_pixels"], 0)
+            requested = [1, 0]
+            direct = lab("--package", "godot_ssr", "render", "--timeline", str(timeline),
+                         "--resolution", "320x180", "--snapshot", "0,1", "--snapshot-dir", root, **env)
+            self.assertEqual(direct.returncode, 0, direct.stderr)
+            references = {}
+            for frame in requested:
+                with Image.open(Path(root) / f"frame-{frame:06d}.png") as expected:
+                    self.assertEqual(expected.size, (320, 180))
+                    references[frame] = expected.convert("RGBA").tobytes()
+            self.assertTrue(references[0] != references[1], "Swapped frames must be distinguishable")
             frames = self.image_tool("timeline_frames", dict(package="godot_ssr", timeline=str(timeline),
-                                                             frames=[1, 0], size="320x180"), **env)
+                                                             frames=requested, size="320x180"), **env)
             self.assertFalse(frames["isError"], frames["content"][0])
-            info, first, second = frames["content"]
-            self.assertEqual(json.loads(info["text"])["frames"], [1, 0])
-            for block in (first, second):
-                with Image.open(BytesIO(base64.b64decode(block["data"]))) as image:
-                    self.assertEqual(image.size, (320, 180))
+            info, *blocks = frames["content"]
+            self.assertEqual(json.loads(info["text"])["frames"], requested)
+            for frame, block in zip(requested, blocks, strict=True):
+                with self.subTest(frame=frame):
+                    with Image.open(BytesIO(base64.b64decode(block["data"]))) as actual:
+                        self.assertEqual(actual.size, (320, 180))
+                        self.assertTrue(actual.convert("RGBA").tobytes() == references[frame])
