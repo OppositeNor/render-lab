@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from unittest.mock import AsyncMock, patch
 
@@ -115,6 +116,115 @@ for line in sys.stdin:
             other.release()
         await asyncio.wait_for(self.server.gpu.acquire(), 1)
         self.server.gpu.release()
+
+    async def test_job_ids_do_not_cross_rpc_restarts(self) -> None:
+        server = self.server
+        methods = [{"name": key, "params": {"properties": {"id": {}}}, "description": key,
+                    "available": True, "needsSession": False, "draws": key == "selftest"}
+                   for key in ("selftest", "job.status", "job.cancel")]
+        controls: list[tuple[str, int]] = []
+        server.rpc.alive = lambda: server.rpc.stamp is not None
+
+        async def start(stamp: int) -> None:
+            server.rpc.stamp = stamp
+
+        async def request(method: str, args: mcp.Object) -> mcp.Object:
+            if method == "describe":
+                return {"result": {"methods": methods}}
+            if method == "selftest":
+                return {"result": {"job": 1}}
+            if asyncio.current_task() is not server.monitor:
+                controls.append((method, args["id"]))
+            return {"result": {"id": args["id"], "state": "passed"}}
+
+        server.rpc.start = start
+        server.rpc.request = request
+
+        async def launch() -> int:
+            reply = await server.handle("tools/call", {"name": "session_selftest"})
+            return reply["result"]["structuredContent"]["job"]
+
+        old = await launch()
+        await server.monitor
+        os.utime(self.binary, (10, 10))
+        new = await launch()
+        self.assertNotEqual(old, new)
+        self.assertFalse(server.monitor.done())
+        for method in ("session_job_status", "session_job_cancel"):
+            reply = await server.handle("tools/call", {"name": method, "arguments": {"id": old}})
+            self.assertTrue(reply["result"]["isError"])
+            self.assertIn("unknown-job", reply["result"]["content"][0]["text"])
+        self.assertEqual(controls, [])
+        for method in ("session_job_status", "session_job_cancel"):
+            reply = await server.handle("tools/call", {"name": method, "arguments": {"id": new}})
+            self.assertEqual(reply["result"]["structuredContent"]["id"], new)
+        self.assertEqual(controls, [("job.status", 1), ("job.cancel", 1)])
+        await server.monitor
+
+    def step_catalog(self) -> None:
+        methods = [{"name": "step", "params": {"properties": {}}, "description": "step",
+                    "available": True, "needsSession": True}]
+        self.server.tools, self.server.methods = mcp.catalog(methods, True)
+        self.server.draws = {"step"}
+
+    async def test_disconnect_abandons_gpu_and_queue_waiters(self) -> None:
+        server = self.server
+        self.step_catalog()
+        server.refresh = AsyncMock()
+        server.rpc.request = AsyncMock()
+        other = mcp.Gpu(self.root)
+        await other.acquire()
+        self.addCleanup(other.release)
+        line = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                           "params": {"name": "session_step"}}).encode()
+        eof = threading.Event()
+        self.addCleanup(eof.set)
+        lines = iter([line, line.replace(b'"id": 1', b'"id": 2')])
+
+        def readline() -> bytes:
+            if data := next(lines, None):
+                return data
+            eof.wait(3)
+            return b""
+
+        with patch.object(sys, "stdin") as stream:
+            stream.buffer.readline.side_effect = readline
+            run = asyncio.create_task(server.run())
+            for _ in range(100):
+                if len(server.waiters) == 2:
+                    break
+                await asyncio.sleep(0.01)
+            self.assertEqual(len(server.waiters), 2)
+            eof.set()
+            await asyncio.wait_for(run, 1)
+        self.assertFalse(server.queue.locked())
+        self.assertFalse(server.waiters)
+        server.rpc.request.assert_not_awaited()
+
+    async def test_tool_removed_or_changed_while_waiting_for_gpu(self) -> None:
+        server = self.server
+        server.rpc.request = AsyncMock()
+        line = json.dumps({"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+                           "params": {"name": "session_step"}}).encode()
+
+        async def refresh() -> None:
+            if not server.gpu.file:
+                return
+            if removed:
+                server.tools, server.methods = mcp.catalog([], True)
+            else:
+                server.tools["session_step"]["inputSchema"] = {"properties": {}, "required": ["frames"]}
+
+        server.refresh = refresh
+        for removed in (True, False):
+            self.step_catalog()
+            reply = await server.respond(line)
+            self.assertEqual(reply["id"], 3)
+            self.assertTrue(reply["result"]["isError"])
+            self.assertIn("tools/list", reply["result"]["content"][0]["text"])
+            self.assertIsNone(server.gpu.file)
+            self.assertEqual(await server.handle("ping", {}), {"result": {}})
+        server.rpc.request.assert_not_awaited()
 
     async def test_job_holds_gpu_until_reaped(self) -> None:
         server = self.server

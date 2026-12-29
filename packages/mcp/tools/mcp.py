@@ -11,7 +11,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
-from typing import Any, BinaryIO, Callable
+from typing import Any, Awaitable, BinaryIO, Callable
 from uuid import uuid4
 
 Object = dict[str, Any]
@@ -173,9 +173,9 @@ class Rpc:
         self.stamp = stamp
 
     async def request(self, method: str, params: Object) -> Object:
+        process = self.process
         async with self.lock:
-            process = self.process
-            if not process or not process.stdin or not process.stdout:
+            if not process or process is not self.process or not process.stdin or not process.stdout:
                 raise RuntimeError("Render Lab RPC is not running")
             self.sequence += 1
             message = {"jsonrpc": "2.0", "id": self.sequence, "method": method, "params": params}
@@ -250,6 +250,7 @@ def now() -> str:
 class Job:
     number: int
     token: str | int | None
+    public_id: int = 0
     task_id: str = ""
     created: str = field(default_factory=now)
     status: str = "working"
@@ -290,14 +291,19 @@ class Server:
         self.methods: dict[str, str] = {}
         self.draws: set[str] = set()
         self.tasks: dict[str, Job] = {}
+        self.next_job = 1
+        self.job_numbers: dict[int, int] = {}
         self.monitor: asyncio.Task[None] | None = None
         self.closing = False
+        self.waiters: set[asyncio.Task[object]] = set()
 
     async def refresh(self) -> None:
         stamp = self.lab.binary.stat().st_mtime_ns
         if self.rpc.alive() and self.rpc.stamp == stamp and self.tools:
             return
         self.tools = {}
+        # Each RPC child starts numbering at one. Retire its handles before replacing it.
+        self.job_numbers.clear()
         await self.rpc.start(stamp)
         reply = await self.rpc.request("describe", {})
         if "error" in reply:
@@ -322,7 +328,7 @@ class Server:
                 status = reply["result"]
                 if status["state"] != "running":
                     job.status = {"passed": "completed", "failed": "failed", "cancelled": "cancelled"}[status["state"]]
-                    job.result = content(status, job.status != "completed")
+                    job.result = content(status | {"id": job.public_id}, job.status != "completed")
                     break
                 await asyncio.sleep(0.2)
         except (RuntimeError, OSError, ValueError) as exc:
@@ -365,18 +371,30 @@ class Server:
         if key == "read":
             args = {"maxSide": 1024, **args, "format": "png"}
         if key in JOBS:
-            args["out" if key == "experiment" else "workDir"] = str(self.lab.directory())
+            output = "out" if key == "experiment" else "workDir"
+            args = args | {output: str(self.lab.directory())}
+        if key in ("job.status", "job.cancel"):
+            public_id = args.get("id")
+            if type(public_id) is not int or public_id not in self.job_numbers:
+                return content({"code": -32008, "message": "Unknown or expired job",
+                                "data": {"kind": "unknown-job", "id": public_id}}, True)
+            args = {"id": self.job_numbers[public_id]}
         reply = await self.rpc.request(key, args)
         if "error" in reply:
             return content(reply["error"], True)
         result = reply["result"]
+        if key in ("job.status", "job.cancel"):
+            result["id"] = public_id
         if key == "read":
             data = result.pop("data")
             png = self.lab.directory() / "read.png"
             png.write_bytes(base64.b64decode(data, validate=True))
             return image(result | {"path": str(png)}, data)
         if key in JOBS:
-            job = Job(result["job"], params.get("_meta", {}).get("progressToken"))
+            job = Job(result["job"], params.get("_meta", {}).get("progressToken"), self.next_job)
+            self.next_job += 1
+            self.job_numbers[job.public_id] = job.number
+            result["job"] = job.public_id
             self.monitor = asyncio.create_task(self.watch(job))
             if "task" in params:
                 job.task_id = uuid4().hex
@@ -384,20 +402,35 @@ class Server:
                 return {"task": job.info(), "_meta": {RELATED: {"taskId": job.task_id}}}
         return content(result)
 
+    async def wait_for_turn(self, acquire: Callable[[], Awaitable[object]]) -> None:
+        # Only queue and lock waits can be interrupted safely. An active draw still owns its GPU.
+        if self.closing:
+            raise RuntimeError("MCP input closed")
+        current = asyncio.current_task()
+        assert current is not None
+        self.waiters.add(current)
+        try:
+            await acquire()
+        finally:
+            self.waiters.discard(current)
+
     async def execute(self, method: str, params: Object) -> Object:
         control = method == "tools/call" and params.get("name") in ("session_job_status", "session_job_cancel")
         if self.monitor and not self.monitor.done() and control:
             return await self.invoke(params)
-        async with self.queue:
+        await self.wait_for_turn(self.queue.acquire)
+        try:
             if self.monitor:
                 if control and not self.monitor.done():
                     return await self.invoke(params)
-                await self.monitor
+                await self.wait_for_turn(lambda: asyncio.shield(self.monitor))
                 self.monitor = None
             await self.refresh()
             if method == "tools/list":
                 return {"result": {"tools": list(self.tools.values())}}
             return await self.invoke(params)
+        finally:
+            self.queue.release()
 
     async def invoke(self, params: Object) -> Object:
         name, args = params.get("name"), params.get("arguments", {})
@@ -418,13 +451,18 @@ class Server:
             return {"result": self.status()}
         gpu = key in self.draws or key in JOBS or name == "snapshot"
         if gpu:
-            await self.gpu.acquire()
+            await self.wait_for_turn(self.gpu.acquire)
         try:
             if gpu:
                 # A build may have replaced the binary while we waited for Cargo.
                 await self.refresh()
+                tool = self.tools.get(name)
+                if not tool or self.methods.get(name) != key or tool["inputSchema"] != schema:
+                    return {"result": content(f"{name} changed or disappeared. Refresh tools/list.", True)}
             if "package" in args:
                 await self.lab.validate(args["package"])
+            if self.closing:
+                raise RuntimeError("MCP input closed")
             return {"result": await self.call(name, args, params)}
         finally:
             if gpu and not self.monitor:
@@ -498,7 +536,7 @@ class Server:
 
     async def send(self, line: bytes) -> None:
         response = await self.respond(line)
-        if response is not None:
+        if response is not None and not self.closing:
             emit(response)
 
     async def run(self) -> None:
@@ -509,7 +547,10 @@ class Server:
                 pending.add(request)
                 request.add_done_callback(pending.discard)
             self.closing = True
-            await asyncio.gather(*pending)
+            for waiter in self.waiters:
+                waiter.cancel()
+            if pending:
+                await asyncio.wait(pending)
             if self.monitor:
                 await self.monitor
         finally:

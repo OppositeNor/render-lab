@@ -90,12 +90,12 @@ claude mcp add render-lab -- /absolute/path/to/render-lab tool mcp.mcp
 - 用 `list_investigations` 或 `packages` 查看已安装的包。一个包有多项研究时使用 `包名:引擎/功能`。
 - 调用 `session_open`，传入 `package` 和可选的 `demo`，再调用 `session_values_set`、
   `session_step` 和 `session_read` 获取 PNG。可用的 RPC 方法都带有 `session_` 前缀，
-  方法名中的点换成下划线。关闭标准输入即可结束独立会话。
+  方法名中的点换成下划线。收到回复后再关闭标准输入。关闭时，服务器会放弃排队的调用，并请求取消正在运行的作业。
 - `query_layout`、`query_graph`、`query_values`、`check_scripts` 和 `snapshot` 分别运行独立命令，
   超时为 120 秒。都需要 `package`。`snapshot` 还需传入本地页面 `page`，如 `viewer:room`
   或 `viewer-graph`。服务器退出时会删除临时 PNG 和实验结果。自检报告保存在 `build/rpc`。
 - `session_experiment` 和 `session_selftest` 返回作业号，可作为 `id` 传给 `session_job_status`
-  和 `session_job_cancel`。使用 MCP 2025-11-25 时，可在 `tools/call` 参数中加入 `task: {}`，
+  和 `session_job_cancel`。RPC 进程重启后，旧作业号失效。使用 MCP 2025-11-25 时，可在 `tools/call` 参数中加入 `task: {}`，
   用返回的任务 ID 调用 `tasks/get`、`tasks/result` 和 `tasks/cancel`。用 `tasks/list` 查看任务。提供 `_meta.progressToken` 可接收进度通知。
 - GPU 调用等待前一项作业结束，取消时也一样。适配器、视频构建脚本和同一源码目录中的发布版构建
   共用 Cargo 的 `target/release/.cargo-lock`。若使用其他构建目录，需另行协调。

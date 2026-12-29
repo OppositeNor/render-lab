@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 
 LAB = Path(__file__).resolve().parents[1] / "target/release/render-lab"
@@ -21,6 +22,28 @@ def lab(*args: str, lines: str = "", **env: str) -> subprocess.CompletedProcess[
         [LAB, *args], env=settings, input=lines, capture_output=True,
         text=True, encoding="utf-8", timeout=90,
     )
+
+
+def mcp_session(lines: str, count: int, tool: str = "mcp") -> subprocess.CompletedProcess[str]:
+    """Keep stdin open until the replies arrive. Closing it abandons queued work."""
+    env = dict(os.environ, RENDER_LAB_PYTHON=sys.executable, RENDER_LAB_ONLY_PACKAGES="render_lab,mcp,godot_ssr")
+    with tempfile.TemporaryFile() as log, subprocess.Popen(
+        [LAB, "tool", tool], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        stderr=log, text=True, encoding="utf-8",
+    ) as child:
+        assert child.stdin and child.stdout
+        timer = threading.Timer(90, child.kill)
+        timer.start()
+        try:
+            child.stdin.write(lines)
+            child.stdin.flush()
+            output = "".join(child.stdout.readline() for _ in range(count))
+            child.stdin.close()
+            child.wait()
+        finally:
+            timer.cancel()
+        log.seek(0)
+        return subprocess.CompletedProcess(child.args, child.returncode, output, log.read().decode("utf-8"))
 
 
 class PackageTools(unittest.TestCase):
@@ -128,7 +151,7 @@ class PackageTools(unittest.TestCase):
             {"id": 6, "method": "ping"},
         ]
         lines = "".join(json.dumps({"jsonrpc": "2.0", **r}) + "\n" for r in requests)
-        result = lab("tool", "mcp", lines=lines)
+        result = mcp_session(lines, 6)
         self.assertEqual(result.returncode, 0, result.stderr)
         replies = [json.loads(line) for line in result.stdout.splitlines()]
         order = [1, "list", 3, 4, 5, 6]
@@ -160,7 +183,7 @@ class PackageTools(unittest.TestCase):
             + nested + '}}}\n'
             '{"jsonrpc":"2.0","id":4,"method":"tools/list"}\n'
         )
-        result = lab("tool", "mcp", lines=lines)
+        result = mcp_session(lines, 6)
         self.assertEqual(result.returncode, 0, result.stderr)
         replies = [json.loads(line) for line in result.stdout.splitlines()]
         self.assertEqual(replies[0]["error"]["code"], -32700)
@@ -178,7 +201,7 @@ class PackageTools(unittest.TestCase):
             '{"jsonrpc":"2.0","method":"notifications/initialized"}\n'
             '{"jsonrpc":"2.0","id":2,"method":"ping"}\n'
         )
-        result = lab("tool", "mcp", lines=lines)
+        result = mcp_session(lines, 2)
         self.assertEqual(result.returncode, 0, result.stderr)
         replies = [json.loads(line) for line in result.stdout.splitlines()]
         self.assertNotEqual(replies[0]["result"]["protocolVersion"], "2025-03-26")
@@ -202,7 +225,7 @@ class PackageTools(unittest.TestCase):
             requests.append({"id": key, "method": "tools/call",
                              "params": {"name": key, "arguments": args}})
         lines = "".join(json.dumps({"jsonrpc": "2.0", **r}) + "\n" for r in requests)
-        result = lab("tool", "mcp.mcp", lines=lines)
+        result = mcp_session(lines, len(requests) - 1, "mcp.mcp")
         self.assertEqual(result.returncode, 0, result.stderr)
         replies = [json.loads(line) for line in result.stdout.splitlines()]
         self.assertEqual([r["id"] for r in replies], [r["id"] for r in requests if "id" in r])

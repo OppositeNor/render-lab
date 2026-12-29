@@ -122,13 +122,15 @@ any running job ends. Open the demonstration again.
   `package:engine/feature` when a package provides several investigations.
 - Call `session_open` with `package` and optionally `demo`, then `session_values_set`,
   `session_step` and `session_read` for a PNG. Available RPC methods become `session_*`
-  tools with dots replaced by underscores. The private session lasts until stdin closes.
+  tools with dots replaced by underscores. Keep stdin open until the replies arrive.
+  Closing it abandons queued calls and requests cancellation of a running job.
 - `query_layout`, `query_graph`, `query_values`, `check_scripts` and `snapshot` run separate
   commands with a 120-second timeout. Each takes `package`. For `snapshot`, also pass a
   local `page` such as `viewer:room` or `viewer-graph`. PNG paths and experiment outputs
   are temporary and disappear when the server exits. Self-test reports stay in `build/rpc`.
 - `session_experiment` and `session_selftest` return a job number for `session_job_status`
-  and `session_job_cancel` (argument `id`). With MCP 2025-11-25, include `task: {}` in
+  and `session_job_cancel` (argument `id`). Job numbers expire when the RPC process restarts.
+  With MCP 2025-11-25, include `task: {}` in
   `tools/call` parameters to get a task ID for `tasks/get`, `tasks/result` and `tasks/cancel`. Use `tasks/list` to find tasks.
   Supply `_meta.progressToken` for progress notifications.
 - GPU calls wait for the preceding job to finish, even after cancellation. The adapter and
