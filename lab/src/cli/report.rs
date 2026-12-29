@@ -120,7 +120,11 @@ fn pass_source(
     Ok(())
 }
 
-/// `performance`: GPU time per pass in an offscreen session, measured over sixty frames after the open settles.
+/// `performance`: the RPC `perf` view after an offscreen open and sixty more frames.
+///
+/// Opening settles sixteen frames with timing already on, then `step(60)` draws sixty more. The answer is
+/// `performance_json`: per-pass `meanMs`/`p95Ms` cover up to the latest 30 measured frames, `lastMs` is the last
+/// measured frame, `totalsMs` holds the collected frame GPU totals, and `framesMs` the recent wall-clock intervals.
 fn performance(
     chosen: &'static dyn investigation::Investigation,
     demo: Option<&str>,

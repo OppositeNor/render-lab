@@ -222,8 +222,9 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Measure the frame's GPU time per pass in an offscreen session: mean, p95, and last time, and the recent
-    /// frames' GPU and wall-clock times.
+    /// Measure the frame's GPU time per pass in an offscreen session: opens and settles the demonstration,
+    /// draws sixty more frames, and prints the RPC `perf` view (per-pass mean and p95 over up to the latest 30
+    /// measured frames and the last measured frame, plus recent GPU totals and wall-clock intervals).
     Performance {
         /// The demonstration's key (default: the investigation's first).
         #[arg(long)]

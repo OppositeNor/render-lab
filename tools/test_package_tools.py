@@ -13,6 +13,7 @@ import types
 from typing import Any
 import unittest
 from unittest import mock
+import zlib
 
 LAB = Path(__file__).resolve().parents[1] / "target/release/render-lab"
 if os.name == "nt":
@@ -231,6 +232,80 @@ def png_dimensions(data: bytes) -> tuple[int, int]:
     return width, height
 
 
+# In the default 1600x900 snapshot pages, GPU timing readouts vary from run to run. The DAG and
+# resources pages also pick the costliest pass to inspect, which can move the focus outline, the
+# inspector inset, the footer, and the bottom dock. These regions hold only stable page content:
+# the header, the scene area left of the inset, and a card's interior away from timing badges and
+# selection borders.
+STABLE_REGIONS: dict[str, tuple[tuple[int, int, int, int], ...]] = {
+    "inspect": ((0, 0, 1490, 900), (1490, 0, 1600, 130), (1490, 390, 1600, 900)),
+    "dag": ((0, 0, 1600, 140), (24, 70, 700, 725), (1372, 522, 1480, 580)),
+    "graph_resources": ((0, 0, 1600, 140), (24, 70, 700, 725), (1008, 160, 1148, 296)),
+}
+
+
+def decode_rgba(data: bytes) -> tuple[int, int, bytes]:
+    """Decode the non-interlaced RGBA8 PNGs the lab writes, without a third-party image library."""
+    if not data.startswith(b"\x89PNG\r\n\x1a\n"):
+        raise AssertionError("not a PNG")
+    at = 8
+    idat = bytearray()
+    width = height = 0
+    while at < len(data):
+        length = int.from_bytes(data[at:at + 4], "big")
+        kind = data[at + 4:at + 8]
+        chunk = data[at + 8:at + 8 + length]
+        at += 12 + length
+        if kind == b"IHDR":
+            width, height, depth, color, comp, filt, interlace = struct.unpack(">IIBBBBB", chunk)
+            if (depth, color, comp, filt, interlace) != (8, 6, 0, 0, 0):
+                raise AssertionError("expected a non-interlaced RGBA8 PNG")
+        elif kind == b"IDAT":
+            idat.extend(chunk)
+        elif kind == b"IEND":
+            break
+    raw = zlib.decompress(bytes(idat))
+    stride = width * 4
+    out = bytearray(height * stride)
+    previous = bytearray(stride)
+    at = 0
+    for y in range(height):
+        filter_kind = raw[at]
+        at += 1
+        row = bytearray(raw[at:at + stride])
+        at += stride
+        if filter_kind == 1:
+            for i in range(4, stride):
+                row[i] = (row[i] + row[i - 4]) & 255
+        elif filter_kind == 2:
+            for i in range(stride):
+                row[i] = (row[i] + previous[i]) & 255
+        elif filter_kind == 3:
+            for i in range(stride):
+                left = row[i - 4] if i >= 4 else 0
+                row[i] = (row[i] + ((left + previous[i]) >> 1)) & 255
+        elif filter_kind == 4:
+            for i in range(stride):
+                a = row[i - 4] if i >= 4 else 0
+                b = previous[i]
+                c = previous[i - 4] if i >= 4 else 0
+                p = a + b - c
+                pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+                pred = a if pa <= pb and pa <= pc else (b if pb <= pc else c)
+                row[i] = (row[i] + pred) & 255
+        elif filter_kind != 0:
+            raise AssertionError(f"unknown PNG filter {filter_kind}")
+        out[y * stride:(y + 1) * stride] = row
+        previous = row
+    return width, height, bytes(out)
+
+
+def region_pixels(width: int, pixels: bytes, box: tuple[int, int, int, int]) -> bytes:
+    x0, y0, x1, y1 = box
+    stride = width * 4
+    return b"".join(pixels[y * stride + x0 * 4:y * stride + x1 * 4] for y in range(y0, y1))
+
+
 class FakeCli:
     """Records the CLI command a standalone MCP tool asks for, without drawing a frame."""
 
@@ -269,6 +344,8 @@ class McpStandaloneTools(unittest.TestCase):
                 "name": "frame_graph", "arguments": {"package": "no-such-package"}}},
             {"id": "bad-node", "method": "tools/call", "params": {
                 "name": "pass_source", "arguments": {"package": "godot_ssr", "node": "no-such-node"}}},
+            {"id": "flag-node", "method": "tools/call", "params": {
+                "name": "pass_source", "arguments": {"package": "godot_ssr", "node": "--help"}}},
             {"id": "missing", "method": "tools/call", "params": {
                 "name": "inspect", "arguments": {"package": "godot_ssr", "node": "composite"}}},
         ]
@@ -285,6 +362,11 @@ class McpStandaloneTools(unittest.TestCase):
             self.assertEqual(tools[name]["inputSchema"]["required"][0], "package")
         self.assertNotIn("resources", tools)
         self.assertEqual(tools["inspect"]["inputSchema"]["required"], ["package", "node", "resource"])
+        params = tools["inspect"]["inputSchema"]["properties"]["params"]
+        self.assertEqual([branch["type"] for branch in params["oneOf"]], ["object", "string"])
+        values = params["oneOf"][0]["additionalProperties"]["oneOf"]
+        self.assertEqual(values[1]["items"], {"type": "number"})
+        self.assertEqual(values[1]["minItems"], 1)
         self.assertNotIn("godot_ssr", json.dumps({name: tools[name] for name in standalone}))
         self.assertEqual(reply_json(replies["graph"]["result"]), expected_graph)
         source = replies["source"]["result"]
@@ -294,6 +376,9 @@ class McpStandaloneTools(unittest.TestCase):
         self.assertIn("no investigation in package", replies["bad-package"]["result"]["content"][0]["text"])
         self.assertTrue(replies["bad-node"]["result"]["isError"])
         self.assertIn("no frame-graph node", replies["bad-node"]["result"]["content"][0]["text"])
+        self.assertTrue(replies["flag-node"]["result"]["isError"])
+        self.assertIn("no frame-graph node", replies["flag-node"]["result"]["content"][0]["text"])
+        self.assertNotIn("Usage:", replies["flag-node"]["result"]["content"][0]["text"])
         self.assertTrue(replies["missing"]["result"]["isError"])
         self.assertIn("`resource` must be a non-empty string", replies["missing"]["result"]["content"][0]["text"])
 
@@ -307,7 +392,7 @@ class McpStandaloneTools(unittest.TestCase):
         self.assertEqual(cli.calls[-1], ("json", (["graph", "--json"], True), "pkg"))
         source = server.call_standalone("pass_source", {"package": "pkg", "node": "pass"})
         self.assertEqual(source["content"][0]["text"], "fn pass() {}\n")
-        self.assertEqual(cli.calls[-1], ("text", ["pass-source", "pass"], "pkg"))
+        self.assertEqual(cli.calls[-1], ("text", ["pass-source", "--", "pass"], "pkg"))
         performance = server.call_standalone("performance", {"package": "pkg", "demo": "room"})
         self.assertEqual(reply_json(performance)["passes"], [])
         self.assertEqual(cli.calls[-1], ("json", (["performance", "--json", "--demo", "room"], False), "pkg"))
@@ -356,6 +441,12 @@ class McpStandaloneTools(unittest.TestCase):
         self.assertIsNone(error["status"])
         self.assertIn("timed out", error["message"])
         self.assertIn("still drawing", error["stderr"])
+        with tempfile.TemporaryDirectory() as output:
+            cli.output_dir = output
+            with mock.patch("subprocess.run", return_value=failed):
+                with self.assertRaises(mcp.ToolFailure):
+                    cli.snapshot("pkg", "viewer-dag", "dag")
+            self.assertEqual(list(Path(output).iterdir()), [])
 
     @unittest.skipUnless(os.environ.get("RENDER_LAB_TEST_GPU"), "requires an offscreen GPU")
     def test_mcp_graph_inspection_gpu(self) -> None:
@@ -397,23 +488,35 @@ class McpStandaloneTools(unittest.TestCase):
             "dag": "viewer-dag:room@composite",
             "graph_resources": "viewer-resources",
         }
+        expected: dict[str, dict[str, Any]] = {
+            "inspect": {"page": pages["inspect"], "package": "godot_ssr", "node": "composite",
+                        "resource": "hdr", "show": "color", "params": {"exposure": 0}},
+            "dag": {"page": pages["dag"], "package": "godot_ssr", "demo": "room", "nodes": ["composite"]},
+            "graph_resources": {"page": pages["graph_resources"], "package": "godot_ssr"},
+        }
         with tempfile.TemporaryDirectory() as root:
             for key, page in pages.items():
                 reply = replies[key]["result"]
                 self.assertFalse(reply["isError"], reply["content"][0])
-                metadata, image = reply["content"]
+                metadata_text, image = reply["content"]
+                metadata = json.loads(metadata_text["text"])
+                for field, value in expected[key].items():
+                    self.assertEqual(metadata.get(field), value, f"{key}: metadata `{field}`")
                 png = base64.b64decode(image["data"], validate=True)
                 self.assertTrue(png.startswith(b"\x89PNG\r\n\x1a\n"))
-                width, height = png_dimensions(png)
-                self.assertEqual((json.loads(metadata["text"])["width"],
-                                  json.loads(metadata["text"])["height"]), (width, height))
+                width, height, pixels = decode_rgba(png)
+                self.assertEqual((metadata["width"], metadata["height"]), (width, height))
+                self.assertEqual((width, height), (1600, 900))
                 direct = Path(root) / f"{key}.png"
                 rendered = lab("--package", "godot_ssr", "home", "--snapshot", str(direct), "--page", page)
                 self.assertEqual(rendered.returncode, 0, rendered.stderr)
-                cli_png = direct.read_bytes()
-                self.assertEqual(png_dimensions(cli_png), (width, height))
-                if key == "graph_resources":
-                    self.assertEqual(png, cli_png)
+                cli_width, cli_height, cli_pixels = decode_rgba(direct.read_bytes())
+                self.assertEqual((cli_width, cli_height), (width, height))
+                for box in STABLE_REGIONS[key]:
+                    self.assertEqual(
+                        region_pixels(width, pixels, box), region_pixels(width, cli_pixels, box),
+                        f"{key}: decoded pixels differ in stable region {box}",
+                    )
         performance = replies["performance"]["result"]
         self.assertFalse(performance["isError"], performance["content"][0])
         perf = reply_json(performance)

@@ -4,6 +4,7 @@ import base64
 import json
 import math
 import os
+import shutil
 import struct
 import subprocess
 import sys
@@ -26,6 +27,22 @@ PACKAGE_SCHEMA = {
 NODE_SCHEMA = {
     "type": "string",
     "description": "a node of the frame graph (`frame_graph` lists them)",
+}
+INSPECT_PARAMS_SCHEMA = {
+    "description": "inspector parameters: an object mapping names to a number or a nonempty list of numbers, "
+    "or a `name=value&...` query string",
+    "oneOf": [
+        {
+            "type": "object",
+            "additionalProperties": {
+                "oneOf": [
+                    {"type": "number"},
+                    {"type": "array", "items": {"type": "number"}, "minItems": 1},
+                ]
+            },
+        },
+        {"type": "string"},
+    ],
 }
 
 
@@ -91,9 +108,16 @@ def as_text(value: str | bytes | None) -> str:
 class Cli:
     """Runs the installed binary once per standalone tool call, without touching the RPC session."""
 
-    def __init__(self) -> None:
+    def __init__(self, output_dir: str | None = None) -> None:
         self.binary = os.environ["RENDER_LAB_BIN"]
         self.timeout = float(os.environ.get("RENDER_LAB_MCP_TIMEOUT", str(CLI_TIMEOUT)))
+        self._temp = None if output_dir is not None else tempfile.TemporaryDirectory(prefix="render-lab-mcp-")
+        self.output_dir = output_dir if output_dir is not None else self._temp.name
+
+    def close(self) -> None:
+        if self._temp is not None:
+            self._temp.cleanup()
+            self._temp = None
 
     def command(self, args: list[str], package: str | None) -> list[str]:
         return [self.binary] + (["--package", package] if package else []) + args
@@ -181,26 +205,31 @@ class Cli:
         return completed.stdout
 
     def snapshot(self, package: str, page: str, name: str) -> tuple[Object, bytes]:
-        directory = tempfile.mkdtemp(prefix="render-lab-mcp-")
+        directory = tempfile.mkdtemp(dir=self.output_dir)
         png = os.path.join(directory, f"{name}.png")
         args = ["home", "--snapshot", png, "--page", page]
-        completed = self.run(args, package)
-        if completed.returncode != 0:
-            raise self.failed(args, package, completed)
         try:
-            with open(png, "rb") as file:
-                data = file.read()
-        except OSError as exc:
-            raise ToolFailure(
-                "output",
-                f"the snapshot did not write `{png}`: {exc}",
-                page=page,
-                path=png,
-                status=completed.returncode,
-                stdout=tail(completed.stdout.strip()),
-                stderr=tail(completed.stderr.strip()),
-            ) from exc
-        width, height = png_size(data, png)
+            completed = self.run(args, package)
+            if completed.returncode != 0:
+                raise self.failed(args, package, completed)
+            try:
+                with open(png, "rb") as file:
+                    data = file.read()
+            except OSError as exc:
+                raise ToolFailure(
+                    "output",
+                    f"the snapshot did not write `{png}`: {exc}",
+                    page=page,
+                    path=png,
+                    status=completed.returncode,
+                    stdout=tail(completed.stdout.strip()),
+                    stderr=tail(completed.stderr.strip()),
+                ) from exc
+            width, height = png_size(data, png)
+        except Exception:
+            # A failed call must not leave its per-call directory behind.
+            shutil.rmtree(directory, ignore_errors=True)
+            raise
         return {"page": page, "width": width, "height": height, "path": png}, data
 
 
@@ -325,7 +354,7 @@ def standalone_catalog() -> dict[str, Object]:
             "name": "inspect",
             "description": "Render a PNG of a frame-graph resource right after a node, as the "
             "`viewer-inspect:<node>.<resource>[/<show>][?<param>=<value>&...]` page shows it. `params` maps "
-            "inspector parameter names to a number or a list of numbers, or is a query string." + image_note,
+            "inspector parameter names to a number or a nonempty list of numbers, or is a query string." + image_note,
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -333,11 +362,7 @@ def standalone_catalog() -> dict[str, Object]:
                     "node": NODE_SCHEMA,
                     "resource": {"type": "string", "description": "a resource of the frame graph"},
                     "show": {"type": "string", "description": "the inspector visualizer name (e.g. color, depth)"},
-                    "params": {
-                        "type": "object",
-                        "description": "inspector parameters by name: a number or a list of numbers each",
-                        "additionalProperties": {"type": ["number", "array"]},
-                    },
+                    "params": INSPECT_PARAMS_SCHEMA,
                 },
                 "required": ["package", "node", "resource"],
                 "additionalProperties": False,
@@ -379,9 +404,10 @@ def standalone_catalog() -> dict[str, Object]:
         },
         "performance": {
             "name": "performance",
-            "description": "Measure an installed investigation's frame and return GPU time per pass (mean, p95, "
-            "and last), plus recent frames' GPU and wall-clock times. Opens its own offscreen session, leaving "
-            "the open demonstration unchanged.",
+            "description": "Measure an installed investigation's frame in an offscreen session and return the "
+            "RPC `perf` view: opens and settles the demonstration, draws 60 more frames, then reports each pass's "
+            "mean and p95 over up to the latest 30 measured frames, its last measured time, the collected frame "
+            "GPU totals, and recent wall-clock frame intervals. Leaves the open demonstration unchanged.",
             "inputSchema": {
                 "type": "object",
                 "properties": {"package": PACKAGE_SCHEMA, "demo": demo},
@@ -451,10 +477,23 @@ def error(code: int, message: str) -> Object:
 class Server:
     def __init__(self, rpc: Rpc, cli: Cli | None = None) -> None:
         self.rpc = rpc
-        self.cli = cli or Cli()
+        self._temp = None
+        if cli is None:
+            self._temp = tempfile.TemporaryDirectory(prefix="render-lab-mcp-")
+            self.cli = Cli(self._temp.name)
+        else:
+            self.cli = cli
         self.tools = catalog(rpc)
         self.initialized = False
         self.ready = False
+
+    def close(self) -> None:
+        close = getattr(self.cli, "close", None)
+        if close is not None:
+            close()
+        if self._temp is not None:
+            self._temp.cleanup()
+            self._temp = None
 
     def call_standalone(self, name: str, args: Object) -> Object:
         try:
@@ -466,7 +505,7 @@ class Server:
                 check_args(args, ("package", "node"))
                 package = string_arg(args, "package")
                 node = string_arg(args, "node")
-                return text_content(self.cli.text(["pass-source", node], package))
+                return text_content(self.cli.text(["pass-source", "--", node], package))
             if name == "performance":
                 check_args(args, ("package", "demo"))
                 package = string_arg(args, "package")
@@ -574,6 +613,7 @@ class Server:
 
 def main() -> None:
     rpc = Rpc()
+    server: Server | None = None
     try:
         server = Server(rpc)
         for line in sys.stdin.buffer:
@@ -581,6 +621,8 @@ def main() -> None:
             if response is not None:
                 print(encode(response), flush=True)
     finally:
+        if server is not None:
+            server.close()
         rpc.close()
 
 
