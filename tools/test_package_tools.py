@@ -224,11 +224,14 @@ class PackageTools(unittest.TestCase):
             {"id": 1, "method": "initialize", "params": {"protocolVersion": "2025-11-25"}},
             {"method": "notifications/initialized"},
             {"id": 2, "method": "tools/call", "params": {"name": name, "arguments": args}},
+            {"id": 3, "method": "ping"},
         ]
         lines = "".join(json.dumps({"jsonrpc": "2.0", **r}) + "\n" for r in requests)
         result = lab("tool", "mcp", lines=lines, **env)
         self.assertEqual(result.returncode, 0, result.stderr)
-        return json.loads(result.stdout.splitlines()[-1])["result"]
+        _, reply, ping = map(json.loads, result.stdout.splitlines())
+        self.assertEqual(ping, {"jsonrpc": "2.0", "id": 3, "result": {}})
+        return reply["result"]
 
     def test_image_errors(self) -> None:
         for name, args, message in [
@@ -276,6 +279,22 @@ class PackageTools(unittest.TestCase):
             refused = self.image_tool("compare", args)
             self.assertTrue(refused["isError"])
             self.assertIn("Cannot decode", refused["content"][0]["text"])
+
+    def test_compare_malformed_png_keeps_server_alive(self) -> None:
+        try:
+            from PIL import Image
+        except ImportError:
+            self.skipTest("requires Pillow")
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "broken.png"
+            Image.new("RGB", (1, 1)).save(path)
+            png = path.read_bytes()
+            # Insert an empty colour profile after the image data, just before IEND.
+            profile = bytes(4) + b"iCCP" + zlib.crc32(b"iCCP").to_bytes(4, "big")
+            path.write_bytes(png[:-12] + profile + png[-12:])
+            result = self.image_tool("compare", {"a": str(path), "b": str(path)})
+            self.assertTrue(result["isError"])
+            self.assertIn("Cannot decode", result["content"][0]["text"])
 
     @unittest.skipUnless(os.environ.get("RENDER_LAB_TEST_GPU"), "requires an offscreen GPU")
     def test_image_pixels(self) -> None:

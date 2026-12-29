@@ -215,7 +215,7 @@ def compare(args: Object, directory: Path, metadata: Object) -> list[Path]:
         try:
             with Image.open(original, formats=["PNG"]) as image:
                 pixels = image.convert("RGBA")
-        except (Image.DecompressionBombError, SyntaxError) as exc:
+        except (Image.DecompressionBombError, IndexError, OSError, SyntaxError, ValueError) as exc:
             raise ValueError(f"Cannot decode {original}: {exc}") from exc
         if isinstance(source, str):
             pixels.save(path)
