@@ -8,6 +8,9 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
+
+from packages.mcp.tools import mcp_utils as utils
 
 LAB = Path(__file__).resolve().parents[1] / "target/release/render-lab"
 if os.name == "nt":
@@ -21,6 +24,72 @@ def lab(*args: str, lines: str = "", **env: str) -> subprocess.CompletedProcess[
         [LAB, *args], env=settings, input=lines, capture_output=True,
         text=True, encoding="utf-8", timeout=90,
     )
+
+
+class McpUtilities(unittest.TestCase):
+    def test_registration(self) -> None:
+        schema = utils.parameters(["page"], page={"type": "string"})
+        tools = {}
+        utils.add_tool(tools, "snapshot", "Draw a page", schema)
+        self.assertFalse(tools["snapshot"]["inputSchema"]["additionalProperties"])
+        with self.assertRaises(ValueError):
+            utils.add_tool(tools, "snapshot", "Duplicate", {})
+
+    @patch.dict(os.environ, RENDER_LAB_BIN="render-lab")
+    def test_cli_errors(self) -> None:
+        with patch("subprocess.run", side_effect=subprocess.TimeoutExpired("render-lab", 3)):
+            with self.assertRaisesRegex(RuntimeError, "timed out after 3s"):
+                utils.cli("--list", timeout=3)
+        report = subprocess.CompletedProcess([], 1, b'{"passed":false}', b"failed")
+        with patch("subprocess.run", return_value=report):
+            result = utils.run_cli("graph", "--json", package="godot_ssr")
+            self.assertEqual(result.returncode, 1)
+            self.assertFalse(json.loads(result.stdout)["passed"])
+            with self.assertRaisesRegex(RuntimeError, "exited with 1: failed"):
+                utils.cli("--list")
+
+    @patch.dict(os.environ, RENDER_LAB_BIN=str(LAB), RENDER_LAB_ONLY_PACKAGES="render_lab,mcp,godot_ssr")
+    @unittest.skipUnless(os.environ.get("RENDER_LAB_TEST_GPU"), "requires an offscreen GPU")
+    def test_standalone_snapshot(self) -> None:
+        with tempfile.TemporaryDirectory() as root:
+            path = utils.snapshot(Path(root), "loading", "godot_ssr", width=320, height=180)
+            data = path.read_bytes()
+            self.assertEqual(int.from_bytes(data[16:20], "big"), 320)
+            self.assertEqual(int.from_bytes(data[20:24], "big"), 180)
+            block = utils.png_block(data)
+            self.assertEqual(base64.b64decode(block["data"], validate=True), data)
+            self.assertEqual(utils.png_block(block["data"]), block)
+
+    def test_snapshot_rejects_side_effects(self) -> None:
+        for page in ("select-download-install", "viewer-remote", "--help", 123):
+            with self.assertRaises(ValueError):
+                utils.snapshot(Path("."), page)
+
+    def test_snapshot_dimensions(self) -> None:
+        with tempfile.TemporaryDirectory() as root, patch.object(utils, "cli") as cli:
+            for size in (63, 8193, True, 64.5):
+                with self.assertRaises(ValueError):
+                    utils.snapshot(Path(root), "loading", width=size)
+                with self.assertRaises(ValueError):
+                    utils.snapshot(Path(root), "loading", height=size)
+            cli.assert_not_called()
+            self.assertEqual(list(Path(root).iterdir()), [])
+
+    def test_failed_snapshot_removes_only_its_own_directory(self) -> None:
+        def partial(*args: str, package: str | None = None) -> str:
+            Path(args[2]).write_bytes(b"partial")
+            raise RuntimeError("CLI failed")
+
+        with tempfile.TemporaryDirectory() as root:
+            kept = Path(root) / "previous"
+            kept.mkdir()
+            with patch.object(utils, "cli", side_effect=partial):
+                with self.assertRaisesRegex(RuntimeError, "CLI failed"):
+                    utils.snapshot(Path(root), "loading", width=64, height=8192)
+            with patch.object(utils, "cli", return_value=""):
+                with self.assertRaisesRegex(RuntimeError, "did not write"):
+                    utils.snapshot(Path(root), "loading")
+            self.assertEqual(list(Path(root).iterdir()), [kept])
 
 
 class PackageTools(unittest.TestCase):
