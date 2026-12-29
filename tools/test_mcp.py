@@ -24,16 +24,16 @@ class Adapter(unittest.IsolatedAsyncioTestCase):
         self.binary.touch()
         self.lab = mcp.Lab(self.root, self.binary, self.root)
         self.server = mcp.Server(self.lab)
-        self.server.version = mcp.VERSIONS[0]
+        self.server.version = mcp.utils.VERSIONS[0]
         self.server.ready = True
         self.addAsyncCleanup(self.server.rpc.close)
 
     async def test_cli(self) -> None:
-        self.lab.binary = Path(sys.executable)
+        self.lab = mcp.Lab(self.root, Path(sys.executable), self.root)
         self.assertEqual(await self.lab.cli("-c", "print('[1]')"), [1])
         with self.assertRaises(json.JSONDecodeError):
             await self.lab.cli("-c", "print('bad')")
-        with self.assertRaisesRegex(RuntimeError, "exited 3: detail"):
+        with self.assertRaisesRegex(RuntimeError, "exited with 3: detail"):
             await self.lab.cli("-c", "import sys; print('detail', file=sys.stderr); sys.exit(3)")
         self.lab.timeout = 0.1
         with self.assertRaisesRegex(RuntimeError, "timed out"):
@@ -52,7 +52,7 @@ for line in sys.stdin:
         rpc = self.server.rpc
         rpc.notify = notes.append
 
-        def fake(command: list[str], **kwargs: object) -> subprocess.Popen[bytes]:
+        def fake(command: list[str], **kwargs: object) -> subprocess.Popen[str]:
             return spawn([sys.executable, "-c", script], **kwargs)
 
         with patch.object(subprocess, "Popen", fake):
@@ -102,7 +102,7 @@ for line in sys.stdin:
         report = {"checks": [{"matches": False}]}
         self.lab.cli.side_effect = ["a  eng/path  Some title\n", report]
         reply = await self.server.handle("tools/call", {"name": "query_layout", "arguments": {"package": "a:eng/path"}})
-        self.lab.cli.assert_awaited_with("--package", "a:eng/path", "layout", "--json", text=False)
+        self.lab.cli.assert_awaited_with("layout", "--json", package="a:eng/path", text=False)
         self.assertEqual(json.loads(reply["result"]["content"][0]["text"]), report)
         self.assertFalse(self.server.gpu.path.exists())
 

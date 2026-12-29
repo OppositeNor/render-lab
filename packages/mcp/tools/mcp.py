@@ -5,20 +5,24 @@ import asyncio
 import base64
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+import importlib.util
 import json
 import os
 from pathlib import Path
-import subprocess
 import sys
 import tempfile
 from typing import Any, Awaitable, BinaryIO, Callable
 from uuid import uuid4
 
-Object = dict[str, Any]
-# 2025-03-26 requires receiving JSON-RPC batches. This loop handles single messages.
-VERSIONS = ("2025-11-25", "2025-06-18", "2024-11-05")
+# The isolated Python launcher omits the script directory from the import path.
+spec = importlib.util.spec_from_file_location("mcp_utils", Path(__file__).with_name("mcp_utils.py"))
+assert spec and spec.loader
+utils = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(utils)
+
+Object = utils.Object
 JOBS = {"experiment", "selftest"}
-PRIVATE = {"read": {"format"}, "experiment": {"out"}, "selftest": {"workDir", "ffmpeg"}}
+PRIVATE = {"experiment": ("out",), "selftest": ("workDir", "ffmpeg")}
 QUERIES = {
     "query_layout": ("Check Rust records against WGSL layouts.", "layout", "--json"),
     "query_values": ("List the investigation's values.", "values", "--json"),
@@ -28,29 +32,21 @@ QUERIES = {
 RELATED = "io.modelcontextprotocol/related-task"
 
 
-def encode(value: object) -> str:
-    return json.dumps(value, allow_nan=False, separators=(",", ":"))
-
-
 def emit(message: Object) -> None:
-    print(encode({"jsonrpc": "2.0", **message}), flush=True)
+    print(utils.encode({"jsonrpc": "2.0", **message}), flush=True)
 
 
 def content(value: object, failed: bool = False) -> Object:
-    result = {"content": [{"type": "text", "text": encode(value)}], "isError": failed}
+    result = utils.content(value, failed)
     if isinstance(value, dict) and not failed:
         result["structuredContent"] = value
     return result
 
 
-def image(metadata: Object, data: str) -> Object:
+def image(metadata: Object, data: str | bytes) -> Object:
     response = content(metadata)
-    response["content"].append({"type": "image", "mimeType": "image/png", "data": data})
+    response["content"].append(utils.png_block(data))
     return response
-
-
-def error(code: int, message: str) -> Object:
-    return {"error": {"code": code, "message": message}}
 
 
 class Gpu:
@@ -97,24 +93,15 @@ class Lab:
         self.binary = binary
         self.output = output
         # Keep a packaged self-test's report writable when the build machine's root is absent.
-        self.env = dict(os.environ, RENDER_LAB_ROOT=str(root if root.is_dir() else output))
+        self.env = dict(os.environ, RENDER_LAB_ROOT=str(root if root.is_dir() else output), RENDER_LAB_BIN=str(binary))
         self.timeout = 120
 
     def directory(self) -> Path:
         return Path(tempfile.mkdtemp(dir=self.output))
 
-    async def cli(self, *args: str, text: bool = False) -> Any:
-        try:
-            child = await asyncio.to_thread(
-                subprocess.run, [self.binary, *args], env=self.env, stdin=subprocess.DEVNULL,
-                capture_output=True, timeout=self.timeout,
-            )
-        except subprocess.TimeoutExpired:
-            raise RuntimeError(f"render-lab timed out after {self.timeout}s") from None
-        if child.returncode:
-            detail = child.stderr.decode("utf-8", "replace")[-4096:]
-            raise RuntimeError(f"render-lab exited {child.returncode}: {detail}")
-        return child.stdout.decode("utf-8") if text else json.loads(child.stdout)
+    async def cli(self, *args: str, package: str | None = None, text: bool = False) -> Any:
+        output = await asyncio.to_thread(utils.cli, *args, package=package, timeout=self.timeout, env=self.env)
+        return output if text else json.loads(output)
 
     async def investigations(self) -> list[Object]:
         rows = []
@@ -137,89 +124,67 @@ class Lab:
             return content(await self.investigations())
         if name == "packages":
             return content(await self.cli("packages", "--json"))
-        package = args["package"]
         if name == "snapshot":
-            page = args["page"]
-            if not isinstance(page, str) or not (
-                page in {"title", "fields", "packages", "starting", "loading", "select", "select-knowledge"}
-                or page.split(":", 1)[0].split("@", 1)[0] == "viewer"
-                or (page.startswith("viewer-") and not page.startswith("viewer-remote"))
-            ):
-                raise ValueError("Expected a local offscreen page, such as viewer or viewer-graph")
-            png = self.directory() / "snapshot.png"
-            await self.cli("--package", package, "home", "--snapshot", str(png), "--page", page, text=True)
-            return image({"path": str(png)}, base64.b64encode(png.read_bytes()).decode("ascii"))
+            png = await asyncio.to_thread(utils.snapshot, self.output, **args, env=self.env)
+            return image({"path": str(png)}, png.read_bytes())
         _, *command = QUERIES[name]
-        return content(await self.cli("--package", package, *command, text=name == "check_scripts"))
+        return content(await self.cli(*command, package=args["package"], text=name == "check_scripts"))
 
 
-class Rpc:
+class AsyncRpc:
+    """Serialize calls to the shared client and deliver progress on the event loop."""
+
     def __init__(self, lab: Lab) -> None:
         self.lab = lab
-        self.process: subprocess.Popen[bytes] | None = None
-        self.sequence = 0
+        self.client: utils.Rpc | None = None
         self.lock = asyncio.Lock()
         self.stamp: int | None = None
         self.notify: Callable[[Object], None] | None = None
 
     def alive(self) -> bool:
-        return self.process is not None and self.process.poll() is None
+        return self.client is not None and self.client.process.poll() is None
 
     async def start(self, stamp: int) -> None:
         await self.close()
-        self.process = subprocess.Popen(
-            [self.lab.binary, "rpc"], env=self.lab.env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-        )
+        self.client = utils.Rpc(self.lab.env)
         self.stamp = stamp
 
     async def request(self, method: str, params: Object) -> Object:
-        process = self.process
+        client = self.client
         async with self.lock:
-            if not process or process is not self.process or not process.stdin or not process.stdout:
+            if client is None or client is not self.client:
                 raise RuntimeError("Render Lab RPC is not running")
-            self.sequence += 1
-            message = {"jsonrpc": "2.0", "id": self.sequence, "method": method, "params": params}
-            process.stdin.write((encode(message) + "\n").encode())
-            process.stdin.flush()
-            while line := await asyncio.to_thread(process.stdout.readline):
-                reply = json.loads(line)
-                if "id" not in reply:
-                    if self.notify:
-                        self.notify(reply)
-                    continue
-                if reply["id"] != self.sequence:
-                    raise RuntimeError("Unexpected Render Lab RPC response ID")
-                return reply
-            raise RuntimeError("Render Lab RPC stopped")
+            loop = asyncio.get_running_loop()
+            notify = self.notify
+
+            def forward(note: Object) -> None:
+                if notify:
+                    loop.call_soon_threadsafe(notify, note)
+
+            return await asyncio.to_thread(client.request, method, params, forward)
 
     async def close(self) -> None:
-        process, self.process = self.process, None
-        if process:
-            try:
-                await asyncio.to_thread(process.communicate, timeout=5)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                await asyncio.to_thread(process.communicate)
+        async with self.lock:
+            client, self.client = self.client, None
+            if client:
+                await asyncio.to_thread(client.close)
 
 
 def catalog(methods: list[Object], tasks: bool) -> tuple[dict[str, Object], dict[str, str]]:
     tools: dict[str, Object] = {}
     rpc = {}
 
-    def add(name: str, description: str, schema: Object) -> None:
-        if name in tools:
-            raise ValueError(f"Duplicate tool {name}")
-        tools[name] = {"name": name, "description": description, "inputSchema": schema}
-
     def cli(name: str, description: str, *keys: str) -> None:
-        add(name, description, {"type": "object", "additionalProperties": False,
-                                "properties": {key: {"type": "string"} for key in keys},
-                                "required": list(keys)})
+        schema = utils.parameters(list(keys), **{key: {"type": "string"} for key in keys})
+        utils.add_tool(tools, name, description, schema)
 
     cli("status", "Report the lab root, binary, modification time and RPC health.")
     cli("list_investigations", "List installed investigation packages, paths and titles.")
     cli("packages", "List all packages and their loading status.")
-    cli("snapshot", "Render a local offscreen page such as viewer:<demo> or viewer-graph.", "package", "page")
+    size = {"type": "integer", "minimum": 64, "maximum": 8192}
+    snapshot = utils.parameters(["page"], page={"type": "string"}, package={"type": "string"},
+                                width=size, height=size)
+    utils.add_tool(tools, "snapshot", "Render a local offscreen page such as viewer:<demo> or viewer-graph.", snapshot)
     for name, (description, *_) in QUERIES.items():
         cli(name, description, "package")
     for method in methods:
@@ -227,15 +192,7 @@ def catalog(methods: list[Object], tasks: bool) -> tuple[dict[str, Object], dict
             continue
         key = method["name"]
         name = "session_" + key.replace(".", "_")
-        schema = method["params"]
-        for hidden in PRIVATE.get(key, ()):
-            schema["properties"].pop(hidden, None)
-        description = method["description"]
-        if method["needsSession"]:
-            description += " Call session_open first."
-        if key == "read":
-            description = "Return a PNG image of the requested target. Call session_open first."
-        add(name, description, schema)
+        utils.add_session_tool(tools, name, method, hidden=PRIVATE.get(key, ()))
         rpc[name] = key
         if tasks and key in JOBS:
             tools[name]["execution"] = {"taskSupport": "optional"}
@@ -282,7 +239,7 @@ class Job:
 class Server:
     def __init__(self, lab: Lab) -> None:
         self.lab = lab
-        self.rpc = Rpc(lab)
+        self.rpc = AsyncRpc(lab)
         self.gpu = Gpu(lab.root)
         self.queue = asyncio.Lock()
         self.version = ""
@@ -307,9 +264,9 @@ class Server:
         await self.rpc.start(stamp)
         reply = await self.rpc.request("describe", {})
         if "error" in reply:
-            raise RuntimeError(encode(reply["error"]))
+            raise RuntimeError(utils.encode(reply["error"]))
         methods = reply["result"]["methods"]
-        self.tools, self.methods = catalog(methods, self.version == VERSIONS[0])
+        self.tools, self.methods = catalog(methods, self.version == utils.VERSIONS[0])
         self.draws = {m["name"] for m in methods if m["draws"]}
 
     def status(self) -> Object:
@@ -324,7 +281,7 @@ class Server:
                     await self.rpc.request("job.cancel", {"id": job.number})
                 reply = await self.rpc.request("job.status", {"id": job.number})
                 if "error" in reply:
-                    raise RuntimeError(encode(reply["error"]))
+                    raise RuntimeError(utils.encode(reply["error"]))
                 status = reply["result"]
                 if status["state"] != "running":
                     job.status = {"passed": "completed", "failed": "failed", "cancelled": "cancelled"}[status["state"]]
@@ -348,17 +305,17 @@ class Server:
         key = params.get("taskId")
         job = self.tasks.get(key) if isinstance(key, str) else None
         if not job:
-            return error(-32602, "Unknown task")
+            return utils.error(-32602, "Unknown task")
         if method == "tasks/cancel":
             if job.done.is_set():
-                return error(-32602, "Task already finished")
+                return utils.error(-32602, "Task already finished")
             reply = await self.rpc.request("job.cancel", {"id": job.number})
             if "error" in reply:
-                return error(-32603, encode(reply["error"]))
+                return utils.error(-32603, utils.encode(reply["error"]))
             await job.done.wait()
             if job.status != "cancelled":
                 # The child may have exited between the status check and the cancellation.
-                return error(-32602, "Task already finished")
+                return utils.error(-32602, "Task already finished")
         if method == "tasks/result":
             await job.done.wait()
             return {"result": job.result | {"_meta": {RELATED: {"taskId": key}}}}
@@ -435,13 +392,13 @@ class Server:
     async def invoke(self, params: Object) -> Object:
         name, args = params.get("name"), params.get("arguments", {})
         if not isinstance(name, str) or name not in self.tools or not isinstance(args, dict):
-            return error(-32602, "Expected a listed tool name and an arguments object")
+            return utils.error(-32602, "Expected a listed tool name and an arguments object")
         key = self.methods.get(name)
         if "task" in params:
-            if key not in JOBS or self.version != VERSIONS[0]:
-                return error(-32601, "Tool does not support tasks")
+            if key not in JOBS or self.version != utils.VERSIONS[0]:
+                return utils.error(-32601, "Tool does not support tasks")
             if not isinstance(params["task"], dict):
-                return error(-32602, "Expected a task object")
+                return utils.error(-32602, "Expected a task object")
         schema = self.tools[name]["inputSchema"]
         if extra := args.keys() - schema["properties"].keys():
             return {"result": content(f"Unknown argument: {min(extra)}", True)}
@@ -474,23 +431,23 @@ class Server:
         if method == "initialize" and not self.version:
             version = params.get("protocolVersion")
             if not isinstance(version, str):
-                return error(-32602, "Expected protocolVersion")
-            self.version = version if version in VERSIONS else VERSIONS[0]
+                return utils.error(-32602, "Expected protocolVersion")
+            self.version = utils.negotiate(version)
             capabilities: Object = {"tools": {}}
-            if self.version == VERSIONS[0]:
+            if self.version == utils.VERSIONS[0]:
                 capabilities["tasks"] = {"list": {}, "cancel": {}, "requests": {"tools": {"call": {}}}}
             return {"result": {
                 "protocolVersion": self.version, "capabilities": capabilities,
                 "serverInfo": {"name": "render-lab", "version": os.environ.get("RENDER_LAB_VERSION", "dev")},
             }}
         if not self.ready:
-            return error(-32600, "Complete initialization first")
-        if method in ("tasks/list", "tasks/get", "tasks/result", "tasks/cancel") and self.version == VERSIONS[0]:
+            return utils.error(-32600, "Complete initialization first")
+        if method in ("tasks/list", "tasks/get", "tasks/result", "tasks/cancel") and self.version == utils.VERSIONS[0]:
             return await self.task(method, params)
         if method not in ("tools/list", "tools/call"):
-            return error(-32601, "Unknown method")
+            return utils.error(-32601, "Unknown method")
         if not isinstance(params.get("_meta", {}), dict):
-            return error(-32602, "Expected a metadata object")
+            return utils.error(-32602, "Expected a metadata object")
         name = params.get("name")
         if method == "tools/call" and "task" not in params:
             # A queued draw must never keep the caller from stopping the job ahead of it.
@@ -509,30 +466,20 @@ class Server:
             raise
 
     async def respond(self, line: bytes) -> Object | None:
-        response: Object = {"id": None}
-        try:
-            request = json.loads(line.decode("utf-8"))
-        except (ValueError, RecursionError):
-            return response | error(-32700, "Invalid JSON")
-        if not isinstance(request, dict) or request.get("jsonrpc") != "2.0":
-            return response | error(-32600, "Invalid request")
-        method = request.get("method")
-        if not isinstance(method, str):
-            return response | error(-32600, "Expected a method")
+        request = utils.parse(line)
+        if "method" not in request:
+            return request
+        method = request["method"]
         if "id" not in request:
             if method == "notifications/initialized" and self.version:
                 self.ready = True
             return None
-        if type(request["id"]) not in (int, str):
-            return response | error(-32600, "Expected an integer or string ID")
-        response["id"] = request["id"]
+        response = {"id": request["id"]}
         params = request.get("params", {})
-        if not isinstance(params, dict):
-            return response | error(-32602, "Expected an object")
         try:
             return response | await self.handle(method, params)
         except (RuntimeError, OSError, ValueError, RecursionError) as exc:
-            return response | error(-32603, str(exc))
+            return response | utils.error(-32603, str(exc))
 
     async def send(self, line: bytes) -> None:
         response = await self.respond(line)

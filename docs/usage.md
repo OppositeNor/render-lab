@@ -125,8 +125,9 @@ any running job ends. Open the demonstration again.
   tools with dots replaced by underscores. Keep stdin open until the replies arrive.
   Closing it abandons queued calls and requests cancellation of a running job.
 - `query_layout`, `query_graph`, `query_values`, `check_scripts` and `snapshot` run separate
-  commands with a 120-second timeout. Each takes `package`. For `snapshot`, also pass a
-  local `page` such as `viewer:room` or `viewer-graph`. PNG paths and experiment outputs
+  commands with a 120-second timeout. The queries and script check require `package`.
+  For `snapshot`, pass a local `page` such as `viewer:room` or `viewer-graph`. The package,
+  `width` and `height` (64–8192 pixels) are optional. PNG paths and experiment outputs
   are temporary and disappear when the server exits. Self-test reports stay in `build/rpc`.
 - `session_experiment` and `session_selftest` return a job number for `session_job_status`
   and `session_job_cancel` (argument `id`). Job numbers expire when the RPC process restarts.
