@@ -4,6 +4,7 @@ import base64
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 from typing import Any
@@ -116,14 +117,19 @@ def snapshot(root: Path, page: str, package: str | None = None, *,
     options = []
     for key, size in (("--width", width), ("--height", height)):
         if size is not None:
-            if type(size) is not int or not 1 <= size <= 8192:
-                raise ValueError(f"Expected {key} between 1 and 8192")
+            if type(size) is not int or not 64 <= size <= 8192:
+                raise ValueError(f"Expected {key} between 64 and 8192")
             options.extend([key, str(size)])
     path = Path(tempfile.mkdtemp(dir=root)) / "snapshot.png"
-    cli("home", "--snapshot", str(path), "--page", page, *options, package=package)
-    if not path.is_file():
-        raise RuntimeError("Render Lab did not write the snapshot")
-    return path
+    try:
+        cli("home", "--snapshot", str(path), "--page", page, *options, package=package)
+        if not path.is_file():
+            raise RuntimeError("Render Lab did not write the snapshot")
+        return path
+    except BaseException:
+        # Remove partial output from this call and preserve the original error.
+        shutil.rmtree(path.parent, ignore_errors=True)
+        raise
 
 
 def error(code: int, message: str) -> Object:

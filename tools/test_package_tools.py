@@ -65,6 +65,32 @@ class McpUtilities(unittest.TestCase):
             with self.assertRaises(ValueError):
                 utils.snapshot(Path("."), page)
 
+    def test_snapshot_dimensions(self) -> None:
+        with tempfile.TemporaryDirectory() as root, patch.object(utils, "cli") as cli:
+            for size in (63, 8193, True, 64.5):
+                with self.assertRaises(ValueError):
+                    utils.snapshot(Path(root), "loading", width=size)
+                with self.assertRaises(ValueError):
+                    utils.snapshot(Path(root), "loading", height=size)
+            cli.assert_not_called()
+            self.assertEqual(list(Path(root).iterdir()), [])
+
+    def test_failed_snapshot_removes_only_its_own_directory(self) -> None:
+        def partial(*args: str, package: str | None = None) -> str:
+            Path(args[2]).write_bytes(b"partial")
+            raise RuntimeError("CLI failed")
+
+        with tempfile.TemporaryDirectory() as root:
+            kept = Path(root) / "previous"
+            kept.mkdir()
+            with patch.object(utils, "cli", side_effect=partial):
+                with self.assertRaisesRegex(RuntimeError, "CLI failed"):
+                    utils.snapshot(Path(root), "loading", width=64, height=8192)
+            with patch.object(utils, "cli", return_value=""):
+                with self.assertRaisesRegex(RuntimeError, "did not write"):
+                    utils.snapshot(Path(root), "loading")
+            self.assertEqual(list(Path(root).iterdir()), [kept])
+
 
 class PackageTools(unittest.TestCase):
     def test_missing_runtime(self) -> None:
