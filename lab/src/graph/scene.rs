@@ -296,6 +296,10 @@ impl FrameGraph {
     }
 }
 
+/// The sky pipeline's entry points (src/pipelines.rs), in the scene module: a pass into the HDR target draws it
+/// before its meshes.
+const SKY_ENTRIES: [&str; 2] = ["fullscreenVS", "skyFS"];
+
 /// The shader module node `node` is compiled from (src/shaders.rs) and the
 /// entry points its pipelines use, with `shading` the frame's (none: the
 /// lab's own scene pass): what the frame graph's source view shows.
@@ -312,10 +316,18 @@ pub fn source_of(shading: Option<&SceneShading>, node: &Node) -> (&'static str, 
                 "lineFS",
                 "pointVS",
                 "pointFS",
+                "cuboidVS",
+                "cuboidFS",
             ],
         ),
         (Step::Composite, _) => (crate::shaders::SCENE, vec!["fullscreenVS", "compositeFS"]),
-        (Step::Scene, _) => (crate::shaders::SCENE, vec!["sceneVS", "sceneFS"]),
+        (Step::Scene, _) => (
+            crate::shaders::SCENE,
+            SKY_ENTRIES
+                .into_iter()
+                .chain(["sceneVS", "sceneFS"])
+                .collect(),
+        ),
         (Step::Raster(i), Some(s)) => (s.module, raster_entries(s, i)),
         (Step::Program(i), Some(s)) => (
             s.module,
@@ -340,16 +352,24 @@ fn program_entries(pass: &crate::investigation::ProgramPass) -> Vec<&'static str
     }
 }
 
-/// The entry points raster pass `i` draws with: the depth views' vertex entry for each layer, else its vertex entry
-/// and its fragment entry (if any).
+/// The entry points raster pass `i` draws with: the depth views' vertex entry for each layer, else the HDR sky's
+/// entries followed by its vertex entry and its fragment entry (if any).
 fn raster_entries(s: &SceneShading, i: usize) -> Vec<&'static str> {
-    use crate::investigation::RasterDepth;
+    use crate::investigation::{RasterColor, RasterDepth};
     let Some(r) = s.rasters.get(i) else {
         return Vec::new();
     };
     match (r.depth, s.depth_views) {
         (RasterDepth::Layers, Some(d)) => d.vertices.to_vec(),
-        _ => std::iter::once(r.vertex).chain(r.fragment).collect(),
+        _ => {
+            let mut entries = Vec::new();
+            if r.color == RasterColor::Hdr {
+                entries.extend(SKY_ENTRIES);
+            }
+            entries.push(r.vertex);
+            entries.extend(r.fragment);
+            entries
+        }
     }
 }
 

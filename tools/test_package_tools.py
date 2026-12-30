@@ -503,6 +503,20 @@ class McpFrameGraphTools(unittest.TestCase):
         self.assertEqual(raster.returncode, 0, raster.stderr)
         self.assertEqual(json.loads(raster.stdout)["entries"], ["sdfgiVoxelizeVS", "sdfgiVoxelizeFS"])
 
+    def test_pass_source_draw_entries(self) -> None:
+        overlay = lab("--package", "godot_ssr", "pass-source", "--json", "overlay")
+        self.assertEqual(overlay.returncode, 0, overlay.stderr)
+        self.assertEqual(
+            json.loads(overlay.stdout)["entries"],
+            ["ghostVS", "ghostFS", "segmentVS", "boxVS", "lineFS", "pointVS", "pointFS", "cuboidVS", "cuboidFS"],
+        )
+        forward = lab("--package", "godot_ssr", "pass-source", "--json", "ssrForwardFS")
+        self.assertEqual(forward.returncode, 0, forward.stderr)
+        self.assertEqual(
+            json.loads(forward.stdout)["entries"],
+            ["fullscreenVS", "skyFS", "sceneVS", "ssrForwardFS"],
+        )
+
     @unittest.skipUnless(os.environ.get("RENDER_LAB_TEST_GPU"), "requires an offscreen GPU")
     def test_mcp_graph_inspection_gpu(self) -> None:
         requests: list[dict[str, Any]] = [

@@ -711,3 +711,53 @@ fn program_passes_use_their_configured_entry_points() {
         (s.module, vec!["voxelizeVS", "voxelizeFS"])
     );
 }
+
+#[test]
+fn source_entries_include_overlay_cuboids_and_the_hdr_sky() {
+    let node = |name: &'static str, step: Step| Node {
+        name,
+        step,
+        reads: Vec::new(),
+        writes: Vec::new(),
+        timing: name,
+        cached: false,
+    };
+    assert_eq!(
+        source_of(None, &node("overlay", Step::Overlay)),
+        (
+            crate::shaders::OVERLAY,
+            vec![
+                "ghostVS",
+                "ghostFS",
+                "segmentVS",
+                "boxVS",
+                "lineFS",
+                "pointVS",
+                "pointFS",
+                "cuboidVS",
+                "cuboidFS",
+            ]
+        )
+    );
+    assert_eq!(
+        source_of(None, &node("scene", Step::Scene)),
+        (
+            crate::shaders::SCENE,
+            vec!["fullscreenVS", "skyFS", "sceneVS", "sceneFS"]
+        )
+    );
+    let base = shading(&[], &[]);
+    let hdr: &'static SceneShading = Box::leak(Box::new(SceneShading {
+        rasters: UNCHAINED,
+        ..*base
+    }));
+    let graph = FrameGraph::new(Some(hdr), &[]);
+    assert!(graph.errors.is_empty(), "{:?}", graph.errors);
+    assert_eq!(
+        source_of(Some(hdr), &graph.nodes[graph.node("sceneFS").unwrap()]),
+        (
+            hdr.module,
+            vec!["fullscreenVS", "skyFS", "sceneVS", "sceneFS"]
+        )
+    );
+}
