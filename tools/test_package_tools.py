@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -357,6 +358,31 @@ class PackageTools(unittest.TestCase):
             refused = self.image_tool("compare", args)
             self.assertTrue(refused["isError"])
             self.assertIn("Cannot decode", refused["content"][0]["text"])
+
+    @requires_pillow
+    def test_compare_grayscale_transparency(self) -> None:
+        def chunk(kind: bytes, data: bytes) -> bytes:
+            return len(data).to_bytes(4, "big") + kind + data + zlib.crc32(kind + data).to_bytes(4, "big")
+
+        with tempfile.TemporaryDirectory() as root:
+            a, b = Path(root) / "a.png", Path(root) / "b.png"
+            for depth, sample in ((1, 1), (2, 3), (4, 7), (8, 3)):
+                with self.subTest(depth=depth):
+                    # Pack one grayscale sample in the high bits of an unfiltered PNG scanline.
+                    ihdr = struct.pack(">IIBBBBB", 1, 1, depth, 0, 0, 0, 0)
+                    header = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr)
+                    row = bytes([0, sample << (8 - depth)])
+                    data = chunk(b"IDAT", zlib.compress(row)) + chunk(b"IEND", b"")
+                    a.write_bytes(header + data)
+                    b.write_bytes(header + chunk(b"tRNS", sample.to_bytes(2, "big")) + data)
+                    result = self.image_tool("compare", {"a": str(a), "b": str(b)})
+                    self.assertFalse(result["isError"], result["content"][0])
+                    info, opaque, transparent, _ = result["content"]
+                    self.assertEqual(json.loads(info["text"])["different_pixels"], 1)
+                    gray = sample * 255 // ((1 << depth) - 1)
+                    for block, alpha in ((opaque, 255), (transparent, 0)):
+                        with Image.open(BytesIO(base64.b64decode(block["data"]))) as pixels:
+                            self.assertEqual(pixels.getpixel((0, 0)), (gray, gray, gray, alpha))
 
     @requires_pillow
     def test_compare_rejects_16_bit_pngs(self) -> None:

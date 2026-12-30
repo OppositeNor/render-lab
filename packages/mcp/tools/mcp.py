@@ -146,6 +146,13 @@ def compare(args: Object, directory: Path, metadata: Object) -> list[Path]:
                     raise ValueError("16-bit PNGs are unsupported. Use up to 8 bits per channel.")
                 stream.seek(0)
                 with Image.open(stream, formats=["PNG"]) as image:
+                    depth = header[24]
+                    if image.mode == "L" and depth in (2, 4):
+                        # Pillow expands grayscale samples to 8 bits but can leave tRNS at the source depth.
+                        sample = image.info.get("transparency")
+                        maximum = (1 << depth) - 1
+                        if isinstance(sample, int) and 0 <= sample <= maximum:
+                            image.info["transparency"] = sample * 255 // maximum
                     pixels = image.convert("RGBA")
         except (Image.DecompressionBombError, IndexError, OSError, SyntaxError, ValueError) as exc:
             raise ValueError(f"Cannot decode {original}: {exc}") from exc
