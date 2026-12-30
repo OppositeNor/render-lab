@@ -61,6 +61,8 @@ cargo run --release -- home --autotest home.json      # 离屏点击测试主页
 cargo run --release -- --package o3de_lighting selftest --report o3de.json   # 移植代码对照其 CPU 镜像、画面与源码引用
 ```
 
+`graph --json` 打印帧图，`pass-source <node>` 以文本打印 pass 的 WGSL，`performance --json [--demo <key>]` 在离屏会话中测量每个 pass 的 GPU 耗时。
+
 ## MCP
 
 可选的 [MCP 包](../packages/mcp/manifest.toml)使用系统中的 Python 3（至少 3.10）及其标准库。

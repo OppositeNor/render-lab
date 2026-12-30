@@ -17,12 +17,12 @@ if os.name == "nt":
     LAB = LAB.with_suffix(".exe")
 
 
-def lab(*args: str, lines: str = "", **env: str) -> subprocess.CompletedProcess[str]:
+def lab(*args: str, lines: str = "", timeout: int = 90, **env: str) -> subprocess.CompletedProcess[str]:
     settings = dict(os.environ, RENDER_LAB_PYTHON=sys.executable, RENDER_LAB_ONLY_PACKAGES="render_lab,mcp,godot_ssr")
     settings.update(env)
     return subprocess.run(
         [LAB, *args], env=settings, input=lines, capture_output=True,
-        text=True, encoding="utf-8", timeout=90,
+        text=True, encoding="utf-8", timeout=timeout,
     )
 
 

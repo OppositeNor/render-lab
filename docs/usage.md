@@ -88,6 +88,9 @@ command takes `--package PACKAGE` (default: the first one listed):
 cargo run --release -- --package o3de_lighting selftest --report o3de.json   # the port against its CPU mirror, frames, sources
 ```
 
+`graph --json` prints the frame graph, `pass-source <node>` prints a pass's WGSL as text, and
+`performance --json [--demo <key>]` measures GPU time per pass in an offscreen session.
+
 ## MCP
 
 The optional [MCP package](../packages/mcp/manifest.toml) uses system Python 3.10 or later
