@@ -88,9 +88,6 @@ command takes `--package PACKAGE` (default: the first one listed):
 cargo run --release -- --package o3de_lighting selftest --report o3de.json   # the port against its CPU mirror, frames, sources
 ```
 
-`graph --json` prints the frame graph, `pass-source <node>` prints a pass's WGSL as text, and
-`performance --json [--demo <key>]` measures GPU time per pass in an offscreen session.
-
 ## MCP
 
 The optional [MCP package](../packages/mcp/manifest.toml) uses system Python 3.10 or later
@@ -111,14 +108,11 @@ The first `mcp` is the package ID and the second is its tool key. The short form
 `render-lab tool mcp` works when the key is unique. The client starts a private offscreen
 session. Call `session_investigations`, then `session_open` with a package ID, then
 `session_read` for a PNG. You can also list packages, change values and the camera,
-step frames, list images and inspect the graph or GPU timings. Standalone tools run the
-binary once per call with `--package` and leave the open session unchanged: `frame_graph`
-returns `graph --json`, `pass_source` returns a pass's WGSL as text, `inspect` renders the
-`viewer-inspect` page as a PNG, `dag` and `graph_resources` render the `viewer-dag` and
-`viewer-resources` pages, and `performance` measures GPU time per pass. Image tools return a
-PNG block and a metadata block. Calls run in sequence.
+step frames, list images and inspect the graph or GPU timings. Calls run in sequence.
 The server checks for closed input between requests. Closing stdin during a long `session_step`
 ends the session after the requested frames finish. Restart the server after rebuilding the lab.
+
+See the [tool guides](mcp/) for individual features and [Adding an MCP feature](adding-an-mcp-feature.md) for the module interface.
 
 ### Python tools in packages
 

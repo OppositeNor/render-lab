@@ -15,3 +15,9 @@ id = "tools/mcp-utils"
 kind = "file"
 source = "tools/mcp_utils.py"
 license = "MIT"
+
+[[resource]]
+id = "tools/features"
+kind = "directory"
+source = "tools/features"
+license = "MIT"
