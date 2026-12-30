@@ -40,7 +40,6 @@ def mcp_session(lines: str, count: int, tool: str = "mcp", *, timeout: float = 9
         expired = threading.Event()
 
         def stop() -> None:
-            expired.set()
             if os.name == "posix":
                 # The Python adapter inherits the launcher's group and holds the reply pipe open.
                 try:
@@ -51,7 +50,11 @@ def mcp_session(lines: str, count: int, tool: str = "mcp", *, timeout: float = 9
                 # The Windows launcher owns a kill-on-close job.
                 child.kill()
 
-        timer = threading.Timer(timeout, stop)
+        def expire() -> None:
+            expired.set()
+            stop()
+
+        timer = threading.Timer(timeout, expire)
         timer.start()
         try:
             child.stdin.write(lines)
@@ -59,6 +62,11 @@ def mcp_session(lines: str, count: int, tool: str = "mcp", *, timeout: float = 9
             output = "".join(child.stdout.readline() for _ in range(count))
             child.stdin.close()
             child.wait()
+        except BaseException:
+            # A broken input pipe can leave the launcher alive and its context manager waiting.
+            stop()
+            child.wait()
+            raise
         finally:
             timer.cancel()
             timer.join()
@@ -145,6 +153,23 @@ class McpUtilities(unittest.TestCase):
 
 
 class PackageTools(unittest.TestCase):
+    @unittest.skipUnless(os.name == "posix", "Unix launcher process group")
+    def test_broken_input_stops_launcher_before_context_exit(self) -> None:
+        spawn = subprocess.Popen
+        children = []
+
+        def launch(command: list[str], **kwargs: object) -> subprocess.Popen[str]:
+            script = "import os, time; os.close(0); time.sleep(5)"
+            child = spawn([sys.executable, "-c", script], **kwargs)
+            children.append(child)
+            return child
+
+        started = time.monotonic()
+        with patch.object(subprocess, "Popen", launch), self.assertRaises(BrokenPipeError):
+            mcp_session("x" * 2_000_000, 1, timeout=1)
+        self.assertLess(time.monotonic() - started, 3)
+        self.assertEqual(children[0].returncode, -signal.SIGKILL)
+
     @unittest.skipUnless(os.name == "posix", "Unix launcher process group")
     def test_timeout_stops_adapter_holding_reply_pipe(self) -> None:
         spawn = subprocess.Popen

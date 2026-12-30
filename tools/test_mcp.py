@@ -306,6 +306,46 @@ for line in sys.stdin:
         with patch.object(mcp, "SHUTDOWN_GRACE", 0.1):
             await self.disconnect_during("read")
 
+    @unittest.skipUnless(os.name == "posix", "Unix RPC job process groups")
+    async def test_disconnect_stops_separate_job_group_before_gpu_release(self) -> None:
+        server = self.server
+        spawn = subprocess.Popen
+        script = """
+import os, subprocess, sys, time
+sys.stdin.readline()
+job = 'import os, time; os.setpgrp(); print("ready", flush=True); time.sleep(8)'
+subprocess.Popen([sys.executable, "-c", job], stdout=int(sys.argv[1]))
+time.sleep(8)
+"""
+        read, write = os.pipe()
+
+        def launcher(command: list[str], **kwargs: object) -> subprocess.Popen[str]:
+            return spawn([sys.executable, "-c", script, str(write)], pass_fds=(write,), **kwargs)
+
+        with os.fdopen(write, "wb"), patch.object(subprocess, "Popen", launcher):
+            await server.rpc.start(1)
+        child = server.rpc.client.process
+        job = mcp.Job(1, None)
+        await server.gpu.acquire()
+        server.monitor = asyncio.create_task(server.watch(job))
+        release = server.gpu.release
+        stopped = []
+
+        def record_release() -> None:
+            # Only EOF proves both the stalled RPC and the job closed their copies of the pipe.
+            stopped.append(pipe.read(1) == b"")
+            release()
+
+        with os.fdopen(read, "rb", buffering=0) as pipe, tempfile.TemporaryFile() as stream:
+            self.assertEqual(await asyncio.to_thread(pipe.readline), b"ready\n")
+            os.set_blocking(read, False)
+            server.gpu.release = record_release
+            with patch.object(sys, "stdin", stream), patch.object(mcp, "SHUTDOWN_GRACE", 0.1):
+                await asyncio.wait_for(server.run(), 3)
+        self.assertEqual(stopped, [True])
+        self.assertIsNotNone(child.returncode)
+        self.assertEqual(job.status, "failed")
+
     async def disconnect_during(self, method: str) -> None:
         server = self.server
         server.refresh = AsyncMock()

@@ -1,12 +1,15 @@
 """Shared stdio, RPC and offscreen helpers for Render Lab MCP tools."""
 
 import base64
+from collections.abc import Iterator
 import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import tempfile
+import time
 from typing import Any, Callable
 
 Object = dict[str, Any]
@@ -22,11 +25,58 @@ def encode(value: object) -> str:
     return json.dumps(value, allow_nan=False, separators=(",", ":"))
 
 
+def live_pids(session: int) -> Iterator[int]:
+    """Skip zombies, which have exited and are waiting for their parent or the system to reap them."""
+    if Path("/proc/self/stat").is_file():
+        # Linux exposes the state just after the parenthesized process name, even without ps installed.
+        for path in Path("/proc").glob("[0-9]*"):
+            try:
+                pid = int(path.name)
+                if os.getsid(pid) != session:
+                    continue
+                state = (path / "stat").read_bytes().rpartition(b") ")[2]
+                if not state.startswith(b"Z"):
+                    yield pid
+            except (FileNotFoundError, PermissionError, ProcessLookupError):
+                continue
+    else:
+        rows = subprocess.check_output(["ps", "-A", "-o", "pid=,stat="], env={"PATH": os.defpath}, timeout=3)
+        for row in rows.splitlines():
+            pid, state = row.split()
+            try:
+                if not state.startswith(b"Z") and os.getsid(int(pid)) == session:
+                    yield int(pid)
+            except (ProcessLookupError, PermissionError):
+                continue
+
+
+def stop_session(session: int) -> None:
+    """Stop the private RPC session's jobs, including groups started by a job."""
+    while True:
+        found = False
+        for pid in live_pids(session):
+            try:
+                group = os.getpgid(pid)
+                if group <= 0 or os.getsid(pid) != session:
+                    continue
+            except (ProcessLookupError, PermissionError):
+                continue
+            found = True
+            try:
+                os.killpg(group, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        if not found:
+            return
+        time.sleep(0.01)
+
+
 class Rpc:
     def __init__(self, env: dict[str, str] | None = None) -> None:
         self.process = subprocess.Popen(
             [(env if env is not None else os.environ)["RENDER_LAB_BIN"], "rpc"], env=env,
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8",
+            start_new_session=os.name == "posix",
         )
         self.sequence = 0
 
@@ -46,11 +96,20 @@ class Rpc:
             return reply
         raise RuntimeError("Render Lab RPC stopped. Restart the MCP server.")
 
+    def force_stop(self) -> None:
+        self.process.kill()
+        try:
+            if os.name == "posix":
+                # Keep the session leader unreaped while finding the separate Unix job groups.
+                stop_session(self.process.pid)
+        finally:
+            self.process.wait()
+
     def close(self) -> None:
         try:
             self.process.communicate(timeout=3)
         except subprocess.TimeoutExpired:
-            self.process.kill()
+            self.force_stop()
             self.process.communicate()
 
 

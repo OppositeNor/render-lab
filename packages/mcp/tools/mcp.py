@@ -152,7 +152,7 @@ class AsyncRpc:
         self.notify: Callable[[Object], None] | None = None
         self.waiting = False
         self.closing = False
-        self.reaping: asyncio.Task[int] | None = None
+        self.reaping: asyncio.Task[None] | None = None
 
     def begin_shutdown(self) -> None:
         self.closing = True
@@ -163,9 +163,7 @@ class AsyncRpc:
     def force_stop(self) -> None:
         if self.client and self.client.process.poll() is None:
             # A stalled request holds the lock. Killing its child unblocks the reader.
-            process = self.client.process
-            process.kill()
-            self.reaping = asyncio.create_task(asyncio.to_thread(process.wait))
+            self.reaping = asyncio.create_task(asyncio.to_thread(self.client.force_stop))
 
     def alive(self) -> bool:
         return self.client is not None and self.client.process.poll() is None
@@ -202,6 +200,8 @@ class AsyncRpc:
 
     async def close(self) -> None:
         async with self.lock:
+            if self.reaping:
+                await self.reaping
             client, self.client = self.client, None
             if client:
                 await asyncio.to_thread(client.close)
