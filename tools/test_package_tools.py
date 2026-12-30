@@ -4,10 +4,12 @@ import base64
 import json
 import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from unittest.mock import patch
 
@@ -27,15 +29,29 @@ def lab(*args: str, lines: str = "", **env: str) -> subprocess.CompletedProcess[
     )
 
 
-def mcp_session(lines: str, count: int, tool: str = "mcp") -> subprocess.CompletedProcess[str]:
+def mcp_session(lines: str, count: int, tool: str = "mcp", *, timeout: float = 90) -> subprocess.CompletedProcess[str]:
     """Keep stdin open until the replies arrive. Closing it abandons queued work."""
     env = dict(os.environ, RENDER_LAB_PYTHON=sys.executable, RENDER_LAB_ONLY_PACKAGES="render_lab,mcp,godot_ssr")
     with tempfile.TemporaryFile() as log, subprocess.Popen(
         [LAB, "tool", tool], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-        stderr=log, text=True, encoding="utf-8",
+        stderr=log, text=True, encoding="utf-8", start_new_session=os.name == "posix",
     ) as child:
         assert child.stdin and child.stdout
-        timer = threading.Timer(90, child.kill)
+        expired = threading.Event()
+
+        def stop() -> None:
+            expired.set()
+            if os.name == "posix":
+                # The Python adapter inherits the launcher's group and holds the reply pipe open.
+                try:
+                    os.killpg(child.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+            else:
+                # The Windows launcher owns a kill-on-close job.
+                child.kill()
+
+        timer = threading.Timer(timeout, stop)
         timer.start()
         try:
             child.stdin.write(lines)
@@ -45,6 +61,9 @@ def mcp_session(lines: str, count: int, tool: str = "mcp") -> subprocess.Complet
             child.wait()
         finally:
             timer.cancel()
+            timer.join()
+        if expired.is_set():
+            raise subprocess.TimeoutExpired(child.args, timeout)
         log.seek(0)
         return subprocess.CompletedProcess(child.args, child.returncode, output, log.read().decode("utf-8"))
 
@@ -126,6 +145,24 @@ class McpUtilities(unittest.TestCase):
 
 
 class PackageTools(unittest.TestCase):
+    @unittest.skipUnless(os.name == "posix", "Unix launcher process group")
+    def test_timeout_stops_adapter_holding_reply_pipe(self) -> None:
+        spawn = subprocess.Popen
+        launcher = ("import subprocess, sys; "
+                    "subprocess.run([sys.executable, '-c', 'import time; time.sleep(5)'])")
+        children = []
+
+        def launch(command: list[str], **kwargs: object) -> subprocess.Popen[str]:
+            child = spawn([sys.executable, "-c", launcher], **kwargs)
+            children.append(child)
+            return child
+
+        started = time.monotonic()
+        with patch.object(subprocess, "Popen", launch), self.assertRaises(subprocess.TimeoutExpired):
+            mcp_session("", 1, timeout=0.5)
+        self.assertLess(time.monotonic() - started, 3)
+        self.assertEqual(children[0].returncode, -signal.SIGKILL)
+
     def test_missing_runtime(self) -> None:
         env = {"RENDER_LAB_PYTHON": str(LAB.parent / "no-such-interpreter")}
         packages = json.loads(lab("packages", "--json", **env).stdout)

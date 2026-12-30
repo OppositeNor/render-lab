@@ -269,10 +269,48 @@ for line in sys.stdin:
         server.lab.standalone.assert_not_awaited()
         self.assertIsNone(server.gpu.file)
 
+    async def test_disconnect_drops_wait_queued_on_rpc_lock(self) -> None:
+        rpc = self.server.rpc
+        with patch.object(mcp.utils, "Rpc") as client:
+            await rpc.start(1)
+            async with rpc.lock:
+                waiting = asyncio.create_task(rpc.request("wait", {"seconds": 600}))
+                await asyncio.sleep(0)
+                rpc.begin_shutdown()
+            with self.assertRaisesRegex(RuntimeError, "input closed"):
+                await waiting
+            client.return_value.request.assert_not_called()
+
+    async def test_disconnect_allows_cooperative_job_cancellation(self) -> None:
+        server = self.server
+        job = mcp.Job(1, None)
+        await server.gpu.acquire()
+        calls = []
+
+        async def request(method: str, args: mcp.Object) -> mcp.Object:
+            calls.append(method)
+            return {"result": {"state": "cancelled" if "job.cancel" in calls else "running"}}
+
+        server.rpc.request = request
+        server.monitor = asyncio.create_task(server.watch(job))
+        with tempfile.TemporaryFile() as stream, patch.object(sys, "stdin", stream):
+            await asyncio.wait_for(server.run(), 2)
+        self.assertEqual(calls[-2:], ["job.cancel", "job.status"])
+        self.assertEqual(job.status, "cancelled")
+        self.assertIsNone(server.gpu.file)
+
     async def test_disconnect_interrupts_active_wait(self) -> None:
+        await self.disconnect_during("wait")
+
+    async def test_disconnect_reaps_stalled_draw_before_gpu_release(self) -> None:
+        with patch.object(mcp, "SHUTDOWN_GRACE", 0.1):
+            await self.disconnect_during("read")
+
+    async def disconnect_during(self, method: str) -> None:
         server = self.server
         server.refresh = AsyncMock()
-        methods = [{"name": "wait", "params": {"properties": {"seconds": {}}}, "description": "wait",
+        server.draws = {"read"}
+        methods = [{"name": method, "params": {"properties": {}}, "description": method,
                     "available": True, "needsSession": False}]
         server.tools, server.methods = mcp.catalog(methods, True)
         spawn = subprocess.Popen
@@ -283,21 +321,33 @@ for line in sys.stdin:
         with patch.object(subprocess, "Popen", sleeper):
             await server.rpc.start(1)
         child = server.rpc.client.process
+        releases = []
+        release = server.gpu.release
+
+        def record_release() -> None:
+            releases.append(child.returncode)
+            release()
+
+        server.gpu.release = record_release
         read, write = os.pipe()
         with os.fdopen(read, "rb") as stream, os.fdopen(write, "wb") as client, patch.object(sys, "stdin", stream):
-            client.write(b'{"jsonrpc":"2.0","id":1,"method":"tools/call","params":'
-                         b'{"name":"session_wait","arguments":{"seconds":5}}}\n')
+            message = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "session_" + method}}
+            client.write(json.dumps(message).encode() + b"\n")
             client.flush()
             run = asyncio.create_task(server.run())
             for _ in range(100):
-                if server.rpc.waiting:
+                if server.rpc.lock.locked():
                     break
                 await asyncio.sleep(0.01)
-            self.assertTrue(server.rpc.waiting)
+            self.assertTrue(server.rpc.lock.locked())
+            self.assertEqual(server.rpc.waiting, method == "wait")
             client.close()
             await asyncio.wait_for(run, 2)
         self.assertIsNotNone(child.poll())
         self.assertIsNone(server.rpc.client)
+
+        if method == "read":
+            self.assertEqual(releases, [child.returncode])
 
     async def test_disconnect_abandons_gpu_and_queue_waiters(self) -> None:
         server = self.server

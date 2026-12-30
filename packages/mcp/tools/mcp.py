@@ -23,6 +23,7 @@ utils = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(utils)
 
 Object = utils.Object
+SHUTDOWN_GRACE = 3.0
 JOBS = {"experiment", "selftest"}
 PRIVATE = {"experiment": ("out",), "selftest": ("workDir", "ffmpeg")}
 QUERIES = {
@@ -150,23 +151,37 @@ class AsyncRpc:
         self.stamp: int | None = None
         self.notify: Callable[[Object], None] | None = None
         self.waiting = False
+        self.closing = False
+        self.reaping: asyncio.Task[int] | None = None
 
-    def interrupt_wait(self) -> None:
+    def begin_shutdown(self) -> None:
+        self.closing = True
         if self.waiting and self.client:
             # The read holds the RPC lock until the private child replies or exits.
             self.client.process.terminate()
+
+    def force_stop(self) -> None:
+        if self.client and self.client.process.poll() is None:
+            # A stalled request holds the lock. Killing its child unblocks the reader.
+            process = self.client.process
+            process.kill()
+            self.reaping = asyncio.create_task(asyncio.to_thread(process.wait))
 
     def alive(self) -> bool:
         return self.client is not None and self.client.process.poll() is None
 
     async def start(self, stamp: int) -> None:
         await self.close()
+        if self.closing:
+            raise RuntimeError("MCP input closed")
         self.client = utils.Rpc(self.lab.env)
         self.stamp = stamp
 
     async def request(self, method: str, params: Object) -> Object:
         client = self.client
         async with self.lock:
+            if self.closing and method == "wait":
+                raise RuntimeError("MCP input closed")
             if client is None or client is not self.client:
                 raise RuntimeError("Render Lab RPC is not running")
             # Deliver each poll's notifications on the event loop before publishing its reply.
@@ -177,6 +192,9 @@ class AsyncRpc:
                 reply = await asyncio.to_thread(client.request, method, params, notes.append if notify else None)
             finally:
                 self.waiting = False
+                if self.reaping:
+                    # The caller may release the GPU as soon as this request returns.
+                    await self.reaping
             if notify:
                 for note in notes:
                     notify(note)
@@ -288,7 +306,6 @@ class Server:
         self.next_job = 1
         self.job_numbers: dict[int, int] = {}
         self.monitor: asyncio.Task[None] | None = None
-        self.closing = False
         self.waiters: set[asyncio.Task[object]] = set()
         self.requests: dict[int | str, asyncio.Task[object]] = {}
         self.cancelled: set[asyncio.Task[object]] = set()
@@ -316,7 +333,7 @@ class Server:
         self.rpc.notify = job.progress
         try:
             while True:
-                if self.closing:
+                if self.rpc.closing:
                     await self.rpc.request("job.cancel", {"id": job.number})
                 reply = await self.rpc.request("job.status", {"id": job.number})
                 if "error" in reply:
@@ -400,7 +417,7 @@ class Server:
 
     async def wait_for_turn(self, acquire: Callable[[], Awaitable[object]]) -> None:
         # Only queue and lock waits can be interrupted safely. An active draw still owns its GPU.
-        if self.closing:
+        if self.rpc.closing:
             raise RuntimeError("MCP input closed")
         current = asyncio.current_task()
         assert current is not None
@@ -459,7 +476,7 @@ class Server:
                     return {"result": content(f"{name} changed or disappeared. Refresh tools/list.", True)}
             if "package" in args:
                 await self.lab.validate(args["package"])
-            if self.closing:
+            if self.rpc.closing:
                 raise RuntimeError("MCP input closed")
             if asyncio.current_task() in self.cancelled:
                 # Cancellation may have arrived during catalog refresh or package validation.
@@ -549,7 +566,7 @@ class Server:
 
     async def send(self, line: bytes) -> None:
         response = await self.respond(line)
-        if response is not None and not self.closing:
+        if response is not None and not self.rpc.closing:
             emit(response)
 
     async def run(self) -> None:
@@ -563,15 +580,19 @@ class Server:
                 pending.add(request)
                 request.add_done_callback(pending.discard)
         finally:
-            self.closing = True
-            self.rpc.interrupt_wait()
+            self.rpc.begin_shutdown()
             for waiter in self.waiters:
                 waiter.cancel()
-            if pending:
-                await asyncio.wait(pending)
-            if self.monitor:
-                await self.monitor
-            await self.rpc.close()
+            # Give the monitor time to cancel jobs, even when the last request starts a new monitor.
+            deadline = asyncio.get_running_loop().call_later(SHUTDOWN_GRACE, self.rpc.force_stop)
+            try:
+                if pending:
+                    await asyncio.wait(pending)
+                if self.monitor:
+                    await self.monitor
+            finally:
+                deadline.cancel()
+                await self.rpc.close()
 
 
 def main() -> None:
