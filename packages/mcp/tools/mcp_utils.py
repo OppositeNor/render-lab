@@ -86,23 +86,26 @@ def add_session_tool(tools: dict[str, Object], name: str, method: Object) -> Non
     add_tool(tools, name, description, schema)
 
 
-def run_cli(*args: str, package: str | None = None, timeout: float = 120) -> subprocess.CompletedProcess[bytes]:
+def run_cli(*args: str, package: str | None = None, timeout: float = 120,
+            env: dict[str, str] | None = None, stdin: bytes | None = None) -> subprocess.CompletedProcess[bytes]:
     """Keep stdout for commands that report findings even on a nonzero exit."""
-    command = [os.environ["RENDER_LAB_BIN"]]
+    command = [(env if env is not None else os.environ)["RENDER_LAB_BIN"]]
     if package is not None:
         if not isinstance(package, str) or not package or package.startswith("-"):
             raise ValueError("Expected a package name")
         command.extend(["--package", package])
     try:
         return subprocess.run(
-            [*command, *args], stdin=subprocess.DEVNULL, capture_output=True, timeout=timeout,
+            [*command, *args], env=env, stdin=subprocess.DEVNULL if stdin is None else None,
+            input=stdin, capture_output=True, timeout=timeout,
         )
     except subprocess.TimeoutExpired as exc:
         raise RuntimeError(f"Render Lab timed out after {timeout}s") from exc
 
 
-def cli(*args: str, package: str | None = None, timeout: float = 120) -> str:
-    child = run_cli(*args, package=package, timeout=timeout)
+def cli(*args: str, package: str | None = None, timeout: float = 120,
+        env: dict[str, str] | None = None, stdin: bytes | None = None) -> str:
+    child = run_cli(*args, package=package, timeout=timeout, env=env, stdin=stdin)
     if child.returncode:
         detail = child.stderr[-4096:].decode("utf-8", "replace").strip()
         raise RuntimeError(f"Render Lab exited with {child.returncode}: {detail}")
@@ -110,7 +113,8 @@ def cli(*args: str, package: str | None = None, timeout: float = 120) -> str:
 
 
 def snapshot(root: Path, page: str, package: str | None = None, *,
-             width: int | None = None, height: int | None = None) -> Path:
+             width: int | None = None, height: int | None = None,
+             env: dict[str, str] | None = None) -> Path:
     """Keep each original in its own directory under the caller's temporary root."""
     if not isinstance(page, str) or not page or page.startswith(("-", "viewer-remote")) or page == "select-download-install":
         raise ValueError("Expected a local offscreen page")
@@ -122,7 +126,7 @@ def snapshot(root: Path, page: str, package: str | None = None, *,
             options.extend([key, str(size)])
     path = Path(tempfile.mkdtemp(dir=root)) / "snapshot.png"
     try:
-        cli("home", "--snapshot", str(path), "--page", page, *options, package=package)
+        cli("home", "--snapshot", str(path), "--page", page, *options, package=package, env=env)
         if not path.is_file():
             raise RuntimeError("Render Lab did not write the snapshot")
         return path
