@@ -44,105 +44,103 @@ in a `Msg` with `Source::Agent` and pass it to [`Viewer::send`](../lab/src/viewe
 Map any `Refusal` to an RPC error in [the backend](../lab/src/rpc/backend.rs). Request I/O
 through an [`Effect`](../lab/src/viewer/effect.rs) that the runtime executes.
 
-## 2. Expose an RPC method
+## 2. Add a module
 
-Follow `camera.get` in [the server](../packages/mcp/tools/mcp.py). Its name in `METHODS`
-makes it a candidate for `session_camera_get`. At startup, `catalog` calls `describe` and
-keeps only methods the private RPC session offers. Their descriptions and input schemas
-come from the running binary. To add a method that takes JSON and returns JSON, add its RPC
-name to that list and check the generated name for collisions.
+Give each feature its own files. For example, an introspection change can add
+`packages/mcp/tools/features/queries.py`, `tools/mcp_tests/test_queries.py` and
+`docs/mcp/queries.md` with its `queries.zh-CN.md` translation. The [collection](../packages/mcp/resources.toml)
+ships the whole feature directory. CI discovers the tests. Neither needs a per-feature entry.
 
-Use `call` for results that need conversion. For example, `session_read` offers only PNG,
-so `catalog` removes the format choice and `call` requests PNG at a default maximum side
-of 1024 pixels. It returns the image and a separate text block with the frame metadata.
-RPC failures become tool errors with their code and details intact.
+The [registry](../packages/mcp/tools/features/__init__.py) imports immediate Python modules
+in filename order and calls each module’s `register(registry)`. Use a valid Python identifier
+for the filename. A leading underscore reserves a helper. Only put trusted package code here.
+The lab runs it with the user's permissions. Keep outputs and tests outside this directory.
+Restart the server after changing a feature.
 
-Run `python3 -m unittest tools/test_package_tools.py` after a release build. Extend
-`test_mcp_stdio` with your tool's schema, a call and an error case. Set `RENDER_LAB_TEST_GPU=1` to include the offscreen test. For a GPU operation,
-open a demo first and verify that subsequent calls use the same session. Run GPU checks
-one at a time. Only the explicitly listed methods are available. Jobs, cancellation,
-CLI wrappers and shared scheduling below are proposals for future extensions.
-
-### Proposed standalone query
-
-
-Take `query_layout` from the [introspection proposal](https://github.com/OppositeNor/render-lab/issues/44).
-It takes one required string, `package`, and returns the lab's `wgsl` and `checks` fields.
-It needs no GPU or open demo. Try the underlying command with an installed investigation.
-
-```sh
-target/release/render-lab --list
-target/release/render-lab --package godot_ssr layout --json
-```
-
-The [CLI implementation](../lab/src/cli/report.rs) returns the checks even when a record
-mismatches. Preserve that distinction. A mismatch is a completed check with a finding.
-A failed launch or malformed JSON means the tool could not obtain a report.
-
-A future CLI wrapper could use a registry like the following pseudocode.
+Here is a complete example for a standalone query. The example assumes a successful exit.
+For commands where a nonzero exit can still carry findings, inspect `utils.run_cli` as described below.
 
 ```python
-from ..context import Context
-from ..registry import ToolRegistry
-from ..results import ToolResult
+import json
+
+from . import Context, Object, Registry, utils
 
 
-def register(registry: ToolRegistry) -> None:
-    @registry.tool(gpu=False)
-    async def query_layout(ctx: Context, package: str) -> ToolResult:
-        """Compare Rust records with WGSL layouts for an installed investigation."""
-        return await ctx.cli.json(package, "layout", "--json")
+def values(ctx: Context, args: Object) -> Object:
+    report = ctx.cli("values", "--json", package=args["package"])
+    return utils.content(json.loads(report))
+
+
+def register(registry: Registry) -> None:
+    schema = utils.parameters(["package"], package={"type": "string", "minLength": 1})
+    registry.add("query_values", "List an investigation's values.", schema, values, gpu=False)
 ```
 
-The registry derives the public name from the function, the description from its docstring
-and the input schema from the typed arguments. The server supplies `ctx` privately.
-The CLI helper validates the investigation at runtime, inserts `--package`, runs the selected
-binary with an argument list and returns parsed JSON. Keep example package names out of
-tool defaults, descriptions and schema enums.
+A public name belongs to one module. A duplicate stops registration, including collisions with
+generated session tools. Keep package IDs out of defaults, descriptions and enums. Use
+`query_resources` for the package catalog and `graph_resources` for an image of a frame’s resources.
 
-For a new feature module, add its `register` function to the adapter's startup list once.
-Reject duplicate public names at startup. For another query in this module, add a second
-decorated function. Use names that tell callers what they get, such as `query_resources`
-for the package catalog and `graph_resources` for an image of the frame's resources.
+## 3. Choose how to register
 
-## 3. Proposal · Handle shared state and output
-
-- **Session tools** use the adapter's persistent RPC connection. Forward the `instance`
-  returned by `open` when a call depends on that demo. It detects a replaced demo.
-  Two clients can still edit the same demo, so use separate sessions for independent work.
-  A standalone query must leave the session untouched.
-- **GPU work** goes through one scheduler shared by RPC, CLI and script calls. Declare
-  drawing tools with `gpu=True`. Coordinate with other processes through a shared lock.
-  A build is protected only if its launcher also takes the lock. Keep status and cancellation
-  available while a job holds it.
-- **Long jobs** such as `experiment` and `selftest` return a job ID. Keep the originating
-  connection alive, forward progress and use `job.status` and `job.cancel` on that connection.
-  Release the GPU only after the job reaches a terminal state. A cancellation request can
-  return while the child is [still running](../lab/src/rpc/methods/jobs.rs).
-- **Images and files** belong in a separate directory per call. Return PNGs as image
-  content and keep originals for pixel comparisons. Scale only the requested preview.
-  For story previews, pass `--binary`, `--prepare-dir` and `--cached-audio-only` to
-  [the video builder](../tools/video/build.py) to avoid an implicit build and isolate outputs.
-- **Failures** should retain RPC error codes, kinds and details, or CLI exit status and
-  relevant stderr. Apply timeouts in the runner. Never build the lab implicitly.
-
-## 4. Proposal · Verify the feature
-
-Extend `tools/test_package_tools.py`. For `query_layout`, use a fake
-runner first, then compare with the installed binary.
-
-| Case | Expected observation |
+| Registration | Handler and result |
 | --- | --- |
-| List tools | One `query_layout` with required string `package`. No public `ctx` or fixed package list. |
-| Call with an installed package | The runner receives `["--package", package, "layout", "--json"]` and takes no GPU lock. |
-| Missing or unknown package | A useful error before the layout command runs. |
-| Mismatch, invalid JSON, timeout | The mismatch survives in `checks`. The other two cases return tool errors. |
-| End to end | The structured result equals the parsed CLI output for the same package. The open demo, values and camera remain unchanged. |
+| `registry.add(name, description, schema, handler, gpu=...)` | The synchronous handler takes `(ctx, args)` and returns an MCP tool result. Set `gpu=True` if any supported call can draw. |
+| `registry.session("camera.get")` | Generates `session_camera_get` from an available RPC method. The binary validates arguments and supplies the description, schema and GPU flag. See [session.py](../packages/mcp/tools/features/session.py). |
+| `registry.forward(name, description, schema, method, prepare)` | A custom tool over an available RPC method. The synchronous `prepare(ctx, args)` returns RPC parameters. The host sends them on the existing connection and owns the result. |
 
-For images compare decoded pixels. For jobs test cancellation followed by another GPU call.
-Run GPU tests one at a time, offscreen. Run `python3 tools/check_sizes.py` after Python changes
-and follow [the repository checks](../AGENTS.md#validation) for Rust changes.
+Both RPC registrations omit methods unavailable on the current connection. For example,
+a live reading tool can register `reading.status` once the live host offers it. Use
+`forward` for an experiment that first writes an inline document to `ctx.directory`.
+Leave connection-specific job IDs, progress, cancellation and child cleanup to the host.
 
-When several contributors work in parallel, agree on the names, schemas and shared helpers
-first. Give each feature its own module and tests. One integrator can wire up registration,
-check for collisions and run the GPU tests in sequence.
+`utils.parameters(required, **properties)` makes a closed object schema. For standalone and
+forwarded arguments the [validator](../packages/mcp/tools/features/_schema.py) checks typed
+objects with required fields and additional properties, arrays with items and a minimum count,
+strings with a minimum length, bounded integers and numbers, booleans, enums and `oneOf`.
+Check any further constraints in the handler. Raise `ValueError` with the field and the reason.
+
+## 4. Run commands and return results
+
+- `ctx.cli(*args, package=..., timeout=120, stdin=...)` runs the selected binary with an argument
+  list and returns UTF-8 text. Supply bytes for an input document. The default closes stdin.
+  For a report like `layout --json`, use `utils.run_cli(*args, package=..., env=ctx.env)` to
+  inspect the exit code and both byte streams before deciding whether a check completed.
+- `ctx.snapshot(page, package, width=..., height=...)` returns a PNG path. Use
+  `images(paths, metadata, max_side=...)` from the feature package to return ordered PNG blocks
+  and the full-size `originals` paths. Only resizing requires Pillow. Use `utils.content(value)`
+  for JSON and `utils.content(details, True)` for a tool error.
+- The host creates `ctx.directory` on first use. Write each call’s files there. Successful
+  outputs last until shutdown. Failed standalone calls discard their own files. Import optional
+  dependencies inside handlers so an absent dependency affects only its tool.
+- For a script, select its path in the feature and pass explicit arguments, the host environment,
+  a timeout and isolated outputs. Never build implicitly. A story preview needs `--binary`,
+  `--prepare-dir` and `--cached-audio-only`. Full video builds stay outside MCP.
+
+### Adapter integration
+
+[The server](../packages/mcp/tools/mcp.py) builds `features.catalog(methods, env=...)` from
+`describe` and returns `registry.tools.values()` in `tools/list`. Keep `registry.routes` private.
+Look up `route.gpu` before dispatch and `route.method` for RPC job policy. Call
+`registry.invoke(name, args, output_root)`. Send an `RpcCall` through the session, otherwise
+return the tool result directly. Preserve RPC error codes, kinds and details.
+
+Today's stdio host processes calls sequentially. A concurrent adapter can run synchronous
+handlers in workers, keep status and cancellation responsive, and share the GPU lock with builds.
+Rebuild the catalog on connection replacement. Recheck queued calls after refresh. Hold the GPU
+until the worker or child exits, including after a cancellation request.
+
+## 5. Verify
+
+Build the release binary once. Run these from the repository root, one GPU suite at a time.
+
+```sh
+python3 -B -m unittest tools/test_package_tools.py
+python3 -B -m unittest discover -s tools/mcp_tests
+RENDER_LAB_TEST_GPU=1 python3 -B -m unittest discover -s tools/mcp_tests
+python3 tools/check_sizes.py
+```
+
+Use [McpTestCase](../tools/mcp_tests/support.py) for cooked stdio checks. Cover listing,
+a successful call, invalid arguments and failure recovery. Compare JSON to the CLI and PNGs
+by decoded pixels. For a standalone command, verify the open demo and camera survive it.
+Follow [the repository checks](../AGENTS.md#validation) for changes to Rust or resources.

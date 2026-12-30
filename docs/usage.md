@@ -112,6 +112,8 @@ step frames, list images and inspect the graph or GPU timings. Calls run in sequ
 The server checks for closed input between requests. Closing stdin during a long `session_step`
 ends the session after the requested frames finish. Restart the server after rebuilding the lab.
 
+See the [tool guides](mcp/) for individual features and [Adding an MCP feature](adding-an-mcp-feature.md) for the module interface.
+
 ### Python tools in packages
 
 A trusted package can ship a single file `tools/example.py` by adding this manifest entry.

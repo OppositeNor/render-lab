@@ -76,7 +76,7 @@ class McpUtilities(unittest.TestCase):
             self.assertEqual(list(Path(root).iterdir()), [])
 
     def test_failed_snapshot_removes_only_its_own_directory(self) -> None:
-        def partial(*args: str, package: str | None = None) -> str:
+        def partial(*args: str, package: str | None = None, env: dict[str, str] | None = None) -> str:
             Path(args[2]).write_bytes(b"partial")
             raise RuntimeError("CLI failed")
 

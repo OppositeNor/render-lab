@@ -80,6 +80,8 @@ cargo run --release -- --package o3de_lighting selftest --report o3de.json   # �
 然后用 `session_read` 获取 PNG。还可以列出包、修改参数和相机、逐帧推进、列出图像、检查渲染图和 GPU 耗时。
 调用依次执行。服务器在两次请求之间检查标准输入。若在 `session_step` 执行期间关闭标准输入，会话会在绘制完所请求的帧后结束。重新构建实验室后请重启服务器。
 
+各项功能见[工具指南](mcp/)，模块接口见[添加 MCP 功能](adding-an-mcp-feature.zh-CN.md)。
+
 ### 包中的 Python 工具
 
 可信的包可将脚本放在 `tools/example.py`，并在清单中添加以下声明。

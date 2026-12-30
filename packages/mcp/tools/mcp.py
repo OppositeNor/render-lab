@@ -1,35 +1,22 @@
 """A stdio MCP server for one private Render Lab RPC session."""
 
-import importlib.util
 import os
 from pathlib import Path
 import sys
+import tempfile
+from types import ModuleType
 
-# The isolated Python launcher omits the script directory from the import path.
-spec = importlib.util.spec_from_file_location("mcp_utils", Path(__file__).with_name("mcp_utils.py"))
-assert spec and spec.loader
-utils = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(utils)
+if __spec__ and __spec__.parent:
+    from . import features, mcp_utils as utils
+else:
+    # The isolated launcher omits the script directory. Resolve relative imports only beside this script.
+    package = ModuleType("_render_lab_mcp")
+    package.__path__ = [str(Path(__file__).resolve().parent)]
+    sys.modules[package.__name__] = package
+    from _render_lab_mcp import features, mcp_utils as utils
 
 Object = utils.Object
 Rpc = utils.Rpc
-METHODS = {"session_" + key.replace(".", "_"): key for key in (
-    "investigations", "packages", "open", "step", "read", "images.list",
-    "values.list", "values.set", "camera.get", "camera.set", "graph", "perf",
-)}
-
-
-def catalog(rpc: Rpc) -> dict[str, Object]:
-    reply = rpc.request("describe", {})
-    if "error" in reply:
-        raise RuntimeError(utils.encode(reply["error"]))
-    tools = {}
-    available = {m["name"]: m for m in reply["result"]["methods"] if m["available"]}
-    for name, key in METHODS.items():
-        if key not in available:
-            continue
-        utils.add_session_tool(tools, name, available[key])
-    return tools
 
 
 def call(rpc: Rpc, method: str, args: Object) -> Object:
@@ -50,9 +37,13 @@ def call(rpc: Rpc, method: str, args: Object) -> Object:
 
 
 class Server:
-    def __init__(self, rpc: Rpc) -> None:
+    def __init__(self, rpc: Rpc, root: Path) -> None:
         self.rpc = rpc
-        self.tools = catalog(rpc)
+        self.root = root
+        reply = rpc.request("describe", {})
+        if "error" in reply:
+            raise RuntimeError(utils.encode(reply["error"]))
+        self.registry = features.catalog(reply["result"]["methods"])
         self.initialized = False
         self.ready = False
 
@@ -72,14 +63,16 @@ class Server:
         if not self.ready:
             return utils.error(-32600, "Complete initialization first")
         if method == "tools/list":
-            return {"result": {"tools": list(self.tools.values())}}
+            return {"result": {"tools": list(self.registry.tools.values())}}
         if method != "tools/call":
             return utils.error(-32601, "Unknown method")
         name, args = params.get("name"), params.get("arguments", {})
-        if not isinstance(name, str) or name not in self.tools or not isinstance(args, dict):
+        if not isinstance(name, str) or name not in self.registry.tools or not isinstance(args, dict):
             return utils.error(-32602, "Expected a listed tool name and an arguments object")
-        key = METHODS[name]
-        return {"result": call(self.rpc, key, args)}
+        result = self.registry.invoke(name, args, self.root)
+        if isinstance(result, features.RpcCall):
+            result = call(self.rpc, result.method, result.args)
+        return {"result": result}
 
     def respond(self, line: bytes) -> Object | None:
         request = utils.parse(line)
@@ -99,15 +92,16 @@ class Server:
 
 
 def main() -> None:
-    rpc = Rpc()
-    try:
-        server = Server(rpc)
-        for line in sys.stdin.buffer:
-            response = server.respond(line)
-            if response is not None:
-                print(utils.encode(response), flush=True)
-    finally:
-        rpc.close()
+    with tempfile.TemporaryDirectory(prefix="render-lab-") as root:
+        rpc = Rpc()
+        try:
+            server = Server(rpc, Path(root))
+            for line in sys.stdin.buffer:
+                response = server.respond(line)
+                if response is not None:
+                    print(utils.encode(response), flush=True)
+        finally:
+            rpc.close()
 
 
 if __name__ == "__main__":
