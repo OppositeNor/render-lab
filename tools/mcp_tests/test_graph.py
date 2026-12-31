@@ -370,7 +370,7 @@ class GraphTools(McpTestCase):
         self.assertFalse(source["isError"])
         self.assertIn("fn compositeFS", source["content"][0]["text"])
         for key, message in [
-            ("bad-package", "no investigation in package"),
+            ("bad-package", "no-such-package"),
             ("bad-node", "no frame-graph node"),
             ("flag-node", "no frame-graph node"),
             ("missing", "Missing inspect.resource"),
