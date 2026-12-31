@@ -15,6 +15,18 @@ QUERIES = {
 
 def query(name: str, ctx: Context, args: Object) -> Object:
     _, *command = QUERIES[name]
+    if name == "query_graph":
+        # Graph checks print their report before failing on source-index problems.
+        child = utils.run_cli(*command, package=args["package"], env=ctx.env)
+        if child.returncode:
+            error: Object = {"exitCode": child.returncode, "stderr": child.stderr.decode("utf-8", "replace")}
+            try:
+                error["report"] = json.loads(child.stdout)
+            except (ValueError, RecursionError):
+                # A launch or setup failure may have produced no report.
+                pass
+            return utils.content(error, True)
+        return utils.content(json.loads(utils.cli_output(child, *command)))
     report = ctx.cli(*command, package=args["package"])
     return utils.content(report if name == "check_scripts" else json.loads(report))
 

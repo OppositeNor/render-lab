@@ -205,6 +205,11 @@ def run_cli(*args: str, package: str | None = None, timeout: float = 120,
 def cli(*args: str, package: str | None = None, timeout: float = 120,
         env: dict[str, str] | None = None, stdin: bytes | None = None) -> str:
     child = run_cli(*args, package=package, timeout=timeout, env=env, stdin=stdin)
+    return cli_output(child, *args)
+
+
+def cli_output(child: subprocess.CompletedProcess[bytes], *args: str) -> str:
+    """Check exit status and diagnostics after a feature has inspected the raw report."""
     if child.returncode:
         detail = child.stderr[-4096:].decode("utf-8", "replace").strip()
         raise RuntimeError(f"Render Lab exited with {child.returncode}: {detail}")
