@@ -28,7 +28,7 @@ class Checks(McpTestCase):
                 "RENDER_LAB_ROOT": str(self.root), "RENDER_LAB_PACKAGES": str(self.root / "built")}
 
     def checked(self, name: str, args: Object, passed: bool, **env: str) -> Object:
-        reply = self.tool(name, args, **env)
+        reply = self.tool(name, args, timeout=660 if name == "selftest" else 90, **env)
         self.assertIn("structuredContent", reply, reply)
         data = reply["structuredContent"]
         self.assertEqual(data, json.loads(reply["content"][0]["text"]))
@@ -45,7 +45,6 @@ class Checks(McpTestCase):
 
     @unittest.skipUnless(os.environ.get("RENDER_LAB_TEST_GPU"), "needs a GPU")
     def test_selftest(self) -> None:
-        self.timeout = 660
         # Exercise the same investigation as the software Vulkan job's direct selftest.
         env = self.checkout("o3de_lighting")
         args = {"package": "o3de_lighting"}

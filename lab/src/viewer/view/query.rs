@@ -144,6 +144,19 @@ pub(crate) fn performance(app: &mut Viewer) -> Result<crate::ui::PerformanceView
     Ok(renderer.performance_view())
 }
 
+/// The performance view as the RPC `perf` answer and `render-lab performance --json` print it.
+pub(crate) fn performance_json(view: &crate::ui::PerformanceView) -> serde_json::Value {
+    serde_json::json!({
+        "gpu": view.gpu.as_str(),
+        "timestamps": view.timestamps,
+        "passes": view.passes.iter().map(|(name, mean, p95, last)| serde_json::json!({
+            "name": name, "meanMs": mean, "p95Ms": p95, "lastMs": last
+        })).collect::<Vec<_>>(),
+        "totalsMs": &view.totals,
+        "framesMs": &view.frames,
+    })
+}
+
 /// The scene area (`name` None or `viewport`), or the named view, cropped from `frame` (`size`), the last frame
 /// `app` drew.
 pub(crate) fn crop_view(

@@ -29,6 +29,8 @@ pub(super) fn report(command: Command, chosen: &'static dyn Investigation) -> Re
         Command::Knowledge { known, levels } => knowledge(chosen, &known, levels),
         Command::Series => series(),
         Command::Graph { dot, json } => graph(chosen, dot.as_deref(), json),
+        Command::PassSource { node, json } => pass_source(chosen, &node, json),
+        Command::Performance { demo, json } => performance(chosen, demo.as_deref(), json),
         Command::Values { json, label, scope } => values(json, label, scope),
         Command::Story(StoryCommand::Keys) => {
             let keys =
@@ -57,6 +59,104 @@ pub(super) fn report(command: Command, chosen: &'static dyn Investigation) -> Re
         Command::Layout { json } => layout(json),
         _ => unreachable!("`run` runs the other commands"),
     }
+}
+
+/// `pass-source`: the WGSL a frame-graph pass is compiled from: its entry points and what they use, each piece
+/// under the file and line it comes from (the full-screen DAG's source view).
+fn pass_source(
+    chosen: &'static dyn investigation::Investigation,
+    node: &str,
+    json: bool,
+) -> Result<()> {
+    let shading = chosen.scene_shading();
+    let graph = crate::graph::FrameGraph::new(shading, &[]);
+    let Some(i) = graph.node(node) else {
+        bail!(
+            "no frame-graph node `{node}` (nodes: {})",
+            graph
+                .nodes
+                .iter()
+                .map(|n| n.name)
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+    };
+    let (module, entries) = crate::graph::source_of(shading, &graph.nodes[i]);
+    let items = crate::shader_source::cached(module, &entries).map_err(anyhow::Error::msg)?;
+    // Each piece under the file and line it comes from, as the source pane shows it.
+    let mut source = String::new();
+    for (k, item) in items.iter().enumerate() {
+        if k > 0 {
+            source.push('\n');
+        }
+        source.push_str(&format!("// {}:{}\n{}\n", item.file, item.line, item.text));
+    }
+    if json {
+        let pieces: Vec<serde_json::Value> = items
+            .iter()
+            .map(|item| {
+                serde_json::json!({
+                    "name": &item.name,
+                    "kind": item.kind,
+                    "file": &item.file,
+                    "line": item.line,
+                    "text": &item.text,
+                })
+            })
+            .collect();
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "node": node,
+                "module": module,
+                "entries": entries,
+                "source": source,
+                "items": pieces,
+            }))?
+        );
+    } else {
+        print!("{source}");
+    }
+    Ok(())
+}
+
+/// `performance`: the RPC `perf` view after an offscreen open and sixty more frames.
+///
+/// Opening settles sixteen frames with timing already on, then `step(60)` draws sixty more. The answer is
+/// `performance_json`: per-pass `meanMs`/`p95Ms` cover up to the latest 30 measured frames, `lastMs` is the last
+/// measured frame, `totalsMs` holds the collected frame GPU totals, and `framesMs` the recent wall-clock intervals.
+fn performance(
+    chosen: &'static dyn investigation::Investigation,
+    demo: Option<&str>,
+    json: bool,
+) -> Result<()> {
+    let mut runtime = crate::viewer::Runtime::default();
+    let opened = runtime
+        .open(chosen, demo, 1600, 900, crate::text::DEFAULT_UI_SCALE)
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+    runtime.step(60).map_err(|e| anyhow::anyhow!("{e}"))?;
+    let app = runtime.app_mut().map_err(|e| anyhow::anyhow!("{e}"))?;
+    let view = crate::viewer::query::performance(app).map_err(|e| anyhow::anyhow!("{e}"))?;
+    let result = crate::viewer::query::performance_json(&view);
+    runtime.shutdown();
+    if json {
+        println!("{}", serde_json::to_string_pretty(&result)?);
+    } else {
+        println!("{}: {}", opened.package, opened.demo);
+        println!(
+            "GPU: {}; timestamps: {}",
+            view.gpu,
+            if view.timestamps {
+                "yes"
+            } else {
+                "no"
+            }
+        );
+        for (name, mean, p95, last) in &view.passes {
+            println!("  {name:<32} mean {mean:.3} ms  p95 {p95:.3} ms  last {last:.3} ms");
+        }
+    }
+    Ok(())
 }
 
 /// `values`: the keys the dock, timelines, and stories set, as text or JSON.
