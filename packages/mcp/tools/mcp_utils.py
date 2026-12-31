@@ -5,6 +5,7 @@ from collections.abc import Iterator
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import signal
 import subprocess
@@ -207,16 +208,28 @@ def cli(*args: str, package: str | None = None, timeout: float = 120,
     return cli_output(child, *args)
 
 
+# The loader logs unavailable packages and libraries even when the requested operation succeeds.
+# A TOML refusal can include a source excerpt and its explanation on the following lines.
+PACKAGE_NOTICE = re.compile(
+    r"^packages: (?:"
+    r"built .+"
+    r"|`[^`\n]+` was refused: (?:.*TOML parse error at line \d+, column \d+\n(?:[ \d]*\|.*\n)+.+|.+)"
+    r"|`[a-z0-9_]+`'s library waits: .+"
+    r"|.*[/\\]manifest\.toml(?: waits: .+|: library .+: .+|: imports `[a-z0-9_]+`, whose library was not loaded: .+)"
+    r")$", re.MULTILINE,
+)
+
+
 def cli_output(child: subprocess.CompletedProcess[bytes], *args: str) -> str:
     """Check exit status and diagnostics after a feature has inspected the raw report."""
     if child.returncode:
         detail = child.stderr[-4096:].decode("utf-8", "replace").strip()
         raise RuntimeError(f"Render Lab exited with {child.returncode}: {detail}")
-    # Cooking packages and writing a snapshot both report successful output on stderr.
+    stderr = child.stderr.decode("utf-8", "replace").replace("\r\n", "\n")
     snapshot = args[2] if args[:2] == ("home", "--snapshot") and len(args) > 2 else None
     diagnostics = []
-    for line in child.stderr.decode("utf-8", "replace").splitlines():
-        if line.startswith("packages: built ") or (snapshot and f": {snapshot} " in line):
+    for line in PACKAGE_NOTICE.sub("", stderr).splitlines():
+        if snapshot and f": {snapshot} " in line:
             continue
         if line.strip():
             diagnostics.append(line)
