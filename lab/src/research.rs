@@ -439,6 +439,13 @@ fn plan_json(e: &Experiment, runs: &[Run], path: &str, package: Option<&str>) ->
             "values": Json::Object(e.reference_values().unwrap_or_default()),
         })
     });
+    let inspect = e.inspect.as_ref().map(|i| {
+        json!({
+            "of": &i.of,
+            "show": &i.show,
+            "values": &i.values,
+        })
+    });
     let runs: Vec<Json> = runs
         .iter()
         .map(|run| {
@@ -463,6 +470,7 @@ fn plan_json(e: &Experiment, runs: &[Run], path: &str, package: Option<&str>) ->
         "metrics": e.metrics,
         "camera": Json::Object(e.camera.clone()),
         "base": Json::Object(e.base.clone()),
+        "inspect": inspect,
         "reference": reference,
         "runs": runs,
     })
@@ -732,9 +740,7 @@ fn write_manifest(
 mod tests {
     use super::*;
 
-    fn experiment() -> Experiment {
-        Experiment::parse(
-            r#"name = "plan"
+    const PLAN: &str = r#"name = "plan"
 resolution = [64, 36]
 frames = 2
 warmup = 1
@@ -747,9 +753,10 @@ level = 1
 level = 2
 [[sweep]]
 values = { level = [1, 2] }
-"#,
-        )
-        .unwrap()
+"#;
+
+    fn experiment() -> Experiment {
+        Experiment::parse(PLAN).unwrap()
     }
 
     #[test]
@@ -770,6 +777,34 @@ values = { level = [1, 2] }
         assert_eq!(every[1]["name"], "level=1");
         assert_eq!(every[1]["varied"]["level"], 1);
         assert_eq!(every[2]["values"]["level"], 2);
+    }
+
+    #[test]
+    fn dry_run_plan_includes_the_measurement_target() {
+        let plain = experiment();
+        let target = r#"
+[inspect]
+of = "blurCS.blur"
+show = "ramp"
+values = { range = [0.0, 4.0], channel = 2 }
+"#;
+        let with_inspect = Experiment::parse(&format!("{PLAN}{target}")).unwrap();
+        let plain_plan = plan_json(&plain, &plain.runs(), "example/feature", Some("example"));
+        let inspect_plan = plan_json(
+            &with_inspect,
+            &with_inspect.runs(),
+            "example/feature",
+            Some("example"),
+        );
+        assert!(plain_plan["inspect"].is_null());
+        assert_eq!(inspect_plan["inspect"]["of"], "blurCS.blur");
+        assert_eq!(inspect_plan["inspect"]["show"], "ramp");
+        assert_eq!(
+            inspect_plan["inspect"]["values"]["range"],
+            json!([0.0, 4.0])
+        );
+        assert_eq!(inspect_plan["inspect"]["values"]["channel"], json!([2.0]));
+        assert_ne!(plain_plan, inspect_plan);
     }
 
     #[test]

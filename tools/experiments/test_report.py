@@ -71,6 +71,27 @@ class Report(unittest.TestCase):
         self.assertEqual(report.fmt(999.0), "∞")
         self.assertEqual(report.fmt(0.00012), "1.20e-04")
 
+    def test_convergence_without_image_metrics_keeps_tables(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            results = {
+                "experiment": "timing", "description": "", "investigation": "x/y", "reference": None,
+                "varied": [], "metrics": ["cpu_ms"], "passes": [],
+                "runs": [{"name": "base", "image": None, "flip": None, "varied": {}, "values": {},
+                          "samples": [], "summary": {"cpu_ms": stat(1.0)}}],
+            }
+            (directory / "results.json").write_text(json.dumps(results), encoding="utf-8")
+            (directory / "manifest.json").write_text("{}", encoding="utf-8")
+            (directory / "convergence.csv").write_text("run,frame\nbase,1\n", encoding="utf-8")
+            out = directory / "report"
+            stdout = io.StringIO()
+            with contextlib.redirect_stdout(stdout):
+                self.assertEqual(report.main([str(directory), "--out", str(out), "--json"]), 0)
+            payload = json.loads(stdout.getvalue())
+            self.assertEqual(payload["experiment"], "timing")
+            self.assertEqual([run["name"] for run in payload["runs"]], ["base"])
+            self.assertEqual(payload["images"], [])
+
     def test_json_tables_and_cli(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp)

@@ -302,6 +302,8 @@ def convergence_plot(r: Results, out: Path) -> Path | None:
     if not rows:
         return None
     metrics = [k for k in rows[0] if k not in ("run", "frame")]
+    if not metrics:
+        return None
     fig, axes = plt.subplots(1, len(metrics), figsize=(3.6 * len(metrics), 3.2), squeeze=False)
     names = list(dict.fromkeys(row["run"] for row in rows))
     for ax, c in zip(axes[0], metrics):
