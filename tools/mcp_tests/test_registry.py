@@ -9,12 +9,42 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
-from packages.mcp.tools.features import Context, Object, Registry, RpcCall, utils
+from packages.mcp.tools.features import Context, Object, Registry, RpcCall, images, snapshot, utils
 from tools.mcp_tests.support import McpTestCase
 from tools.test_package_tools import LAB, lab
 
 
 class RegistryTests(unittest.TestCase):
+    def test_snapshot_keeps_frames_provider_and_original_path(self) -> None:
+        registry = Registry([])
+        schema = utils.parameters(["page"], page={"type": "string"}, max_side={"type": "integer"})
+        with tempfile.TemporaryDirectory() as root:
+            png = Path(root) / "frame.png"
+            png.write_bytes(b"preview")
+            registry.add("snapshot", "Frames", schema, lambda ctx, args: images([png], {}), gpu=True)
+            snapshot.register(registry)
+            self.assertEqual(list(registry.tools), ["snapshot"])
+            result = registry.invoke("snapshot", {"page": "title", "max_side": 256}, Path(root))
+            metadata = json.loads(result["content"][0]["text"])
+            self.assertEqual(metadata["path"], str(png))
+            self.assertEqual(metadata["originals"], [str(png)])
+
+    def test_timeline_snapshot_diagnostics(self) -> None:
+        ctx = Context(Path("."), {"RENDER_LAB_BIN": "lab"})
+        args = ("render", "--timeline", "test.json", "--snapshot", "0", "--snapshot-dir", "out")
+        summary = b"GPU: test device\nrendered 1 frames in 0.1 s (10.0 fps); smallest text 12.0 px\n"
+        result = subprocess.CompletedProcess([], 0, b"", summary)
+        with patch("subprocess.run", return_value=result):
+            self.assertEqual(ctx.cli(*args), "")
+            with self.assertRaisesRegex(RuntimeError, "GPU: test device"):
+                ctx.cli("values", "--json")
+            result.stderr += b"missing asset\n"
+            with self.assertRaisesRegex(RuntimeError, "missing asset"):
+                ctx.cli(*args)
+            result.returncode = 1
+            with self.assertRaisesRegex(RuntimeError, "exited with 1"):
+                ctx.cli(*args)
+
     def test_session_availability_and_collisions(self) -> None:
         entry = dict(name="demo.open", available=True, description="Open", params=utils.parameters([]),
                      draws=True, needsSession=False)

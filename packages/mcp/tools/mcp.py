@@ -95,15 +95,19 @@ class Lab:
             raise ValueError("Expected a package string")
         matches = [row for row in await asyncio.to_thread(self.context.investigations)
                    if package in (row["package"], f"{row['package']}:{row['path']}")]
-        if len(matches) != 1:
-            raise ValueError(f"Unknown or ambiguous package {package!r}. See list_investigations.")
+        if not matches:
+            raise ValueError(f"Render Lab --list exited successfully but found no package matching {package!r}. "
+                             "See list_investigations.")
+        if len(matches) > 1:
+            raise ValueError(f"Ambiguous package {package!r}. Select a package:path from list_investigations.")
 
 
 class AsyncRpc:
     """Serialize calls to the shared client and deliver progress on the event loop."""
 
-    def __init__(self, lab: Lab) -> None:
+    def __init__(self, lab: Lab, cancelled: set[asyncio.Task[object]]) -> None:
         self.lab = lab
+        self.cancelled = cancelled
         self.client: utils.Rpc | None = None
         self.lock = asyncio.Lock()
         self.stamp: int | None = None
@@ -116,15 +120,15 @@ class AsyncRpc:
         self.closing = True
         if self.waiting and self.client:
             # The read holds the RPC lock until the private child replies or exits.
-            self.client.process.terminate()
+            self.force_stop()
 
     def force_stop(self) -> None:
-        if self.client and self.client.process.poll() is None:
+        if self.client and self.reaping is None:
             # A stalled request holds the lock. Killing its child unblocks the reader.
             self.reaping = asyncio.create_task(asyncio.to_thread(self.client.force_stop))
 
     def alive(self) -> bool:
-        return self.client is not None and self.client.process.poll() is None
+        return self.client is not None and self.client.alive()
 
     async def start(self, stamp: int) -> None:
         await self.close()
@@ -136,6 +140,9 @@ class AsyncRpc:
     async def request(self, method: str, params: Object) -> Object:
         client = self.client
         async with self.lock:
+            if asyncio.current_task() in self.cancelled:
+                # A control request can be withdrawn while a status poll holds this lock.
+                raise asyncio.CancelledError
             if self.closing and method == "wait":
                 raise RuntimeError("MCP input closed")
             if client is None or client is not self.client:
@@ -223,7 +230,8 @@ def read_input(stream: BinaryIO, loop: asyncio.AbstractEventLoop, lines: asyncio
 class Server:
     def __init__(self, lab: Lab) -> None:
         self.lab = lab
-        self.rpc = AsyncRpc(lab)
+        self.cancelled: set[asyncio.Task[object]] = set()
+        self.rpc = AsyncRpc(lab, self.cancelled)
         self.gpu = Gpu(lab.root)
         self.queue = asyncio.Lock()
         self.version = ""
@@ -235,7 +243,6 @@ class Server:
         self.monitor: asyncio.Task[None] | None = None
         self.waiters: set[asyncio.Task[object]] = set()
         self.requests: dict[int | str, asyncio.Task[object]] = {}
-        self.cancelled: set[asyncio.Task[object]] = set()
 
     async def refresh(self) -> None:
         stamp = self.lab.binary.stat().st_mtime_ns
@@ -394,8 +401,10 @@ class Server:
             if not isinstance(params["task"], dict):
                 return utils.error(-32602, "Expected a task object")
         schema = self.registry.tools[name]["inputSchema"]
-        closed = route.handler is None or schema.get("additionalProperties") is False
-        if closed and (extra := args.keys() - schema.get("properties", {}).keys()):
+        if route.handler is not None:
+            # Reject malformed calls before waiting for a GPU or looking up the package.
+            features.validate(args, schema, name)
+        elif extra := args.keys() - schema.get("properties", {}).keys():
             return {"result": content(f"Unknown argument: {min(extra)}", True)}
         gpu = route.gpu or key in JOBS
         if gpu:

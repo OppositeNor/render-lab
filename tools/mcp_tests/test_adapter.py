@@ -27,6 +27,17 @@ class Adapter(unittest.IsolatedAsyncioTestCase):
         self.server.version = mcp.utils.VERSIONS[0]
         self.server.ready = True
         self.addAsyncCleanup(self.server.rpc.close)
+        cli = mcp.utils.cli
+
+        def fixture_cli(*args: str, **kwargs: object) -> str:
+            if args == ("home", "--help"):
+                # The frames module builds its page description from the selected binary.
+                return "--page <PAGE>\n  title, loading, viewer:<demo>\n"
+            return cli(*args, **kwargs)
+
+        help_text = patch.object(mcp.utils, "cli", fixture_cli)
+        help_text.start()
+        self.addCleanup(help_text.stop)
 
     def test_cli(self) -> None:
         self.lab = mcp.Lab(self.root, Path(sys.executable), self.root)
@@ -246,6 +257,46 @@ for line in sys.stdin:
         self.assertFalse(server.requests)
         self.assertFalse(server.cancelled)
 
+    async def test_invalid_snapshot_does_not_wait_for_gpu_or_package(self) -> None:
+        server = self.server
+        server.register([])
+        server.refresh = AsyncMock()
+        server.lab.validate = AsyncMock()
+        other = mcp.Gpu(self.root)
+        await other.acquire()
+        try:
+            for args in ({}, {"page": "loading", "package": "pkg", "width": False}):
+                invalid = server.handle("tools/call", {"name": "snapshot", "arguments": args})
+                replies = asyncio.gather(invalid, server.handle("tools/list", {}))
+                reply, listing = await asyncio.wait_for(replies, 1)
+                self.assertTrue(reply["result"]["isError"])
+                self.assertIn("snapshot.", reply["result"]["content"][0]["text"])
+                self.assertTrue(listing["result"]["tools"])
+            server.lab.validate.assert_not_awaited()
+        finally:
+            other.release()
+
+    async def test_withdraw_control_waiting_for_status_poll(self) -> None:
+        server = self.server
+        server.register([dict(name="job.cancel", description="Cancel", available=True, needsSession=False,
+                              params=mcp.utils.parameters(["id"], id={"type": "integer"}), draws=False)])
+        server.job_numbers[1] = 42
+        finished = asyncio.Event()
+        server.monitor = asyncio.create_task(finished.wait())
+        request = {"jsonrpc": "2.0", "id": 7, "method": "tools/call",
+                   "params": {"name": "session_job_cancel", "arguments": {"id": 1}}}
+        with patch.object(mcp.utils, "Rpc") as client:
+            await server.rpc.start(1)
+            async with server.rpc.lock:
+                control = asyncio.create_task(server.respond(json.dumps(request).encode()))
+                await asyncio.sleep(0)
+                self.assertIs(server.requests[7], control)
+                await server.respond(b'{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":7}}')
+            self.assertIsNone(await control)
+            client.return_value.request.assert_not_called()
+        finished.set()
+        await server.monitor
+
     async def test_cancel_during_package_validation(self) -> None:
         server = self.server
         server.refresh = AsyncMock()
@@ -308,6 +359,13 @@ for line in sys.stdin:
 
     @unittest.skipUnless(os.name == "posix", "Unix RPC job process groups")
     async def test_disconnect_stops_separate_job_group_before_gpu_release(self) -> None:
+        await self.check_group_cleanup(crash=False)
+
+    @unittest.skipUnless(os.name == "posix", "Unix RPC job process groups")
+    async def test_rpc_crash_stops_separate_job_group_before_gpu_release(self) -> None:
+        await self.check_group_cleanup(crash=True)
+
+    async def check_group_cleanup(self, crash: bool) -> None:
         server = self.server
         spawn = subprocess.Popen
         script = """
@@ -315,12 +373,16 @@ import os, subprocess, sys, time
 sys.stdin.readline()
 job = 'import os, time; os.setpgrp(); print("ready", flush=True); time.sleep(8)'
 subprocess.Popen([sys.executable, "-c", job], stdout=int(sys.argv[1]))
+if sys.argv[2] == "crash":
+    sys.stdin.readline()
+    sys.exit(2)
 time.sleep(8)
 """
         read, write = os.pipe()
 
         def launcher(command: list[str], **kwargs: object) -> subprocess.Popen[str]:
-            return spawn([sys.executable, "-c", script, str(write)], pass_fds=(write,), **kwargs)
+            return spawn([sys.executable, "-c", script, str(write), "crash" if crash else "stall"],
+                         pass_fds=(write,), **kwargs)
 
         with os.fdopen(write, "wb"), patch.object(subprocess, "Popen", launcher):
             await server.rpc.start(1)
@@ -340,8 +402,15 @@ time.sleep(8)
             self.assertEqual(await asyncio.to_thread(pipe.readline), b"ready\n")
             os.set_blocking(read, False)
             server.gpu.release = record_release
-            with patch.object(sys, "stdin", stream), patch.object(mcp, "SHUTDOWN_GRACE", 0.1):
-                await asyncio.wait_for(server.run(), 3)
+            if crash:
+                # Exit only after the job leads a separate process group.
+                child.stdin.write("exit\n")
+                child.stdin.flush()
+                await asyncio.wait_for(server.monitor, 3)
+                self.assertEqual(child.returncode, 2)
+            else:
+                with patch.object(sys, "stdin", stream), patch.object(mcp, "SHUTDOWN_GRACE", 0.1):
+                    await asyncio.wait_for(server.run(), 3)
         self.assertEqual(stopped, [True])
         self.assertIsNotNone(child.returncode)
         self.assertEqual(job.status, "failed")

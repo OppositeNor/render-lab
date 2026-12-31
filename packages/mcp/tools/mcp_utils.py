@@ -4,6 +4,7 @@ import base64
 from collections.abc import Iterator
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import signal
@@ -96,16 +97,47 @@ class Rpc:
             return reply
         raise RuntimeError("Render Lab RPC stopped. Restart the MCP server.")
 
+    def alive(self) -> bool:
+        if os.name != "posix":
+            return self.process.poll() is None
+        if self.process.returncode is not None:
+            return False
+        # Leave an exited leader waitable so its session ID stays reserved through cleanup.
+        if hasattr(os, "waitid") and hasattr(os, "WNOWAIT"):
+            return os.waitid(os.P_PID, self.process.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is None
+        return self.process.pid in live_pids(self.process.pid)
+
     def force_stop(self) -> None:
-        self.process.kill()
+        if self.process.returncode is not None:
+            return
         try:
             if os.name == "posix":
-                # Keep the session leader unreaped while finding the separate Unix job groups.
+                # Popen.kill() can reap a crashed leader before its separate job groups are stopped.
+                try:
+                    os.kill(self.process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
                 stop_session(self.process.pid)
+            else:
+                self.process.kill()
         finally:
             self.process.wait()
 
     def close(self) -> None:
+        if os.name == "posix":
+            # Allow a healthy RPC to close on EOF, then stop any jobs orphaned by a crash.
+            assert self.process.stdin
+            try:
+                self.process.stdin.close()
+            except BrokenPipeError:
+                pass
+            deadline = time.monotonic() + 3
+            while self.alive() and time.monotonic() < deadline:
+                time.sleep(0.01)
+            self.force_stop()
+            assert self.process.stdout
+            self.process.stdout.close()
+            return
         try:
             self.process.communicate(timeout=3)
         except subprocess.TimeoutExpired:
@@ -178,9 +210,13 @@ def cli(*args: str, package: str | None = None, timeout: float = 120,
         raise RuntimeError(f"Render Lab exited with {child.returncode}: {detail}")
     # Cooking packages and writing a snapshot both report successful output on stderr.
     snapshot = args[2] if args[:2] == ("home", "--snapshot") and len(args) > 2 else None
+    frames = args[:1] == ("render",) and "--snapshot" in args and "--snapshot-dir" in args
     diagnostics = []
     for line in child.stderr.decode("utf-8", "replace").splitlines():
         if line.startswith("packages: built ") or (snapshot and f": {snapshot} " in line):
+            continue
+        if frames and (line.startswith("GPU: ") or re.fullmatch(
+                r"rendered \d+ frames in [\d.]+ s \([\d.]+ fps\); smallest text [\d.]+ px", line)):
             continue
         if line.strip():
             diagnostics.append(line)
