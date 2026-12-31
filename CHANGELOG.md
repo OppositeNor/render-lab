@@ -6,6 +6,12 @@ Notable changes to Render Lab. The format follows [Keep a Changelog](https://kee
 
 ### Added
 
+- MCP experiment tools (#46): `experiment_plan` returns `experiment --dry-run --json`, `experiment_run`
+  forwards a task-backed job with progress and cancellation into the server's folder, and
+  `experiment_report` returns `tools/experiments/report.py`'s tables as JSON plus its plots and grid as
+  PNGs. Plan and run accept a file path, a package resource key, or inline TOML; a short `godot_ssr`
+  experiment checks the CLI and MCP runs against each other.
+
 - The Packages page offers one installation prompt you can paste into any MCP-capable agent.
 
 - Packages can provide Python tools. `render-lab tools` reports availability and `render-lab tool mcp` starts the optional stdio MCP server with a private RPC session. See [setup](docs/usage.md#mcp).

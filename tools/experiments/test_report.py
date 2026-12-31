@@ -1,6 +1,8 @@
 """Tests of the experiment report (report.py): `python3 -m unittest tools/experiments/test_report.py`."""
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import sys
 import tempfile
@@ -55,19 +57,47 @@ class Report(unittest.TestCase):
             out = directory / "report"
             for name in ("summary.md", "sweep-bias.png", "pareto.png", "passes.png", "convergence.png", "grid.png", "report.html"):
                 self.assertTrue((out / name).exists(), name)
-            summary = (out / "summary.md").read_text()
+            summary = (out / "summary.md").read_text(encoding="utf-8")
             self.assertIn("| run | bias | bounces | GPU time (ms) | PSNR (dB) | ꟻLIP |", summary)
             self.assertIn("abc123-dirty", summary)
             # The lowest ꟻLIP and the highest PSNR are the best.
             self.assertIn("Best ꟻLIP: **bias=1**", summary)
             self.assertIn("Best PSNR (dB): **off**", summary)
-            self.assertIn("<table>", page.read_text())
+            self.assertIn("<table>", page.read_text(encoding="utf-8"))
 
     def test_numbers(self) -> None:
         self.assertEqual(report.number(True), 1.0)
         self.assertIsNone(report.number("128"))
         self.assertEqual(report.fmt(999.0), "∞")
         self.assertEqual(report.fmt(0.00012), "1.20e-04")
+
+    def test_json_tables_and_cli(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            make_results(directory)
+            built = report.build_report(directory)
+            self.assertEqual(built["experiment"], "test")
+            runs = {run["name"]: run for run in built["runs"]}
+            self.assertEqual(runs["bias=1"]["varied"], {"bias": 1.0})
+            self.assertAlmostEqual(runs["bias=1"]["summary"]["flip"]["mean"], 0.05)
+            self.assertAlmostEqual(runs["bias=1"]["summary"]["flip"]["p95"], 0.06)
+            best = {row["metric"]: row for row in built["best"]}
+            self.assertEqual((best["flip"]["run"], best["flip"]["lower_is_better"]), ("bias=1", True))
+            self.assertEqual(best["psnr"]["run"], "off")
+            images = [Path(name) for name in built["images"]]
+            self.assertTrue(any(path.name == "grid.png" for path in images))
+            self.assertTrue(all(path.is_file() for path in images))
+
+            out = directory / "json-report"
+            stdout = io.StringIO()
+            with contextlib.redirect_stdout(stdout):
+                self.assertEqual(report.main([str(directory), "--out", str(out), "--json"]), 0)
+            payload = json.loads(stdout.getvalue())
+            self.assertEqual(payload["experiment"], "test")
+            self.assertEqual(len(payload["runs"]), 4)
+            self.assertEqual(payload["best"][0]["metric"], "gpu_ms")
+            self.assertTrue((out / "report.html").is_file())
+            self.assertTrue(all(Path(name).is_file() for name in payload["images"]))
 
 
 if __name__ == "__main__":

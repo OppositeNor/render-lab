@@ -1,6 +1,6 @@
 """Report a research run's results (`render-lab … experiment <file> --out DIR`, lab/src/research.rs).
 
-    python3 tools/experiments/report.py DIR [--out REPORT_DIR]
+    python3 tools/experiments/report.py DIR [--out REPORT_DIR] [--json]
 
 Reads DIR's results.json, manifest.json, and convergence.csv (if any), and
 writes into REPORT_DIR (default DIR/report):
@@ -82,9 +82,9 @@ class Results:
 
 def load(directory: Path) -> Results:
     """The results of a research run's directory."""
-    data = json.loads((directory / "results.json").read_text())
+    data = json.loads((directory / "results.json").read_text(encoding="utf-8"))
     manifest_path = directory / "manifest.json"
-    manifest = json.loads(manifest_path.read_text()) if manifest_path.exists() else {}
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8")) if manifest_path.exists() else {}
     runs: list[RunResult] = []
     for r in data["runs"]:
         # A metric the run could not measure has no mean, so it is left out of the run's summary.
@@ -111,6 +111,58 @@ def fmt(x: float) -> str:
     if x != 0 and abs(x) < 1e-3:
         return f"{x:.2e}"
     return f"{x:.4g}"
+
+
+def best_per_metric(r: Results) -> list[tuple[str, str, float]]:
+    """The best run for each scored metric: `(metric, run name, mean)`."""
+    best: list[tuple[str, str, float]] = []
+    for c in [c for c in r.metrics if c != "luminance"]:
+        # For each metric (luminance is no score), the run with the best mean, lowest or highest by the metric.
+        scored = [(run.summary[c].mean, run.name) for run in r.runs if c in run.summary and not math.isnan(run.summary[c].mean)]
+        if not scored:
+            continue
+        value, name = min(scored) if c in LOWER_IS_BETTER else max(scored)
+        best.append((c, name, value))
+    return best
+
+
+def tables(r: Results) -> dict[str, object]:
+    """The report's summary table and best-per-metric table as JSON-serialisable data."""
+    runs = [
+        {
+            "name": run.name,
+            "varied": run.varied,
+            "image": run.image,
+            "flip": run.flip,
+            "summary": {
+                key: {"mean": stat.mean, "sd": stat.sd, "p95": stat.p95}
+                for key, stat in run.summary.items()
+            },
+        }
+        for run in r.runs
+    ]
+    best = [
+        {
+            "metric": metric,
+            "label": LABELS.get(metric, metric),
+            "run": name,
+            "value": value,
+            "lower_is_better": metric in LOWER_IS_BETTER,
+        }
+        for metric, name, value in best_per_metric(r)
+    ]
+    return {
+        "experiment": r.experiment,
+        "description": r.description,
+        "investigation": r.investigation,
+        "manifest": r.manifest,
+        "reference": r.reference,
+        "varied": r.varied,
+        "metrics": r.metrics,
+        "passes": r.passes,
+        "runs": runs,
+        "best": best,
+    }
 
 
 def summary_markdown(r: Results) -> str:
@@ -140,14 +192,10 @@ def summary_markdown(r: Results) -> str:
             cells.append(f"{fmt(s.mean)} ± {fmt(s.sd)}" if s else "")
         lines.append("| " + " | ".join(cells) + " |")
     lines.append("")
-    best: list[str] = []
-    for c in [c for c in columns if c != "luminance"]:
-        # For each metric (luminance is no score), the run with the best mean, lowest or highest by the metric.
-        scored = [(run.summary[c].mean, run.name) for run in r.runs if c in run.summary and not math.isnan(run.summary[c].mean)]
-        if not scored:
-            continue
-        value, name = min(scored) if c in LOWER_IS_BETTER else max(scored)
-        best.append(f"- Best {LABELS.get(c, c)}: **{name}** ({fmt(value)})")
+    best = [
+        f"- Best {LABELS.get(c, c)}: **{name}** ({fmt(value)})"
+        for c, name, value in best_per_metric(r)
+    ]
     if best:
         lines += ["Best per metric:", ""] + best + [""]
     lines.append("Times are the mean ± sample standard deviation over each run's measured frames; image metrics are of its last frame.")
@@ -249,7 +297,8 @@ def convergence_plot(r: Results, out: Path) -> Path | None:
     path_in = r.directory / "convergence.csv"
     if not path_in.exists():
         return None
-    rows: list[dict[str, str]] = list(csv.DictReader(path_in.open()))
+    with path_in.open(encoding="utf-8", newline="") as stream:
+        rows: list[dict[str, str]] = list(csv.DictReader(stream))
     if not rows:
         return None
     metrics = [k for k in rows[0] if k not in ("run", "frame")]
@@ -351,32 +400,45 @@ def write_html(md: str, images: list[Path], out: Path) -> Path:
         + "</body></html>"
     )
     path = out / "report.html"
-    path.write_text(page)
+    path.write_text(page, encoding="utf-8")
     return path
 
 
-def report(directory: Path, out: Path | None = None) -> Path:
-    """Write the report of `directory` into `out` (default `directory/report`); the HTML page's path."""
+def build_report(directory: Path, out: Path | None = None) -> dict[str, object]:
+    """Write the report files and return the tables, HTML page and generated image paths."""
     results = load(directory)
     out = out or directory / "report"
     out.mkdir(parents=True, exist_ok=True)
     md = summary_markdown(results)
-    (out / "summary.md").write_text(md)
+    (out / "summary.md").write_text(md, encoding="utf-8")
     images: list[Path] = []
     images += sweep_plots(results, out)
     for made in (pareto_plot(results, out), passes_plot(results, out), convergence_plot(results, out), grid_image(results, out)):
         if made:
             images.append(made)
-    return write_html(md, images, out)
+    page = write_html(md, images, out)
+    return tables(results) | {
+        "report": str(page),
+        "images": [str(image) for image in images],
+    }
+
+
+def report(directory: Path, out: Path | None = None) -> Path:
+    """Write the report of `directory` into `out` (default `directory/report`); the HTML page's path."""
+    return Path(str(build_report(directory, out)["report"]))
 
 
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("directory", type=Path, help="a research run's output directory")
     parser.add_argument("--out", type=Path, default=None, help="where to write the report (default: DIRECTORY/report)")
+    parser.add_argument("--json", action="store_true", help="print the tables, report path and image paths as JSON")
     args = parser.parse_args(argv)
-    page = report(args.directory, args.out)
-    print(f"report: {page}")
+    built = build_report(args.directory, args.out)
+    if args.json:
+        print(json.dumps(built, allow_nan=False))
+    else:
+        print(f"report: {built['report']}")
     return 0
 
 

@@ -239,6 +239,9 @@ enum Command {
         /// List the runs and stop.
         #[arg(long)]
         dry_run: bool,
+        /// With --dry-run, print the plan as JSON.
+        #[arg(long)]
+        json: bool,
     },
     /// The current investigation's story: `keys`, what its cues may set.
     #[command(subcommand)]

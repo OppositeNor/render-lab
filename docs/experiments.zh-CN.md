@@ -35,4 +35,6 @@ cargo run --release -- --package godot_voxelgi experiment godot_voxelgi.experime
 python3 tools/experiments/report.py runs/vgi        # runs/vgi/report/report.html
 ```
 
+在命令后加 `--dry-run --json` 可将计划运行的项和设置输出为 JSON。MCP 工具 `experiment_plan`、`experiment_run` 和 `experiment_report` 提供同一个运行器、报告脚本、内联 TOML 文档和可取消的作业；见 [MCP 实验](mcp/experiments.zh-CN.md)。
+
 文件格式见 `lab/src/experiment.rs`，实验方法（参考、对照、重复）见 `experiments` 技能。

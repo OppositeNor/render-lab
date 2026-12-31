@@ -9,10 +9,12 @@ experiment file rendered headless; the format is in `lab/src/experiment.rs`, and
 ```sh
 render-lab --package godot_voxelgi experiment godot_voxelgi.experiment/cones-and-bias --out runs/vgi
 python3 tools/experiments/report.py runs/vgi           # runs/vgi/report/report.html
+python3 tools/experiments/report.py runs/vgi --json    # tables, report and image paths as JSON
 python3 -m unittest tools/experiments/test_report.py
 ```
 
-It needs Python 3.10+ and matplotlib (numpy for the tests).
+It needs Python 3.10+ and matplotlib (numpy for the tests). Pass `--json` to print the
+report's tables together with the HTML page and generated image paths.
 
 The report writes:
 

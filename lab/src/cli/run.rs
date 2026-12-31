@@ -86,7 +86,12 @@ pub(super) fn run(
             }
             Ok(())
         }
-        Command::Experiment { file, out, dry_run } => {
+        Command::Experiment {
+            file,
+            out,
+            dry_run,
+            json,
+        } => {
             let out = match (out, dry_run) {
                 (Some(out), _) => out,
                 (None, true) => PathBuf::new(),
@@ -96,6 +101,7 @@ pub(super) fn run(
                 experiment: file,
                 out,
                 dry_run,
+                json,
                 root: manifest_dir.to_path_buf(),
             })
         }

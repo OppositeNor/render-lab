@@ -96,6 +96,10 @@ claude mcp add render-lab -- /absolute/path/to/render-lab tool mcp.mcp
   超时为 120 秒。查询和脚本检查需要 `package`。`snapshot` 可选 `package`、`width` 和 `height`（64–8192 像素），
   需要传入本地页面 `page`，如 `viewer:room`
   或 `viewer-graph`。服务器退出时会删除临时 PNG 和实验结果。自检报告保存在 `build/rpc`。
+- `experiment_plan(package, experiment)` 列出实验将运行的各项（与 `experiment --dry-run --json` 相同）。
+  `experiment_run` 将实验作为作业运行到服务器的目录；在 MCP 2025-11-25 下传 `task: {}` 可获取进度并用
+  `tasks/cancel` 取消。`experiment_report(dir)` 运行 `tools/experiments/report.py`，先返回表格 JSON，
+  再返回生成的图表和图像网格 PNG。`experiment_plan` 和 `experiment_run` 接受文件路径、包资源键或内联 TOML。详见[实验](mcp/experiments.zh-CN.md)。
 - `session_experiment` 和 `session_selftest` 返回作业号，可作为 `id` 传给 `session_job_status`
   和 `session_job_cancel`。RPC 进程重启后，旧作业号失效。使用 MCP 2025-11-25 时，可在 `tools/call` 参数中加入 `task: {}`，
   用返回的任务 ID 调用 `tasks/get`、`tasks/result` 和 `tasks/cancel`。用 `tasks/list` 查看任务。提供 `_meta.progressToken` 可接收进度通知。
