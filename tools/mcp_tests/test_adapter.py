@@ -257,6 +257,21 @@ for line in sys.stdin:
         self.assertFalse(server.requests)
         self.assertFalse(server.cancelled)
 
+    async def test_cpu_checks_run_while_render_owns_queue(self) -> None:
+        self.server.register([])
+        routes = self.server.registry.routes
+        for name in ("script_check", "math_check", "formulas", "i18n_check", "story_check", "lamlet"):
+            self.assertTrue(routes[name].concurrent)
+            self.assertFalse(routes[name].gpu)
+        self.assertTrue(routes["selftest"].gpu)
+        self.assertFalse(routes["selftest"].concurrent)
+        params = {"name": "formulas", "arguments": {"files": ["math.ftl"]}}
+        child = subprocess.CompletedProcess([], 0, b"[]", b"")
+        async with self.server.queue:
+            with patch.object(mcp.utils, "run_cli", return_value=child):
+                reply = await asyncio.wait_for(self.server.handle("tools/call", params), 2)
+        self.assertTrue(reply["result"]["structuredContent"]["passed"])
+
     async def test_invalid_snapshot_does_not_wait_for_gpu_or_package(self) -> None:
         server = self.server
         server.register([])

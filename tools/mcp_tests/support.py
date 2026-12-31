@@ -8,6 +8,8 @@ from tools.test_package_tools import mcp_session
 
 
 class McpTestCase(unittest.TestCase):
+    timeout = 90
+
     def exchange(self, requests: list[Object], **env: str) -> list[Object]:
         ids = [0, *(request["id"] for request in requests), "end"]
         self.assertEqual(len(set(ids)), len(ids), "Use unique request IDs other than 0 and 'end'")
@@ -18,7 +20,7 @@ class McpTestCase(unittest.TestCase):
             {"method": "ping", "id": "end"},
         ]
         lines = "".join(json.dumps({"jsonrpc": "2.0", **m}) + "\n" for m in messages)
-        process = mcp_session(lines, len(ids), "mcp.mcp", **env)
+        process = mcp_session(lines, len(ids), "mcp.mcp", timeout=self.timeout, **env)
         self.assertEqual(process.returncode, 0, process.stderr)
         replies = [json.loads(line) for line in process.stdout.splitlines()]
         self.assertCountEqual([reply["id"] for reply in replies if "id" in reply], ids)

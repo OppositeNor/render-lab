@@ -370,8 +370,18 @@ class Server:
             self.waiters.discard(current)
 
     async def execute(self, method: str, params: Object) -> Object:
+        if not self.registry.tools:
+            # Discover routes before deciding which calls can pass a queued render.
+            await self.wait_for_turn(self.queue.acquire)
+            try:
+                if not self.registry.tools:
+                    await self.refresh()
+            finally:
+                self.queue.release()
         name = params.get("name")
         route = self.registry.routes.get(name) if isinstance(name, str) and method == "tools/call" else None
+        if route and route.concurrent:
+            return await self.invoke(params)
         control = route is not None and route.method in ("job.status", "job.cancel")
         if self.monitor and not self.monitor.done() and control:
             return await self.invoke(params)
@@ -419,10 +429,12 @@ class Server:
                     tool["inputSchema"] != schema
                 ):
                     return {"result": content(f"{name} changed or disappeared. Refresh tools/list.", True)}
+            # A concurrent check keeps its validated route across another call's RPC restart.
+            registry = self.registry
             if "package" in args and "package" in schema.get("properties", {}):
                 await self.lab.validate(args["package"])
             self.check_dispatch()
-            result = await self.run_feature(name, args)
+            result = await self.run_feature(registry, name, args)
             if isinstance(result, features.RpcCall):
                 self.check_dispatch()
                 result = await self.call(result, params)
@@ -438,11 +450,11 @@ class Server:
             # Cancellation can arrive during package validation or a forwarded tool's preparation.
             raise asyncio.CancelledError
 
-    async def run_feature(self, name: str, args: Object) -> Object | features.RpcCall:
-        if self.registry.routes[name].handler is None:
+    async def run_feature(self, registry: features.Registry, name: str, args: Object) -> Object | features.RpcCall:
+        if registry.routes[name].handler is None:
             # A direct session route only wraps its arguments in an RpcCall.
-            return self.registry.invoke(name, args, self.lab.output)
-        worker = asyncio.create_task(asyncio.to_thread(self.registry.invoke, name, args, self.lab.output))
+            return registry.invoke(name, args, self.lab.output)
+        worker = asyncio.create_task(asyncio.to_thread(registry.invoke, name, args, self.lab.output))
         try:
             return await asyncio.shield(worker)
         except asyncio.CancelledError:
