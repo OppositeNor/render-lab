@@ -31,8 +31,8 @@ class McpTestCase(unittest.TestCase):
         reply, = self.exchange([{"id": 1, "method": "tools/list"}], **env)
         return {tool["name"]: tool for tool in reply["result"]["tools"]}
 
-    def tool(self, name: str, args: Object, **env: str) -> Object:
+    def tool(self, name: str, args: Object, *, timeout: int = 90, **env: str) -> Object:
         params = {"name": name, "arguments": args}
-        reply, = self.exchange([{"id": 1, "method": "tools/call", "params": params}], **env)
+        reply, = self.exchange([{"id": 1, "method": "tools/call", "params": params}], timeout=timeout, **env)
         self.assertIn("result", reply, reply.get("error"))
         return reply["result"]
