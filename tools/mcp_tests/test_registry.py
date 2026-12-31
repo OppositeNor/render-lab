@@ -31,6 +31,15 @@ class RegistryTests(unittest.TestCase):
             registry.add(name, "Collision", utils.parameters([]), Mock(), gpu=False)
         self.assertEqual(registry.routes[name].method, "demo.open")
 
+    def test_concurrent_package_query(self) -> None:
+        registry = Registry([])
+        registry.add("tables", "List tables", utils.parameters([]), Mock(), gpu=False,
+                     concurrent=True, requires_investigation=False)
+        route = registry.routes["tables"]
+        self.assertTrue(route.concurrent)
+        self.assertFalse(route.requires_investigation)
+        self.assertEqual(set(registry.tools["tables"]), {"name", "description", "inputSchema"})
+
     def test_custom_rpc_arguments(self) -> None:
         method = dict(name="experiment", available=True, draws=True)
         registry = Registry([method])

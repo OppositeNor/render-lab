@@ -170,6 +170,18 @@ class Introspection(McpTestCase):
         self.assertTrue(missing["isError"])
         self.assertIn("no text table", missing["content"][0]["text"])
 
+    def test_cli_package_reports_validate_explicit_selectors(self) -> None:
+        for command in (("text", "godot_ssr", "--locale", "en"), ("series", "--json")):
+            with self.subTest(command=command):
+                valid = lab("--package", "godot_ssr:godot/ssr", *command)
+                self.assertEqual(valid.returncode, 0, valid.stderr)
+                self.assertEqual(valid.stdout, lab(*command).stdout)
+                for selector in ("godot_ssr:wrong/path", "missing-investigation"):
+                    invalid = lab("--package", selector, *command)
+                    self.assertNotEqual(invalid.returncode, 0, selector)
+                    self.assertIn(selector, invalid.stderr)
+                    self.assertEqual(invalid.stdout, "")
+
     def test_qualified_text_selector(self) -> None:
         expected = lab("text", "godot_ssr", "--locale", "en")
         args = {"package": "godot_ssr:godot/ssr", "lang": "en"}

@@ -218,6 +218,26 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Print the WGSL a frame-graph pass is compiled from (lab/src/shader_source.rs): its entry points and the
+    /// declarations they use, each piece under its file and line, as the full-screen DAG's source view shows it.
+    PassSource {
+        /// The node's name in the frame graph (`render-lab graph --json`).
+        node: String,
+        /// Print JSON: the module, its entry points, and each piece's file, line, and text.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Measure the frame's GPU time per pass in an offscreen session: opens and settles the demonstration,
+    /// draws sixty more frames, and prints the RPC `perf` view (per-pass mean and p95 over up to the latest 30
+    /// measured frames and the last measured frame, plus recent GPU totals and wall-clock intervals).
+    Performance {
+        /// The demonstration's key (default: the investigation's first).
+        #[arg(long)]
+        demo: Option<String>,
+        /// Print it as JSON (the same fields as the RPC `perf` method).
+        #[arg(long)]
+        json: bool,
+    },
     /// List the current investigation's values (lab/src/values.rs): the
     /// keys its dock, timelines, and stories set, with each one's type,
     /// default, range, unit, labels, and what it is.
@@ -664,6 +684,12 @@ pub fn main(app: App) -> Result<()> {
         remote: None,
         window: crate::window::WindowMode::Windowed,
     });
+    if let Some(name) = cli.package.as_deref()
+        && matches!(command, Command::Text { .. } | Command::Series { .. })
+    {
+        // Package reports need no default investigation, but an explicit selector must resolve.
+        choose(Some(name), false)?;
+    }
     // Lamlet runs before an investigation is chosen, unless one is given for its natives to check against.
     let command = match command {
         Command::Lamlet(command) if cli.package.is_none() => {
@@ -709,6 +735,7 @@ impl Command {
                 | Command::Render { .. }
                 | Command::Selftest { .. }
                 | Command::Experiment { .. }
+                | Command::Performance { .. }
         )
     }
 }

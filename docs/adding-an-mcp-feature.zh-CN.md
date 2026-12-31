@@ -75,6 +75,7 @@ def register(registry: Registry) -> None:
 | 注册方式 | 处理函数和结果 |
 | --- | --- |
 | `registry.add(name, description, schema, handler, gpu=...)` | 同步处理函数接受 `(ctx, args)`，返回 MCP 工具结果。只要有可能绘制，就设 `gpu=True`。 |
+| `registry.add(..., gpu=False, concurrent=True)` | 仅用于可在绘制期间独立运行、无需访问共享 RPC 会话的 CPU 工具。见 [checks.py](../packages/mcp/tools/features/checks.py)。 |
 | `registry.session("camera.get")` | 根据可用 RPC 方法生成 `session_camera_get`。程序提供说明、参数模式和 GPU 标记，并验证输入。见 [session.py](../packages/mcp/tools/features/session.py)。 |
 | `registry.forward(name, description, schema, method, prepare)` | 为可用的 RPC 方法定义自有参数模式。同步函数 `prepare(ctx, args)` 返回 RPC 参数，由宿主通过已有连接发送并处理结果。 |
 

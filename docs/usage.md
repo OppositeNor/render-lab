@@ -88,6 +88,9 @@ command takes `--package PACKAGE` (default: the first one listed):
 cargo run --release -- --package o3de_lighting selftest --report o3de.json   # the port against its CPU mirror, frames, sources
 ```
 
+`graph --json` prints the frame graph, `pass-source <node>` prints a pass's WGSL as text, and
+`performance --json [--demo <key>]` measures GPU time per pass in an offscreen session.
+
 ## MCP
 
 The optional [MCP package](../packages/mcp/manifest.toml) uses system Python 3.10 or later
@@ -132,6 +135,7 @@ any running job ends. Open the demonstration again.
   For `snapshot`, pass a local `page` such as `viewer:room` or `viewer-graph`. The package,
   `width` and `height` (64–8192 pixels) are optional. PNG paths and experiment outputs
   are temporary and disappear when the server exits. Self-test reports stay in `build/rpc`.
+- [Check tools](mcp/checks.md) return structured reports. Only `selftest` needs the GPU.
 - `session_experiment` and `session_selftest` return a job number for `session_job_status`
   and `session_job_cancel` (argument `id`). Job numbers expire when the RPC process restarts.
   With MCP 2025-11-25, include `task: {}` in

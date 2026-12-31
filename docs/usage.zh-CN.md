@@ -61,6 +61,8 @@ cargo run --release -- home --autotest home.json      # 离屏点击测试主页
 cargo run --release -- --package o3de_lighting selftest --report o3de.json   # 移植代码对照其 CPU 镜像、画面与源码引用
 ```
 
+`graph --json` 打印帧图，`pass-source <node>` 以文本打印 pass 的 WGSL，`performance --json [--demo <key>]` 在离屏会话中测量每个 pass 的 GPU 耗时。
+
 ## MCP
 
 可选的 [MCP 包](../packages/mcp/manifest.toml)使用系统中的 Python 3（至少 3.10）及其标准库。
@@ -98,6 +100,7 @@ claude mcp add render-lab -- /absolute/path/to/render-lab tool mcp.mcp
   `snapshot` 可选 `package`、`width` 和 `height`（64–8192 像素），
   需要传入本地页面 `page`，如 `viewer:room`
   或 `viewer-graph`。服务器退出时会删除临时 PNG 和实验结果。自检报告保存在 `build/rpc`。
+- [检查工具](mcp/checks.zh-CN.md)返回结构化报告。只有 `selftest` 需要 GPU。
 - `session_experiment` 和 `session_selftest` 返回作业号，可作为 `id` 传给 `session_job_status`
   和 `session_job_cancel`。RPC 进程重启后，旧作业号失效。使用 MCP 2025-11-25 时，可在 `tools/call` 参数中加入 `task: {}`，
   用返回的任务 ID 调用 `tasks/get`、`tasks/result` 和 `tasks/cancel`。用 `tasks/list` 查看任务。提供 `_meta.progressToken` 可接收进度通知。

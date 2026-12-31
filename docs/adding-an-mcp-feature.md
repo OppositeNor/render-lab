@@ -85,6 +85,7 @@ generated session tools. Keep package IDs out of defaults, descriptions and enum
 | Registration | Handler and result |
 | --- | --- |
 | `registry.add(name, description, schema, handler, gpu=...)` | The synchronous handler takes `(ctx, args)` and returns an MCP tool result. Set `gpu=True` if any supported call can draw. |
+| `registry.add(..., gpu=False, concurrent=True)` | Use only for independent CPU tools that can run during a draw without accessing the shared RPC session. See [checks.py](../packages/mcp/tools/features/checks.py). |
 | `registry.session("camera.get")` | Generates `session_camera_get` from an available RPC method. The binary validates arguments and supplies the description, schema and GPU flag. See [session.py](../packages/mcp/tools/features/session.py). |
 | `registry.forward(name, description, schema, method, prepare)` | A custom tool over an available RPC method. The synchronous `prepare(ctx, args)` returns RPC parameters. The host sends them on the existing connection and owns the result. |
 
