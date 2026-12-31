@@ -35,6 +35,14 @@ class Context:
     def cli(self, *args: str, package: str | None = None, timeout: float = 120, stdin: bytes | None = None) -> str:
         return utils.cli(*args, package=package, timeout=timeout, env=self.env, stdin=stdin)
 
+    def investigations(self) -> list[Object]:
+        rows = []
+        for line in self.cli("--list").splitlines():
+            if line and line != "no investigation is installed":
+                package, path, title = line.split(None, 2)
+                rows.append({"package": package, "path": path, "title": title})
+        return rows
+
     def discard(self) -> None:
         if self._directory is not None:
             shutil.rmtree(self._directory, ignore_errors=True)
@@ -92,12 +100,12 @@ class Registry:
         utils.add_tool(self.tools, name, description, schema)
         self.routes[name] = Route(gpu, handler=handler)
 
-    def session(self, method: str) -> None:
+    def session(self, method: str, *, hidden: tuple[str, ...] = ()) -> None:
         """Expose a method only when this connection offers it."""
         if method in self.available:
             entry = self.available[method]
             name = "session_" + method.replace(".", "_")
-            utils.add_session_tool(self.tools, name, entry)
+            utils.add_session_tool(self.tools, name, entry, hidden=hidden)
             self.routes[name] = Route(entry["draws"], method=method)
 
     def forward(self, name: str, description: str, schema: Object, method: str, prepare: Handler) -> None:

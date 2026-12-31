@@ -49,7 +49,7 @@ printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"describe","params":{}}' |
 调用各自的 `register(registry)`。文件名使用合法的 Python 标识符，辅助模块以下划线开头。
 这里的代码以用户权限运行，只放可信的包代码。输出和测试放在目录之外。修改功能后重启服务器。
 
-以下是完整的独立查询示例。它要求命令成功退出。如果非零退出时仍有检查结果，请按第 4 节所述使用 `utils.run_cli`。
+以下示例展示如何单独注册已有的 `query_values` 工具。它要求命令成功退出。如果非零退出时仍有检查结果，请按第 4 节所述使用 `utils.run_cli`。
 
 ```python
 import json
@@ -78,8 +78,9 @@ def register(registry: Registry) -> None:
 | `registry.session("camera.get")` | 根据可用 RPC 方法生成 `session_camera_get`。程序提供说明、参数模式和 GPU 标记，并验证输入。见 [session.py](../packages/mcp/tools/features/session.py)。 |
 | `registry.forward(name, description, schema, method, prepare)` | 为可用的 RPC 方法定义自有参数模式。同步函数 `prepare(ctx, args)` 返回 RPC 参数，由宿主通过已有连接发送并处理结果。 |
 
-两种 RPC 注册方式都会跳过当前连接不可用的方法。例如，桌面宿主提供 `reading.status` 后，阅读工具即可注册该方法。
-若实验工具需要先把内联文档写入 `ctx.directory`，可以用 `forward`。宿主管理连接上的任务 ID、进度、取消和子进程清理。
+会话模块自动注册当前连接提供的所有 RPC 方法。例如，连接提供 `reading.status` 时，目录会自动列出 `session_reading_status`。
+若实验工具需要先把内联文档写入 `ctx.directory`，可以用 `forward` 注册一个不同名称的工具。
+两种注册方式都要求当前连接提供该方法。宿主管理连接上的任务 ID、进度、取消和子进程清理。
 
 `utils.parameters(required, **properties)` 创建不允许额外字段的对象模式。
 独立工具和转发工具的[验证器](../packages/mcp/tools/features/_schema.py)检查对象的必填字段和额外属性、
@@ -107,8 +108,9 @@ def register(registry: Registry) -> None:
 调用 `registry.invoke(name, args, output_root)`。若得到 `RpcCall`，通过原会话发送，否则直接返回工具结果。
 保留 RPC 错误码、种类和详情。
 
-当前标准输入输出宿主依次处理调用。并发适配器可以在线程中运行同步函数，保持状态查询和取消可用，
-与构建共用 GPU 锁。替换连接后重新建立注册表并核对排队的调用。取消后也要等线程或子进程退出才释放 GPU。
+宿主在线程中运行同步处理函数。直接调用会话方法的路由立即返回 `RpcCall`。
+其他调用排队时，仍可查询状态和控制作业。重新构建后，宿主刷新注册表，等待 GPU 后再次核对路由和参数模式。
+即使收到取消请求，也要等线程或子进程退出才释放共享锁。宿主根据 `--list` 检查 `package` 参数指定的调查。
 
 ## 5. 验证
 

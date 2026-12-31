@@ -57,7 +57,7 @@ for the filename. A leading underscore reserves a helper. Only put trusted packa
 The lab runs it with the user's permissions. Keep outputs and tests outside this directory.
 Restart the server after changing a feature.
 
-Here is a complete example for a standalone query. The example assumes a successful exit.
+This example shows how the existing `query_values` tool could be registered on its own. The example assumes a successful exit.
 For commands where a nonzero exit can still carry findings, inspect `utils.run_cli` as described below.
 
 ```python
@@ -88,9 +88,10 @@ generated session tools. Keep package IDs out of defaults, descriptions and enum
 | `registry.session("camera.get")` | Generates `session_camera_get` from an available RPC method. The binary validates arguments and supplies the description, schema and GPU flag. See [session.py](../packages/mcp/tools/features/session.py). |
 | `registry.forward(name, description, schema, method, prepare)` | A custom tool over an available RPC method. The synchronous `prepare(ctx, args)` returns RPC parameters. The host sends them on the existing connection and owns the result. |
 
-Both RPC registrations omit methods unavailable on the current connection. For example,
-a live reading tool can register `reading.status` once the live host offers it. Use
-`forward` for an experiment that first writes an inline document to `ctx.directory`.
+The session module already registers every available RPC method. For example, when the
+connection offers `reading.status`, the catalog includes `session_reading_status` automatically.
+Use `forward` with a distinct name for a custom interface, such as an experiment that first
+writes an inline document to `ctx.directory`. Both routes require the method to be available.
 Leave connection-specific job IDs, progress, cancellation and child cleanup to the host.
 
 `utils.parameters(required, **properties)` makes a closed object schema. For standalone and
@@ -124,10 +125,11 @@ Look up `route.gpu` before dispatch and `route.method` for RPC job policy. Call
 `registry.invoke(name, args, output_root)`. Send an `RpcCall` through the session, otherwise
 return the tool result directly. Preserve RPC error codes, kinds and details.
 
-Today's stdio host processes calls sequentially. A concurrent adapter can run synchronous
-handlers in workers, keep status and cancellation responsive, and share the GPU lock with builds.
-Rebuild the catalog on connection replacement. Recheck queued calls after refresh. Hold the GPU
-until the worker or child exits, including after a cancellation request.
+The host runs synchronous feature handlers in worker threads. Direct session routes return
+an `RpcCall` immediately. Status and job controls stay responsive while other calls queue.
+The host refreshes the catalog after a rebuild and rechecks the route and schema after waiting
+for the GPU. It holds the shared lock until the worker or child exits, including after cancellation.
+For a `package` property the host checks the selected investigation against `--list`.
 
 ## 5. Verify
 

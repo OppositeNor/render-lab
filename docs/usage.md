@@ -107,13 +107,41 @@ For manual setup, the launch entry looks like this.
 {"command": "/absolute/path/to/render-lab", "args": ["tool", "mcp.mcp"]}
 ```
 
-The first `mcp` is the package ID and the second is its tool key. The short form
-`render-lab tool mcp` works when the key is unique. The client starts a private offscreen
-session. Call `session_investigations`, then `session_open` with a package ID, then
-`session_read` for a PNG. You can also list packages, change values and the camera,
-step frames, list images and inspect the graph or GPU timings. Calls run in sequence.
-The server checks for closed input between requests. Closing stdin during a long `session_step`
-ends the session after the requested frames finish. Restart the server after rebuilding the lab.
+The first `mcp` is the package ID and the second is its tool key. For Claude Code, register it
+from your terminal with the absolute path to your build.
+
+```sh
+claude mcp add render-lab -- /absolute/path/to/render-lab tool mcp.mcp
+```
+
+From a checkout you can also run `python3 packages/mcp/tools/mcp.py --root /path/to/render-lab`.
+The script uses `--root` or `RENDER_LAB_ROOT` and defaults to that checkout's release binary.
+Set `RENDER_LAB_BIN` to select another build. The package launcher supplies both variables.
+The server never builds the lab. `status` reports the root, executable, modification time
+(Unix seconds) and RPC health. After a rebuild the next call starts a fresh session once
+any running job ends. Open the demonstration again.
+
+- Call `list_investigations` or `packages` to see what is installed. Use a package ID or
+  `package:engine/feature` when a package provides several investigations.
+- Call `session_open` with `package` and optionally `demo`, then `session_values_set`,
+  `session_step` and `session_read` for a PNG. Available RPC methods become `session_*`
+  tools with dots replaced by underscores. Keep stdin open until the replies arrive.
+  To withdraw a queued call, send `notifications/cancelled` with its `requestId`.
+  Closing stdin abandons queued calls, interrupts `session_wait` and requests cancellation
+  of a running job. A draw already in progress keeps the GPU lock until it finishes.
+- `query_layout`, `query_graph`, `query_values`, `check_scripts` and `snapshot` run separate
+  commands with a 120-second timeout. The queries and script check require `package`.
+  For `snapshot`, pass a local `page` such as `viewer:room` or `viewer-graph`. The package,
+  `width` and `height` (64–8192 pixels) are optional. PNG paths and experiment outputs
+  are temporary and disappear when the server exits. Self-test reports stay in `build/rpc`.
+- `session_experiment` and `session_selftest` return a job number for `session_job_status`
+  and `session_job_cancel` (argument `id`). Job numbers expire when the RPC process restarts.
+  With MCP 2025-11-25, include `task: {}` in
+  `tools/call` parameters to get a task ID for `tasks/get`, `tasks/result` and `tasks/cancel`. Use `tasks/list` to find tasks.
+  Supply `_meta.progressToken` for progress notifications.
+- GPU calls wait for the preceding job to finish, even after cancellation. The adapter and
+  video builder share Cargo's `target/release/.cargo-lock` with release builds in the same
+  checkout. Builds using a different target directory need separate coordination.
 
 See the [tool guides](mcp/) for individual features and [Adding an MCP feature](adding-an-mcp-feature.md) for the module interface.
 
