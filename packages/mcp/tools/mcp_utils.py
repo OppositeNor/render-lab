@@ -1,13 +1,17 @@
 """Shared stdio, RPC and offscreen helpers for Render Lab MCP tools."""
 
 import base64
+from collections.abc import Iterator
 import json
 import os
 from pathlib import Path
+import re
 import shutil
+import signal
 import subprocess
 import tempfile
-from typing import Any
+import time
+from typing import Any, Callable
 
 Object = dict[str, Any]
 # 2025-03-26 requires receiving JSON-RPC batches; this loop handles single messages.
@@ -22,15 +26,62 @@ def encode(value: object) -> str:
     return json.dumps(value, allow_nan=False, separators=(",", ":"))
 
 
+def live_pids(session: int) -> Iterator[int]:
+    """Skip zombies, which have exited and are waiting for their parent or the system to reap them."""
+    if Path("/proc/self/stat").is_file():
+        # Linux exposes the state just after the parenthesized process name, even without ps installed.
+        for path in Path("/proc").glob("[0-9]*"):
+            try:
+                pid = int(path.name)
+                if os.getsid(pid) != session:
+                    continue
+                state = (path / "stat").read_bytes().rpartition(b") ")[2]
+                if not state.startswith(b"Z"):
+                    yield pid
+            except (FileNotFoundError, PermissionError, ProcessLookupError):
+                continue
+    else:
+        rows = subprocess.check_output(["ps", "-A", "-o", "pid=,stat="], env={"PATH": os.defpath}, timeout=3)
+        for row in rows.splitlines():
+            pid, state = row.split()
+            try:
+                if not state.startswith(b"Z") and os.getsid(int(pid)) == session:
+                    yield int(pid)
+            except (ProcessLookupError, PermissionError):
+                continue
+
+
+def stop_session(session: int) -> None:
+    """Stop the private RPC session's jobs, including groups started by a job."""
+    while True:
+        found = False
+        for pid in live_pids(session):
+            try:
+                group = os.getpgid(pid)
+                if group <= 0 or os.getsid(pid) != session:
+                    continue
+            except (ProcessLookupError, PermissionError):
+                continue
+            found = True
+            try:
+                os.killpg(group, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        if not found:
+            return
+        time.sleep(0.01)
+
+
 class Rpc:
-    def __init__(self) -> None:
+    def __init__(self, env: dict[str, str] | None = None) -> None:
         self.process = subprocess.Popen(
-            [os.environ["RENDER_LAB_BIN"], "rpc"],
+            [(env if env is not None else os.environ)["RENDER_LAB_BIN"], "rpc"], env=env,
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8",
+            start_new_session=os.name == "posix",
         )
         self.sequence = 0
 
-    def request(self, method: str, params: Object) -> Object:
+    def request(self, method: str, params: Object, notify: Callable[[Object], None] | None = None) -> Object:
         self.sequence += 1
         message = {"jsonrpc": "2.0", "id": self.sequence, "method": method, "params": params}
         assert self.process.stdin and self.process.stdout
@@ -38,22 +89,67 @@ class Rpc:
         for line in self.process.stdout:
             reply = json.loads(line)
             if "id" not in reply:
+                if notify:
+                    notify(reply)
                 continue
             if reply["id"] != self.sequence:
                 raise RuntimeError("Unexpected Render Lab RPC response ID")
             return reply
         raise RuntimeError("Render Lab RPC stopped. Restart the MCP server.")
 
+    def alive(self) -> bool:
+        if os.name != "posix":
+            return self.process.poll() is None
+        if self.process.returncode is not None:
+            return False
+        # Leave an exited leader waitable so its session ID stays reserved through cleanup.
+        if hasattr(os, "waitid") and hasattr(os, "WNOWAIT"):
+            return os.waitid(os.P_PID, self.process.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is None
+        return self.process.pid in live_pids(self.process.pid)
+
+    def force_stop(self) -> None:
+        if self.process.returncode is not None:
+            return
+        try:
+            if os.name == "posix":
+                # Popen.kill() can reap a crashed leader before its separate job groups are stopped.
+                try:
+                    os.kill(self.process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                stop_session(self.process.pid)
+            else:
+                self.process.kill()
+        finally:
+            self.process.wait()
+
     def close(self) -> None:
+        if os.name == "posix":
+            # Allow a healthy RPC to close on EOF, then stop any jobs orphaned by a crash.
+            assert self.process.stdin
+            try:
+                self.process.stdin.close()
+            except BrokenPipeError:
+                pass
+            deadline = time.monotonic() + 3
+            while self.alive() and time.monotonic() < deadline:
+                time.sleep(0.01)
+            self.force_stop()
+            assert self.process.stdout
+            self.process.stdout.close()
+            return
         try:
             self.process.communicate(timeout=3)
         except subprocess.TimeoutExpired:
-            self.process.kill()
+            self.force_stop()
             self.process.communicate()
 
 
 def content(value: object, failed: bool = False) -> Object:
-    return {"content": [{"type": "text", "text": encode(value)}], "isError": failed}
+    result: Object = {"content": [{"type": "text", "text": encode(value)}], "isError": failed}
+    if isinstance(value, dict) and not failed:
+        result["structuredContent"] = value
+    return result
 
 
 def png_block(data: bytes | str) -> Object:
@@ -73,16 +169,19 @@ def add_tool(tools: dict[str, Object], name: str, description: str, schema: Obje
     tools[name] = {"name": name, "description": description, "inputSchema": schema}
 
 
-def add_session_tool(tools: dict[str, Object], name: str, method: Object) -> None:
+def add_session_tool(tools: dict[str, Object], name: str, method: Object, *,
+                     hidden: tuple[str, ...] = ()) -> None:
     schema = method["params"]
     description = method["description"]
     if method["needsSession"]:
         description += " Call session_open first."
     if method["name"] == "read":
-        # Keep describe intact so the same schema can build another catalog.
-        properties = {k: v for k, v in schema["properties"].items() if k != "format"}
-        schema = {**schema, "properties": properties}
+        hidden = (*hidden, "format")
         description = "Return a PNG image of the requested target. Call session_open first."
+    if hidden:
+        # Keep describe intact so the same schema can build another catalog.
+        properties = {k: v for k, v in schema["properties"].items() if k not in hidden}
+        schema = {**schema, "properties": properties}
     add_tool(tools, name, description, schema)
 
 
@@ -106,9 +205,36 @@ def run_cli(*args: str, package: str | None = None, timeout: float = 120,
 def cli(*args: str, package: str | None = None, timeout: float = 120,
         env: dict[str, str] | None = None, stdin: bytes | None = None) -> str:
     child = run_cli(*args, package=package, timeout=timeout, env=env, stdin=stdin)
+    return cli_output(child, *args)
+
+
+# The loader logs unavailable packages and libraries even when the requested operation succeeds.
+# A TOML refusal can include a source excerpt and its explanation on the following lines.
+PACKAGE_NOTICE = re.compile(
+    r"^packages: (?:"
+    r"built .+"
+    r"|`[^`\n]+` was refused: (?:.*TOML parse error at line \d+, column \d+\n(?:[ \d]*\|.*\n)+.+|.+)"
+    r"|`[a-z0-9_]+`'s library waits: .+"
+    r"|.*[/\\]manifest\.toml(?: waits: .+|: library .+: .+|: imports `[a-z0-9_]+`, whose library was not loaded: .+)"
+    r")$", re.MULTILINE,
+)
+
+
+def cli_output(child: subprocess.CompletedProcess[bytes], *args: str) -> str:
+    """Check exit status and diagnostics after a feature has inspected the raw report."""
     if child.returncode:
         detail = child.stderr[-4096:].decode("utf-8", "replace").strip()
         raise RuntimeError(f"Render Lab exited with {child.returncode}: {detail}")
+    stderr = child.stderr.decode("utf-8", "replace").replace("\r\n", "\n")
+    snapshot = args[2] if args[:2] == ("home", "--snapshot") and len(args) > 2 else None
+    diagnostics = []
+    for line in PACKAGE_NOTICE.sub("", stderr).splitlines():
+        if snapshot and f": {snapshot} " in line:
+            continue
+        if line.strip():
+            diagnostics.append(line)
+    if diagnostics:
+        raise RuntimeError("Render Lab diagnostic: " + "\n".join(diagnostics)[-4096:])
     return child.stdout.decode("utf-8")
 
 

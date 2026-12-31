@@ -4,7 +4,7 @@ import json
 import unittest
 
 from packages.mcp.tools.mcp_utils import Object
-from tools.test_package_tools import lab
+from tools.test_package_tools import mcp_session
 
 
 class McpTestCase(unittest.TestCase):
@@ -18,7 +18,7 @@ class McpTestCase(unittest.TestCase):
             {"method": "ping", "id": "end"},
         ]
         lines = "".join(json.dumps({"jsonrpc": "2.0", **m}) + "\n" for m in messages)
-        process = lab("tool", "mcp.mcp", lines=lines, **env)
+        process = mcp_session(lines, len(ids), "mcp.mcp", **env)
         self.assertEqual(process.returncode, 0, process.stderr)
         replies = [json.loads(line) for line in process.stdout.splitlines()]
         self.assertCountEqual([reply["id"] for reply in replies if "id" in reply], ids)

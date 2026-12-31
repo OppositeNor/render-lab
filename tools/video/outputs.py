@@ -178,36 +178,51 @@ def render_video(cfg: Config, env: Environment, binary: Path, frames: str | None
     log('Rendering the timeline with render-lab (every frame streams to FFmpeg)' + (f', in {jobs} parallel ranges.' if jobs > 1 else '.'))
     started = time.time()
     parts: list[tuple[Path, Path, subprocess.Popen[str], list[str]]] = []
-    for k in range(jobs):
-        # One render writes the video itself; parallel ranges each write a part, joined below.
-        video = build / 'video.mp4' if jobs == 1 else build / f'video.part{k}.mp4'
-        report = build / 'render-report.json' if jobs == 1 else build / f'render-report.part{k}.json'
-        args = lab(binary, cfg, 'render', '--timeline', cfg.timeline(), '--resolution', f'{resolution[0]}x{resolution[1]}', '--output', video,
-                   '--report', report, '--ffmpeg', env.ffmpeg, '--crf', '18', '--preset', 'medium',
-                   '--codec', 'h264-nvenc' if nvenc else 'h264')
-        if frames:
-            # A requested range is rendered as it is; a parallel range below also renders a warm-up before its first frame.
-            args += ['--frames', frames]
-        elif jobs > 1:
-            args += ['--frames', f'{bounds[k]}:{bounds[k + 1]}', '--warmup', str(WARMUP if k else 0)]
-        proc = subprocess.Popen([str(a) for a in args], cwd=LAB, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-        parts.append((video, report, proc, []))
-    # Read every process's output as it comes, so none blocks on a full pipe.
-    def drain(k: int, proc: subprocess.Popen[str], lines: list[str]) -> None:
-        assert proc.stdout is not None
-        for line in proc.stdout:
-            lines.append(line)
-            if line.startswith(('frame', 'rendered', 'GPU')):
-                log('  ' + (f'[{k + 1}/{jobs}] ' if jobs > 1 else '') + line.rstrip())
-    readers = [threading.Thread(target=drain, args=(k, p, lines)) for k, (_, _, p, lines) in enumerate(parts)]
-    for r in readers:
-        r.start()
-    for r in readers:
-        r.join()
+    readers: list[threading.Thread] = []
+    try:
+        for k in range(jobs):
+            # One render writes the video itself; parallel ranges each write a part, joined below.
+            video = build / 'video.mp4' if jobs == 1 else build / f'video.part{k}.mp4'
+            report = build / 'render-report.json' if jobs == 1 else build / f'render-report.part{k}.json'
+            args = lab(binary, cfg, 'render', '--timeline', cfg.timeline(), '--resolution', f'{resolution[0]}x{resolution[1]}', '--output', video,
+                       '--report', report, '--ffmpeg', env.ffmpeg, '--crf', '18', '--preset', 'medium',
+                       '--codec', 'h264-nvenc' if nvenc else 'h264')
+            if frames:
+                # A requested range is rendered as it is; a parallel range below also renders a warm-up before its first frame.
+                args += ['--frames', frames]
+            elif jobs > 1:
+                args += ['--frames', f'{bounds[k]}:{bounds[k + 1]}', '--warmup', str(WARMUP if k else 0)]
+            proc = subprocess.Popen([str(a) for a in args], cwd=LAB, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            parts.append((video, report, proc, []))
+        # Read every process's output as it comes, so none blocks on a full pipe.
+        def drain(k: int, proc: subprocess.Popen[str], lines: list[str]) -> None:
+            assert proc.stdout is not None
+            for line in proc.stdout:
+                lines.append(line)
+                if line.startswith(('frame', 'rendered', 'GPU')):
+                    log('  ' + (f'[{k + 1}/{jobs}] ' if jobs > 1 else '') + line.rstrip())
+        readers = [threading.Thread(target=drain, args=(k, p, lines)) for k, (_, _, p, lines) in enumerate(parts)]
+        for r in readers:
+            r.start()
+        for _, _, proc, _ in parts:
+            proc.wait()
+    finally:
+        # A later spawn or an interrupt can leave earlier ranges running under the build's GPU lock.
+        for _, _, proc, _ in parts:
+            if proc.poll() is None:
+                proc.kill()
+        for _, _, proc, _ in parts:
+            if proc.returncode is None:
+                proc.wait()
+        for reader in readers:
+            if reader.ident is not None:
+                reader.join()
+        for _, _, proc, _ in parts:
+            if proc.stdout:
+                proc.stdout.close()
     failed = []
     for k, (_, _, proc, lines) in enumerate(parts):
         # Once every range has finished, keep each one's log, and the tail of any that failed.
-        proc.wait()
         (build / 'logs' / ('render.log' if jobs == 1 else f'render.part{k}.log')).write_text(''.join(lines))
         if proc.returncode:
             failed.append(f'range {k + 1}:\n' + ''.join(lines[-40:]))

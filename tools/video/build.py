@@ -197,7 +197,6 @@ def main() -> None:
     reexec_in_environment(env)
 
     import outputs
-    import timeline as timing
     import verify as checks
     cfg = Config.load(args.package, args.lang, args.package_dir)
     cfg.prepared_root = args.prepare_dir.resolve() if args.prepare_dir else None
@@ -218,6 +217,30 @@ def main() -> None:
         binary = lamlet.command()
     else:
         binary = outputs.cargo_build(cfg)
+    # Cargo has released its artifact lock. Hold it again while the lab renders.
+    lock = LAB / 'target/release/.cargo-lock'
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    with lock.open('a+b') as handle:
+        if os.name == 'nt':
+            import msvcrt
+            import time
+            handle.seek(0)
+            while True:
+                try:
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                    break
+                except PermissionError:
+                    time.sleep(0.1)
+        else:
+            import fcntl
+            fcntl.flock(handle, fcntl.LOCK_EX)
+        build_video(cfg, env, args, binary, build)
+
+
+def build_video(cfg: Config, env: Environment, args: argparse.Namespace, binary: Path, build: Path) -> None:
+    import outputs
+    import timeline as timing
+    import verify as checks
     board = load_board(cfg)
     import preflight
     preflight_report = preflight.check(cfg, board)
