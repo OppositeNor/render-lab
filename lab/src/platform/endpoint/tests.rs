@@ -126,14 +126,14 @@ fn a_client_that_leaves_is_gone_before_what_it_wrote_is_read() {
     writeln!(client, "unread").unwrap();
     assert!(!server.peer_gone(), "a client still there, its line unread");
     drop(client);
-    // Wait for the socket to report the hang-up without consuming the queued line.
     let started = std::time::Instant::now();
     while !server.peer_gone() {
+        // Wait for the socket to report the hang-up without reading the queued line.
         assert!(
-            started.elapsed() < Duration::from_secs(5),
-            "a client that left, its line unread"
+            started.elapsed() < Duration::from_secs(2),
+            "no hang-up after dropping the client"
         );
-        std::thread::sleep(Duration::from_millis(1));
+        std::thread::sleep(Duration::from_millis(5));
     }
 }
 

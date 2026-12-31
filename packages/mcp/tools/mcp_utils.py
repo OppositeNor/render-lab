@@ -4,7 +4,6 @@ import base64
 from collections.abc import Iterator
 import json
 import os
-import re
 from pathlib import Path
 import shutil
 import signal
@@ -215,13 +214,9 @@ def cli_output(child: subprocess.CompletedProcess[bytes], *args: str) -> str:
         raise RuntimeError(f"Render Lab exited with {child.returncode}: {detail}")
     # Cooking packages and writing a snapshot both report successful output on stderr.
     snapshot = args[2] if args[:2] == ("home", "--snapshot") and len(args) > 2 else None
-    frames = args[:1] == ("render",) and "--snapshot" in args and "--snapshot-dir" in args
     diagnostics = []
     for line in child.stderr.decode("utf-8", "replace").splitlines():
         if line.startswith("packages: built ") or (snapshot and f": {snapshot} " in line):
-            continue
-        if frames and (line.startswith("GPU: ") or re.fullmatch(
-                r"rendered \d+ frames in [\d.]+ s \([\d.]+ fps\); smallest text [\d.]+ px", line)):
             continue
         if line.strip():
             diagnostics.append(line)

@@ -50,8 +50,6 @@ class Context:
 
 def images(paths: list[Path], metadata: Object, *, max_side: int | None = None) -> Object:
     """Return originals in caller order and resize only the images sent over stdio."""
-    if len(paths) == 1:
-        metadata = {"path": str(paths[0]), **metadata}
     result = utils.content({**metadata, "originals": [str(path) for path in paths]})
     for path in paths:
         if max_side is None:
