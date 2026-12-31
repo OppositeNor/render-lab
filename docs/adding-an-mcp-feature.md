@@ -130,6 +130,9 @@ an `RpcCall` immediately. Status and job controls stay responsive while other ca
 The host refreshes the catalog after a rebuild and rechecks the route and schema after waiting
 for the GPU. It holds the shared lock until the worker or child exits, including after cancellation.
 For a `package` property the host checks the selected investigation against `--list`.
+A command that accepts packages without investigations, such as `text`, can register with
+`requires_investigation=False`. Its CLI must validate the package ID. The host still checks
+qualified `package:engine/feature` selectors.
 
 ## 5. Verify
 

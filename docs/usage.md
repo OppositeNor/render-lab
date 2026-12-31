@@ -126,8 +126,9 @@ any running job ends. Open the demonstration again.
   To withdraw a queued call, send `notifications/cancelled` with its `requestId`.
   Closing stdin abandons queued calls, interrupts `session_wait` and requests cancellation
   of a running job. A draw already in progress keeps the GPU lock until it finishes.
-- `query_layout`, `query_graph`, `query_values`, `check_scripts` and `snapshot` run separate
-  commands with a 120-second timeout. The queries and script check require `package`.
+- [Standalone queries](mcp/queries.md), script tools and `snapshot` run separate commands with
+  a 120-second timeout. Use `query_resources` and `query_series` without a package. Other
+  queries take a `package`. For example, `query_values` accepts optional `label` and `scope` filters.
   For `snapshot`, pass a local `page` such as `viewer:room` or `viewer-graph`. The package,
   `width` and `height` (64–8192 pixels) are optional. PNG paths and experiment outputs
   are temporary and disappear when the server exits. Self-test reports stay in `build/rpc`.

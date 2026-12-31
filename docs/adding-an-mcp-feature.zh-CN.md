@@ -111,6 +111,8 @@ def register(registry: Registry) -> None:
 宿主在线程中运行同步处理函数。直接调用会话方法的路由立即返回 `RpcCall`。
 其他调用排队时，仍可查询状态和控制作业。重新构建后，宿主刷新注册表，等待 GPU 后再次核对路由和参数模式。
 即使收到取消请求，也要等线程或子进程退出才释放共享锁。宿主根据 `--list` 检查 `package` 参数指定的调查。
+如果命令也接受没有调查的包（如 `text`），注册时可设 `requires_investigation=False`，由命令行检查包 ID。
+带路径的 `package:engine/feature` 仍由宿主检查。
 
 ## 5. 验证
 

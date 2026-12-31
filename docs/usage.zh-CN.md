@@ -92,8 +92,10 @@ claude mcp add render-lab -- /absolute/path/to/render-lab tool mcp.mcp
   `session_step` 和 `session_read` 获取 PNG。可用的 RPC 方法都带有 `session_` 前缀，
   方法名中的点换成下划线。收到回复后再关闭标准输入。要撤回排队的调用，请发送带有 `requestId` 的 `notifications/cancelled`。
   关闭标准输入时，服务器会放弃排队的调用、中断 `session_wait`，并请求取消正在运行的作业。已经开始的绘制会持有 GPU 锁直到结束。
-- `query_layout`、`query_graph`、`query_values`、`check_scripts` 和 `snapshot` 分别运行独立命令，
-  超时为 120 秒。查询和脚本检查需要 `package`。`snapshot` 可选 `package`、`width` 和 `height`（64–8192 像素），
+- [独立查询](mcp/queries.zh-CN.md)、脚本工具和 `snapshot` 分别运行独立命令，超时为 120 秒。
+  `query_resources` 和 `query_series` 不需要指定包，其他查询需要 `package`。
+  例如，`query_values` 还可按 `label` 和 `scope` 筛选。
+  `snapshot` 可选 `package`、`width` 和 `height`（64–8192 像素），
   需要传入本地页面 `page`，如 `viewer:room`
   或 `viewer-graph`。服务器退出时会删除临时 PNG 和实验结果。自检报告保存在 `build/rpc`。
 - `session_experiment` 和 `session_selftest` 返回作业号，可作为 `id` 传给 `session_job_status`

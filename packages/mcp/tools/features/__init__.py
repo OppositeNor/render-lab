@@ -86,6 +86,7 @@ class Route:
     gpu: bool
     method: str | None = None
     handler: Handler | None = None
+    requires_investigation: bool = True
 
 
 class Registry:
@@ -95,10 +96,11 @@ class Registry:
         self.tools: dict[str, Object] = {}
         self.routes: dict[str, Route] = {}
 
-    def add(self, name: str, description: str, schema: Object, handler: Handler, *, gpu: bool) -> None:
+    def add(self, name: str, description: str, schema: Object, handler: Handler, *, gpu: bool,
+            requires_investigation: bool = True) -> None:
         """Register a standalone tool. Its handler returns an MCP tool result."""
         utils.add_tool(self.tools, name, description, schema)
-        self.routes[name] = Route(gpu, handler=handler)
+        self.routes[name] = Route(gpu, handler=handler, requires_investigation=requires_investigation)
 
     def session(self, method: str, *, hidden: tuple[str, ...] = ()) -> None:
         """Expose a method only when this connection offers it."""
