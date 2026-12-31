@@ -108,24 +108,35 @@ class Introspection(McpTestCase):
         self.assertIn("to teach: " + ", ".join(report["teach"]), text)
         self.assertIn(f"carries {report['carries']}", text)
         self.assertTrue(report["chapters"] and report["nearby"])
-        for chapter in report["chapters"]:
-            self.assertIn(f"chapter {chapter['number']}: level {', '.join(chapter['level'])}; "
-                          f"teaches {', '.join(chapter['teach'])}", text)
-        for row in report["nearby"]:
-            self.assertIn(f"  {'+' if row['added'] else '-'}{row['topic']} ({row['carries']}): "
-                          f"level {row['level']}, to teach {row['teach']}", text)
+        chapters = [
+            f"chapter {c['number']}: level {', '.join(c['level'])}; teaches {', '.join(c['teach'])}"
+            for c in report["chapters"]
+        ]
+        nearby = [
+            f"  {'+' if row['added'] else '-'}{row['topic']} ({row['carries']}): "
+            f"level {row['level']}, to teach {row['teach']}"
+            for row in report["nearby"]
+        ]
+        lines = text.splitlines()
+        self.assertEqual([line for line in lines if line.startswith("chapter ")], chapters)
+        self.assertEqual(lines[lines.index("nearby audiences (carries):") + 1:], nearby)
 
     def test_series(self) -> None:
         text, report = self.listing("series", None)
         self.assertTrue(report["series"])
+        lines = []
         for series in report["series"]:
-            self.assertIn(f"{series['package']}.{series['key']}: {series['title']}", text)
+            lines.append(f"{series['package']}.{series['key']}: {series['title']} ({len(series['parts'])} parts)")
             for i, part in enumerate(series["parts"], 1):
-                self.assertIn(f"part {i}: {part['package']}: {part['title']} ({part['path']}), "
-                              f"{part['timelines']} narrated timeline(s)", text)
+                lines.append(f"  part {i}: {part['package']}: {part['title']} ({part['path']}), "
+                             f"{part['timelines']} narrated timeline(s)")
                 if k := part["knowledge"]:
-                    self.assertIn(f"teaches {k['teaches']} topic(s); its audience knows {k['knownFromEarlierParts']}", text)
-        self.assertEqual([line[9:] for line in text.splitlines() if line.startswith("problem: ")], report["problems"])
+                    lines.append(f"    teaches {k['teaches']} topic(s); its audience knows "
+                                 f"{k['knownFromEarlierParts']} the parts before it taught")
+                else:
+                    lines.append("    no knowledge graph")
+        lines.extend("problem: " + problem for problem in report["problems"])
+        self.assertEqual(text.splitlines(), lines)
 
     def test_queries(self) -> None:
         tools = self.tools()
