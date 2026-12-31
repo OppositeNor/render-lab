@@ -653,3 +653,111 @@ fn a_raster_pass_is_a_node_of_what_it_reads_and_writes() {
         unwritten.errors
     );
 }
+
+#[test]
+fn program_passes_use_their_configured_entry_points() {
+    use crate::investigation::{PassKind, ProgramPass, ShadingProgram};
+    static PASSES: &[ProgramPass] = &[
+        ProgramPass {
+            name: "candidates",
+            kind: PassKind::Compute {
+                entry: "candidatesCS",
+                workgroup: [8, 8, 1],
+            },
+            uses: &[],
+            instances: 1,
+        },
+        ProgramPass {
+            name: "voxelize",
+            kind: PassKind::Raster {
+                vertex: "voxelizeVS",
+                fragment: "voxelizeFS",
+                targets: &[],
+                depth: None,
+            },
+            uses: &[],
+            instances: 1,
+        },
+    ];
+    static PROGRAM: ShadingProgram = ShadingProgram {
+        images: &[],
+        buffers: &[],
+        passes: PASSES,
+        scene_uses: &[],
+        init: || Box::new(()),
+        plan: |_, _| Vec::new(),
+        warmup: 0,
+        record_history: false,
+    };
+    let base = shading(&[], &[]);
+    let s: &'static SceneShading = Box::leak(Box::new(SceneShading {
+        program: Some(&PROGRAM),
+        ..*base
+    }));
+    let node = |name: &'static str, step: Step| Node {
+        name,
+        step,
+        reads: Vec::new(),
+        writes: Vec::new(),
+        timing: name,
+        cached: false,
+    };
+    assert_eq!(
+        source_of(Some(s), &node("candidates", Step::Program(0))),
+        (s.module, vec!["candidatesCS"])
+    );
+    assert_eq!(
+        source_of(Some(s), &node("voxelize", Step::Program(1))),
+        (s.module, vec!["voxelizeVS", "voxelizeFS"])
+    );
+}
+
+#[test]
+fn source_entries_include_overlay_cuboids_and_the_hdr_sky() {
+    let node = |name: &'static str, step: Step| Node {
+        name,
+        step,
+        reads: Vec::new(),
+        writes: Vec::new(),
+        timing: name,
+        cached: false,
+    };
+    assert_eq!(
+        source_of(None, &node("overlay", Step::Overlay)),
+        (
+            crate::shaders::OVERLAY,
+            vec![
+                "ghostVS",
+                "ghostFS",
+                "segmentVS",
+                "boxVS",
+                "lineFS",
+                "pointVS",
+                "pointFS",
+                "cuboidVS",
+                "cuboidFS",
+            ]
+        )
+    );
+    assert_eq!(
+        source_of(None, &node("scene", Step::Scene)),
+        (
+            crate::shaders::SCENE,
+            vec!["fullscreenVS", "skyFS", "sceneVS", "sceneFS"]
+        )
+    );
+    let base = shading(&[], &[]);
+    let hdr: &'static SceneShading = Box::leak(Box::new(SceneShading {
+        rasters: UNCHAINED,
+        ..*base
+    }));
+    let graph = FrameGraph::new(Some(hdr), &[]);
+    assert!(graph.errors.is_empty(), "{:?}", graph.errors);
+    assert_eq!(
+        source_of(Some(hdr), &graph.nodes[graph.node("sceneFS").unwrap()]),
+        (
+            hdr.module,
+            vec!["fullscreenVS", "skyFS", "sceneVS", "sceneFS"]
+        )
+    );
+}

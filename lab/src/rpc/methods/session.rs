@@ -205,15 +205,7 @@ pub(super) fn perf_handler(cx: &mut Ctx, params: Option<&Value>) -> Result<Reply
     protocol::empty_params(params)?;
     let app = cx.host.app().map_err(session_error)?;
     let view = query::performance(app).map_err(session_error)?;
-    Ok(Reply::Now(json!({
-        "gpu": view.gpu,
-        "timestamps": view.timestamps,
-        "passes": view.passes.iter().map(|(name, mean, p95, last)| json!({
-            "name": name, "meanMs": mean, "p95Ms": p95, "lastMs": last
-        })).collect::<Vec<_>>(),
-        "totalsMs": view.totals,
-        "framesMs": view.frames,
-    })))
+    Ok(Reply::Now(query::performance_json(&view)))
 }
 
 pub(super) fn reload_handler(cx: &mut Ctx, params: Option<&Value>) -> Result<Reply, RpcError> {
