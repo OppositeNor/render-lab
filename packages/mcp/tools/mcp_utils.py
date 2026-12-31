@@ -114,7 +114,10 @@ class Rpc:
 
 
 def content(value: object, failed: bool = False) -> Object:
-    return {"content": [{"type": "text", "text": encode(value)}], "isError": failed}
+    result: Object = {"content": [{"type": "text", "text": encode(value)}], "isError": failed}
+    if isinstance(value, dict) and not failed:
+        result["structuredContent"] = value
+    return result
 
 
 def png_block(data: bytes | str) -> Object:
@@ -151,7 +154,7 @@ def add_session_tool(tools: dict[str, Object], name: str, method: Object, *,
 
 
 def run_cli(*args: str, package: str | None = None, timeout: float = 120,
-            env: dict[str, str] | None = None) -> subprocess.CompletedProcess[bytes]:
+            env: dict[str, str] | None = None, stdin: bytes | None = None) -> subprocess.CompletedProcess[bytes]:
     """Keep stdout for commands that report findings even on a nonzero exit."""
     command = [(env if env is not None else os.environ)["RENDER_LAB_BIN"]]
     if package is not None:
@@ -160,15 +163,16 @@ def run_cli(*args: str, package: str | None = None, timeout: float = 120,
         command.extend(["--package", package])
     try:
         return subprocess.run(
-            [*command, *args], env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=timeout,
+            [*command, *args], env=env, stdin=subprocess.DEVNULL if stdin is None else None,
+            input=stdin, capture_output=True, timeout=timeout,
         )
     except subprocess.TimeoutExpired as exc:
         raise RuntimeError(f"Render Lab timed out after {timeout}s") from exc
 
 
 def cli(*args: str, package: str | None = None, timeout: float = 120,
-        env: dict[str, str] | None = None) -> str:
-    child = run_cli(*args, package=package, timeout=timeout, env=env)
+        env: dict[str, str] | None = None, stdin: bytes | None = None) -> str:
+    child = run_cli(*args, package=package, timeout=timeout, env=env, stdin=stdin)
     if child.returncode:
         detail = child.stderr[-4096:].decode("utf-8", "replace").strip()
         raise RuntimeError(f"Render Lab exited with {child.returncode}: {detail}")

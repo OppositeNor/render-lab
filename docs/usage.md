@@ -140,6 +140,8 @@ any running job ends. Open the demonstration again.
   video builder share Cargo's `target/release/.cargo-lock` with release builds in the same
   checkout. Builds using a different target directory need separate coordination.
 
+See the [tool guides](mcp/) for individual features and [Adding an MCP feature](adding-an-mcp-feature.md) for the module interface.
+
 ### Python tools in packages
 
 A trusted package can ship a single file `tools/example.py` by adding this manifest entry.

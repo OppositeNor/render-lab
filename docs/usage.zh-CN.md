@@ -102,6 +102,8 @@ claude mcp add render-lab -- /absolute/path/to/render-lab tool mcp.mcp
 - GPU 调用等待前一项作业结束，取消时也一样。适配器、视频构建脚本和同一源码目录中的发布版构建
   共用 Cargo 的 `target/release/.cargo-lock`。若使用其他构建目录，需另行协调。
 
+各项功能见[工具指南](mcp/)，模块接口见[添加 MCP 功能](adding-an-mcp-feature.zh-CN.md)。
+
 ### 包中的 Python 工具
 
 可信的包可将脚本放在 `tools/example.py`，并在清单中添加以下声明。

@@ -5,45 +5,33 @@ import asyncio
 import base64
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-import importlib.util
-import json
 import os
 from pathlib import Path
 import sys
 import tempfile
 import threading
-from functools import partial
-from typing import Any, Awaitable, BinaryIO, Callable
+from types import ModuleType
+from typing import Awaitable, BinaryIO, Callable
 from uuid import uuid4
 
-# The isolated Python launcher omits the script directory from the import path.
-spec = importlib.util.spec_from_file_location("mcp_utils", Path(__file__).with_name("mcp_utils.py"))
-assert spec and spec.loader
-utils = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(utils)
+if __spec__ and __spec__.parent:
+    from . import features, mcp_utils as utils
+else:
+    # The isolated launcher omits the script directory. Resolve relative imports only beside this script.
+    package = ModuleType("_render_lab_mcp")
+    package.__path__ = [str(Path(__file__).resolve().parent)]
+    sys.modules[package.__name__] = package
+    from _render_lab_mcp import features, mcp_utils as utils
 
 Object = utils.Object
 SHUTDOWN_GRACE = 3.0
 JOBS = {"experiment", "selftest"}
-PRIVATE = {"experiment": ("out",), "selftest": ("workDir", "ffmpeg")}
-QUERIES = {
-    "query_layout": ("Check Rust records against WGSL layouts.", "layout", "--json"),
-    "query_values": ("List the investigation's values.", "values", "--json"),
-    "query_graph": ("Describe the investigation's render graph.", "graph", "--json"),
-    "check_scripts": ("Check the investigation's scripts and hooks.", "script", "check"),
-}
+content = utils.content
 RELATED = "io.modelcontextprotocol/related-task"
 
 
 def emit(message: Object) -> None:
     print(utils.encode({"jsonrpc": "2.0", **message}), flush=True)
-
-
-def content(value: object, failed: bool = False) -> Object:
-    result = utils.content(value, failed)
-    if isinstance(value, dict) and not failed:
-        result["structuredContent"] = value
-    return result
 
 
 def image(metadata: Object, data: str | bytes) -> Object:
@@ -97,48 +85,18 @@ class Lab:
         self.output = output
         # Keep a packaged self-test's report writable when the build machine's root is absent.
         self.env = dict(os.environ, RENDER_LAB_ROOT=str(root if root.is_dir() else output), RENDER_LAB_BIN=str(binary))
-        self.timeout = 120
+        self.context = features.Context(output, self.env)
 
     def directory(self) -> Path:
         return Path(tempfile.mkdtemp(dir=self.output))
 
-    async def cli(self, *args: str, package: str | None = None, text: bool = False) -> Any:
-        output = await asyncio.to_thread(utils.cli, *args, package=package, timeout=self.timeout, env=self.env)
-        return output if text else json.loads(output)
-
-    async def investigations(self) -> list[Object]:
-        rows = []
-        for line in (await self.cli("--list", text=True)).splitlines():
-            if line and line != "no investigation is installed":
-                package, path, title = line.split(None, 2)
-                rows.append({"package": package, "path": path, "title": title})
-        return rows
-
     async def validate(self, package: object) -> None:
         if not isinstance(package, str) or not package or package.startswith("-"):
             raise ValueError("Expected a package string")
-        matches = [row for row in await self.investigations()
+        matches = [row for row in await asyncio.to_thread(self.context.investigations)
                    if package in (row["package"], f"{row['package']}:{row['path']}")]
         if len(matches) != 1:
             raise ValueError(f"Unknown or ambiguous package {package!r}. See list_investigations.")
-
-    async def standalone(self, name: str, args: Object) -> Object:
-        if name == "list_investigations":
-            return content(await self.investigations())
-        if name == "packages":
-            return content(await self.cli("packages", "--json"))
-        if name == "snapshot":
-            render = partial(utils.snapshot, self.output, **args, env=self.env)
-            worker = asyncio.get_running_loop().run_in_executor(None, render)
-            try:
-                png = await asyncio.shield(worker)
-            except asyncio.CancelledError:
-                # Cancelling the request cannot stop subprocess.run. Keep the GPU until it reaps the child.
-                await worker
-                raise
-            return image({"path": str(png)}, png.read_bytes())
-        _, *command = QUERIES[name]
-        return content(await self.cli(*command, package=args["package"], text=name == "check_scripts"))
 
 
 class AsyncRpc:
@@ -207,35 +165,6 @@ class AsyncRpc:
                 await asyncio.to_thread(client.close)
 
 
-def catalog(methods: list[Object], tasks: bool) -> tuple[dict[str, Object], dict[str, str]]:
-    tools: dict[str, Object] = {}
-    rpc = {}
-
-    def cli(name: str, description: str, *keys: str) -> None:
-        schema = utils.parameters(list(keys), **{key: {"type": "string"} for key in keys})
-        utils.add_tool(tools, name, description, schema)
-
-    cli("status", "Report the lab root, binary, modification time and RPC health.")
-    cli("list_investigations", "List installed investigation packages, paths and titles.")
-    cli("packages", "List all packages and their loading status.")
-    size = {"type": "integer", "minimum": 64, "maximum": 8192}
-    snapshot = utils.parameters(["page"], page={"type": "string"}, package={"type": "string"},
-                                width=size, height=size)
-    utils.add_tool(tools, "snapshot", "Render a local offscreen page such as viewer:<demo> or viewer-graph.", snapshot)
-    for name, (description, *_) in QUERIES.items():
-        cli(name, description, "package")
-    for method in methods:
-        if not method["available"]:
-            continue
-        key = method["name"]
-        name = "session_" + key.replace(".", "_")
-        utils.add_session_tool(tools, name, method, hidden=PRIVATE.get(key, ()))
-        rpc[name] = key
-        if tasks and key in JOBS:
-            tools[name]["execution"] = {"taskSupport": "optional"}
-    return tools, rpc
-
-
 def now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -299,9 +228,7 @@ class Server:
         self.queue = asyncio.Lock()
         self.version = ""
         self.ready = False
-        self.tools: dict[str, Object] = {}
-        self.methods: dict[str, str] = {}
-        self.draws: set[str] = set()
+        self.registry = features.Registry([], lab.env)
         self.tasks: dict[str, Job] = {}
         self.next_job = 1
         self.job_numbers: dict[int, int] = {}
@@ -312,18 +239,26 @@ class Server:
 
     async def refresh(self) -> None:
         stamp = self.lab.binary.stat().st_mtime_ns
-        if self.rpc.alive() and self.rpc.stamp == stamp and self.tools:
+        if self.rpc.alive() and self.rpc.stamp == stamp and self.registry.tools:
             return
-        self.tools = {}
+        self.registry = features.Registry([], self.lab.env)
         # Each RPC child starts numbering at one. Retire its handles before replacing it.
         self.job_numbers.clear()
         await self.rpc.start(stamp)
         reply = await self.rpc.request("describe", {})
         if "error" in reply:
             raise RuntimeError(utils.encode(reply["error"]))
-        methods = reply["result"]["methods"]
-        self.tools, self.methods = catalog(methods, self.version == utils.VERSIONS[0])
-        self.draws = {m["name"] for m in methods if m["draws"]}
+        self.register(reply["result"]["methods"])
+
+    def register(self, methods: list[Object]) -> None:
+        registry = features.catalog(methods, env=self.lab.env)
+        registry.add("status", "Report the lab root, binary, modification time and RPC health.",
+                     utils.parameters([]), lambda ctx, args: self.status(), gpu=False)
+        if self.version == utils.VERSIONS[0]:
+            for name, route in registry.routes.items():
+                if route.method in JOBS:
+                    registry.tools[name]["execution"] = {"taskSupport": "optional"}
+        self.registry = registry
 
     def status(self) -> Object:
         return content({"binary": str(self.lab.binary), "root": str(self.lab.root),
@@ -377,10 +312,8 @@ class Server:
             return {"result": job.result | {"_meta": {RELATED: {"taskId": key}}}}
         return {"result": job.info()}
 
-    async def call(self, name: str, args: Object, params: Object) -> Object:
-        key = self.methods.get(name)
-        if not key:
-            return await self.lab.standalone(name, args)
+    async def call(self, request: features.RpcCall, params: Object) -> Object:
+        key, args = request.method, request.args
         if key == "read":
             args = {"maxSide": 1024, **args, "format": "png"}
         if key in JOBS:
@@ -430,7 +363,9 @@ class Server:
             self.waiters.discard(current)
 
     async def execute(self, method: str, params: Object) -> Object:
-        control = method == "tools/call" and params.get("name") in ("session_job_status", "session_job_cancel")
+        name = params.get("name")
+        route = self.registry.routes.get(name) if isinstance(name, str) and method == "tools/call" else None
+        control = route is not None and route.method in ("job.status", "job.cancel")
         if self.monitor and not self.monitor.done() and control:
             return await self.invoke(params)
         await self.wait_for_turn(self.queue.acquire)
@@ -442,49 +377,69 @@ class Server:
                 self.monitor = None
             await self.refresh()
             if method == "tools/list":
-                return {"result": {"tools": list(self.tools.values())}}
+                return {"result": {"tools": list(self.registry.tools.values())}}
             return await self.invoke(params)
         finally:
             self.queue.release()
 
     async def invoke(self, params: Object) -> Object:
         name, args = params.get("name"), params.get("arguments", {})
-        if not isinstance(name, str) or name not in self.tools or not isinstance(args, dict):
+        if not isinstance(name, str) or name not in self.registry.tools or not isinstance(args, dict):
             return utils.error(-32602, "Expected a listed tool name and an arguments object")
-        key = self.methods.get(name)
+        route = self.registry.routes[name]
+        key = route.method
         if "task" in params:
             if key not in JOBS or self.version != utils.VERSIONS[0]:
                 return utils.error(-32601, "Tool does not support tasks")
             if not isinstance(params["task"], dict):
                 return utils.error(-32602, "Expected a task object")
-        schema = self.tools[name]["inputSchema"]
-        if extra := args.keys() - schema["properties"].keys():
+        schema = self.registry.tools[name]["inputSchema"]
+        closed = route.handler is None or schema.get("additionalProperties") is False
+        if closed and (extra := args.keys() - schema.get("properties", {}).keys()):
             return {"result": content(f"Unknown argument: {min(extra)}", True)}
-        if not key and (missing := set(schema["required"]) - args.keys()):
-            return {"result": content(f"Missing argument: {min(missing)}", True)}
-        if name == "status":
-            return {"result": self.status()}
-        gpu = key in self.draws or key in JOBS or name == "snapshot"
+        gpu = route.gpu or key in JOBS
         if gpu:
             await self.wait_for_turn(self.gpu.acquire)
         try:
             if gpu:
                 # A build may have replaced the binary while we waited for Cargo.
                 await self.refresh()
-                tool = self.tools.get(name)
-                if not tool or self.methods.get(name) != key or tool["inputSchema"] != schema:
+                tool = self.registry.tools.get(name)
+                current = self.registry.routes.get(name)
+                if not tool or not current or current.method != key or current.gpu != route.gpu or (
+                    tool["inputSchema"] != schema
+                ):
                     return {"result": content(f"{name} changed or disappeared. Refresh tools/list.", True)}
-            if "package" in args:
+            if "package" in args and "package" in schema.get("properties", {}):
                 await self.lab.validate(args["package"])
-            if self.rpc.closing:
-                raise RuntimeError("MCP input closed")
-            if asyncio.current_task() in self.cancelled:
-                # Cancellation may have arrived during catalog refresh or package validation.
-                raise asyncio.CancelledError
-            return {"result": await self.call(name, args, params)}
+            self.check_dispatch()
+            result = await self.run_feature(name, args)
+            if isinstance(result, features.RpcCall):
+                self.check_dispatch()
+                result = await self.call(result, params)
+            return {"result": result}
         finally:
             if gpu and not self.monitor:
                 self.gpu.release()
+
+    def check_dispatch(self) -> None:
+        if self.rpc.closing:
+            raise RuntimeError("MCP input closed")
+        if asyncio.current_task() in self.cancelled:
+            # Cancellation can arrive during package validation or a forwarded tool's preparation.
+            raise asyncio.CancelledError
+
+    async def run_feature(self, name: str, args: Object) -> Object | features.RpcCall:
+        if self.registry.routes[name].handler is None:
+            # A direct session route only wraps its arguments in an RpcCall.
+            return self.registry.invoke(name, args, self.lab.output)
+        worker = asyncio.create_task(asyncio.to_thread(self.registry.invoke, name, args, self.lab.output))
+        try:
+            return await asyncio.shield(worker)
+        except asyncio.CancelledError:
+            # A synchronous handler owns the GPU until its worker exits.
+            await worker
+            raise
 
     async def handle(self, method: str, params: Object) -> Object:
         if method == "ping":

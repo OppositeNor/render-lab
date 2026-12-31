@@ -29,9 +29,11 @@ def lab(*args: str, lines: str = "", **env: str) -> subprocess.CompletedProcess[
     )
 
 
-def mcp_session(lines: str, count: int, tool: str = "mcp", *, timeout: float = 90) -> subprocess.CompletedProcess[str]:
+def mcp_session(lines: str, count: int, tool: str = "mcp", *, timeout: float = 90,
+                **overrides: str) -> subprocess.CompletedProcess[str]:
     """Keep stdin open until the replies arrive. Closing it abandons queued work."""
     env = dict(os.environ, RENDER_LAB_PYTHON=sys.executable, RENDER_LAB_ONLY_PACKAGES="render_lab,mcp,godot_ssr")
+    env.update(overrides)
     with tempfile.TemporaryFile() as log, subprocess.Popen(
         [LAB, "tool", tool], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
         stderr=log, text=True, encoding="utf-8", start_new_session=os.name == "posix",
@@ -59,7 +61,12 @@ def mcp_session(lines: str, count: int, tool: str = "mcp", *, timeout: float = 9
         try:
             child.stdin.write(lines)
             child.stdin.flush()
-            output = "".join(child.stdout.readline() for _ in range(count))
+            replies = []
+            while count and (line := child.stdout.readline()):
+                replies.append(line)
+                if "id" in json.loads(line):
+                    count -= 1
+            output = "".join(replies)
             child.stdin.close()
             child.wait()
         except BaseException:

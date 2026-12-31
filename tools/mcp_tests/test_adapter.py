@@ -9,7 +9,7 @@ import sys
 import tempfile
 import threading
 import unittest
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 from packages.mcp.tools import mcp
 
@@ -28,18 +28,17 @@ class Adapter(unittest.IsolatedAsyncioTestCase):
         self.server.ready = True
         self.addAsyncCleanup(self.server.rpc.close)
 
-    async def test_cli(self) -> None:
+    def test_cli(self) -> None:
         self.lab = mcp.Lab(self.root, Path(sys.executable), self.root)
-        self.assertEqual(await self.lab.cli("-c", "print('[1]')"), [1])
+        self.assertEqual(json.loads(self.lab.context.cli("-c", "print('[1]')")), [1])
         with self.assertRaises(json.JSONDecodeError):
-            await self.lab.cli("-c", "print('bad')")
+            json.loads(self.lab.context.cli("-c", "print('bad')"))
         with self.assertRaisesRegex(RuntimeError, "exited with 3: detail"):
-            await self.lab.cli("-c", "import sys; print('detail', file=sys.stderr); sys.exit(3)")
+            self.lab.context.cli("-c", "import sys; print('detail', file=sys.stderr); sys.exit(3)")
         with self.assertRaisesRegex(RuntimeError, "diagnostic: incomplete"):
-            await self.lab.cli("-c", "import sys; print('{}'); print('incomplete', file=sys.stderr)")
-        self.lab.timeout = 0.1
+            self.lab.context.cli("-c", "import sys; print('{}'); print('incomplete', file=sys.stderr)")
         with self.assertRaisesRegex(RuntimeError, "timed out"):
-            await self.lab.cli("-c", "import time; time.sleep(20)")
+            self.lab.context.cli("-c", "import time; time.sleep(20)", timeout=0.1)
 
     async def test_rpc_restart_and_notifications(self) -> None:
         script = """
@@ -94,17 +93,19 @@ for line in sys.stdin:
         self.assertEqual(job.status, "completed")
 
     async def test_package_and_output_arguments(self) -> None:
-        self.server.tools, self.server.methods = mcp.catalog([], True)
+        self.server.register([])
         self.server.refresh = AsyncMock()
-        self.lab.cli = AsyncMock(return_value="a  eng/path  Some title\n")
+        mock = patch.object(mcp.features.Context, "cli", return_value="a  eng/path  Some title\n")
+        cli = mock.start()
+        self.addCleanup(mock.stop)
         for args in ({}, {"package": "-x"}, {"package": "other"}, {"package": "a", "out": "/tmp"}):
             reply = await self.server.handle("tools/call", {"name": "query_layout", "arguments": args})
             self.assertTrue(reply["result"]["isError"])
-        self.lab.cli.assert_awaited_once_with("--list", text=True)
+        cli.assert_called_once_with("--list")
         report = {"checks": [{"matches": False}]}
-        self.lab.cli.side_effect = ["a  eng/path  Some title\n", report]
+        cli.side_effect = ["a  eng/path  Some title\n", json.dumps(report)]
         reply = await self.server.handle("tools/call", {"name": "query_layout", "arguments": {"package": "a:eng/path"}})
-        self.lab.cli.assert_awaited_with("layout", "--json", package="a:eng/path", text=False)
+        cli.assert_called_with("layout", "--json", package="a:eng/path")
         self.assertEqual(json.loads(reply["result"]["content"][0]["text"]), report)
         self.assertFalse(self.server.gpu.path.exists())
 
@@ -165,9 +166,8 @@ for line in sys.stdin:
 
     def step_catalog(self) -> None:
         methods = [{"name": "step", "params": {"properties": {}}, "description": "step",
-                    "available": True, "needsSession": True}]
-        self.server.tools, self.server.methods = mcp.catalog(methods, True)
-        self.server.draws = {"step"}
+                    "available": True, "needsSession": True, "draws": True}]
+        self.server.register(methods)
 
     async def test_shutdown_with_input_still_open(self) -> None:
         read, write = os.pipe()
@@ -192,7 +192,7 @@ for line in sys.stdin:
 
     async def test_cancelled_snapshot_keeps_lock_until_worker_exits(self) -> None:
         server = self.server
-        server.tools, server.methods = mcp.catalog([], True)
+        server.register([])
         server.refresh = AsyncMock()
         started = asyncio.Event()
         finish = threading.Event()
@@ -222,8 +222,8 @@ for line in sys.stdin:
         server.refresh = AsyncMock()
         server.rpc.request = AsyncMock(return_value={"result": {}})
         methods = [{"name": key, "params": {"properties": {"values": {}}}, "description": key,
-                    "available": True, "needsSession": False} for key in ("values.set", "selftest")]
-        server.tools, server.methods = mcp.catalog(methods, True)
+                    "available": True, "needsSession": False, "draws": key == "selftest"} for key in ("values.set", "selftest")]
+        server.register(methods)
 
         def request(key: int | str, name: str) -> bytes:
             args = {"values": {"scale": 1}} if name == "values_set" else {}
@@ -249,8 +249,8 @@ for line in sys.stdin:
     async def test_cancel_during_package_validation(self) -> None:
         server = self.server
         server.refresh = AsyncMock()
-        server.tools, server.methods = mcp.catalog([], True)
-        server.lab.standalone = AsyncMock()
+        server.register([])
+        server.registry.invoke = Mock()
         validating = asyncio.Event()
         resume = asyncio.Event()
 
@@ -266,7 +266,7 @@ for line in sys.stdin:
         await server.respond(b'{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":0}}')
         resume.set()
         self.assertIsNone(await call)
-        server.lab.standalone.assert_not_awaited()
+        server.registry.invoke.assert_not_called()
         self.assertIsNone(server.gpu.file)
 
     async def test_disconnect_drops_wait_queued_on_rpc_lock(self) -> None:
@@ -349,10 +349,9 @@ time.sleep(8)
     async def disconnect_during(self, method: str) -> None:
         server = self.server
         server.refresh = AsyncMock()
-        server.draws = {"read"}
         methods = [{"name": method, "params": {"properties": {}}, "description": method,
-                    "available": True, "needsSession": False}]
-        server.tools, server.methods = mcp.catalog(methods, True)
+                    "available": True, "needsSession": False, "draws": method == "read"}]
+        server.register(methods)
         spawn = subprocess.Popen
 
         def sleeper(command: list[str], **kwargs: object) -> subprocess.Popen[str]:
@@ -425,9 +424,9 @@ time.sleep(8)
             if not server.gpu.file:
                 return
             if removed:
-                server.tools, server.methods = mcp.catalog([], True)
+                server.register([])
             else:
-                server.tools["session_step"]["inputSchema"] = {"properties": {}, "required": ["frames"]}
+                server.registry.tools["session_step"]["inputSchema"] = {"properties": {}, "required": ["frames"]}
 
         server.refresh = refresh
         for removed in (True, False):
@@ -440,13 +439,43 @@ time.sleep(8)
             self.assertEqual(await server.handle("ping", {}), {"result": {}})
         server.rpc.request.assert_not_awaited()
 
+    async def test_forwarded_job_uses_host_session_and_gpu(self) -> None:
+        server = self.server
+        server.refresh = AsyncMock()
+        methods = [{"name": "experiment", "description": "Run", "available": True,
+                    "params": mcp.utils.parameters([]), "draws": True, "needsSession": False}]
+        registry = mcp.features.catalog(methods, env=self.lab.env)
+        prepared = []
+
+        def prepare(ctx: mcp.features.Context, args: mcp.Object) -> mcp.Object:
+            prepared.append((server.gpu.file is not None, ctx.env, ctx.directory))
+            return {"file": args["document"]}
+
+        schema = mcp.utils.parameters(["document"], document={"type": "string"})
+        registry.forward("run_document", "Run a document", schema, "experiment", prepare)
+        with patch.object(mcp.features, "catalog", return_value=registry):
+            server.register(methods)
+        self.assertEqual(registry.tools["run_document"]["execution"], {"taskSupport": "optional"})
+        server.rpc.request = AsyncMock(side_effect=[{"result": {"job": 42}}, {"result": {"state": "passed"}}])
+        params = {"name": "run_document", "arguments": {"document": "sample"}, "task": {}}
+        reply = await server.handle("tools/call", params)
+        await server.monitor
+        self.assertTrue(prepared[0][0])
+        self.assertEqual(prepared[0][1], self.lab.env)
+        self.assertEqual(prepared[0][2].parent, self.root)
+        method, args = server.rpc.request.await_args_list[0].args
+        self.assertEqual((method, args["file"]), ("experiment", "sample"))
+        self.assertEqual(Path(args["out"]).parent, self.root)
+        server.rpc.request.assert_awaited_with("job.status", {"id": 42})
+        self.assertEqual(server.tasks[reply["result"]["task"]["taskId"]].status, "completed")
+        self.assertIsNone(server.gpu.file)
+
     async def test_job_holds_gpu_until_reaped(self) -> None:
         server = self.server
         server.refresh = AsyncMock()
         methods = [{"name": key, "params": {"properties": {}}, "description": key,
-                    "available": True, "needsSession": False} for key in ("selftest", "step")]
-        server.tools, server.methods = mcp.catalog(methods, True)
-        server.draws = {"selftest", "step"}
+                    "available": True, "needsSession": False, "draws": True} for key in ("selftest", "step")]
+        server.register(methods)
         cancelling = asyncio.Event()
         reaped = asyncio.Event()
 
