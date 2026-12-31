@@ -18,52 +18,56 @@ class Checks(McpTestCase):
         self.root = Path(folder.name)
         self.package = {"package": "godot_ssr"}
 
-    def checkout(self) -> dict[str, str]:
+    def checkout(self, *investigations: str) -> dict[str, str]:
         packages = Path(__file__).resolve().parents[2] / "packages"
-        for name in ("render_lab", "mcp", "godot_ssr"):
+        names = ("render_lab", "mcp", *investigations)
+        for name in names:
             shutil.copytree(packages / name, self.root / "packages" / name,
                             ignore=shutil.ignore_patterns("build", "__pycache__"))
-        return {"RENDER_LAB_ROOT": str(self.root), "RENDER_LAB_PACKAGES": str(self.root / "built")}
+        return {"RENDER_LAB_ONLY_PACKAGES": ",".join(names),
+                "RENDER_LAB_ROOT": str(self.root), "RENDER_LAB_PACKAGES": str(self.root / "built")}
 
     def checked(self, name: str, args: Object, passed: bool, **env: str) -> Object:
         reply = self.tool(name, args, **env)
         self.assertIn("structuredContent", reply, reply)
         data = reply["structuredContent"]
         self.assertEqual(data, json.loads(reply["content"][0]["text"]))
-        self.assertEqual(reply.get("isError", False), not passed)
+        self.assertEqual(reply.get("isError", False), not passed, data["problems"] or data.get("stderr"))
         self.assertEqual(data["passed"], passed, str(data)[:500])
         self.assertEqual(bool(data["problems"]), not passed)
         return data
 
-    def change_width(self, value: str) -> None:
-        script = self.root / "packages/godot_ssr/script/logic.lam"
+    def change_script(self, path: str, original: str, replacement: str) -> None:
+        script = self.root / "packages" / path
         source = script.read_text(encoding="utf-8")
-        self.assertIn("{setPickWidth 0.0}", source)
-        script.write_text(source.replace("{setPickWidth 0.0}", "{setPickWidth " + value + "}", 1), encoding="utf-8")
+        self.assertIn(original, source)
+        script.write_text(source.replace(original, replacement, 1), encoding="utf-8")
 
     @unittest.skipUnless(os.environ.get("RENDER_LAB_TEST_GPU"), "needs a GPU")
     def test_selftest(self) -> None:
         self.timeout = 660
-        env = self.checkout()
-        clean = self.checked("selftest", self.package, True, **env)
+        # Exercise the same investigation as the software Vulkan job's direct selftest.
+        env = self.checkout("o3de_lighting")
+        args = {"package": "o3de_lighting"}
+        clean = self.checked("selftest", args, True, **env)
         self.assertTrue(clean["report"]["checks"])
-        self.change_width("1.0")
-        failure = self.checked("selftest", self.package, False, **env)
+        self.change_script("o3de_lighting/script/animations.lam", "cosineWave 0.5 -0.5", "cosineWave 0.5 -0.4")
+        failure = self.checked("selftest", args, False, **env)
         self.assertFalse(failure["report"]["passed"])
-        self.assertIn("scene click", failure["problems"][0]["name"])
+        self.assertIn("Play animations", failure["problems"][0]["name"])
 
     def test_scripts(self) -> None:
-        env = self.checkout()
+        env = self.checkout("godot_ssr")
         clean = self.checked("script_check", self.package, True, **env)
         self.assertIn("click scene", str(clean["report"]))
-        self.change_width("unknownWidth")
+        self.change_script("godot_ssr/script/logic.lam", "{setPickWidth 0.0}", "{setPickWidth unknownWidth}")
         issue = self.checked("script_check", self.package, False, **env)["problems"][0]
         self.assertEqual(Path(issue["file"]).name, "logic.lam")
         self.assertEqual(issue["line"], 20)
         self.assertIn("unknownWidth", issue["message"])
 
     def test_i18n(self) -> None:
-        env = self.checkout()
+        env = self.checkout("godot_ssr")
         self.checked("i18n_check", {}, True, **env)
         table = self.root / "packages/mcp/text/zh-CN.ftl"
         lines = table.read_text(encoding="utf-8").splitlines(True)
