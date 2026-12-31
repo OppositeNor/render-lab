@@ -7,7 +7,7 @@
 
 | 工具 | 返回内容 |
 | --- | --- |
-| `snapshot(page, package?, width?, height?)` | 离屏绘制的页面。宽度和高度均为 64–8192 像素。工具说明包含当前程序 `home --help` 中的页面语法。 |
+| `snapshot(page, package?, width?, height?)` | 离屏绘制的页面。`path` 与 `originals[0]` 指向同一张图。宽度和高度均为 64–8192 像素。工具说明包含当前程序 `home --help` 中的页面语法。 |
 | `demo(package, demo)` | `viewer:<demo>` 页面。 |
 | `timeline_frames(package, timeline, frames, size?)` | 按请求顺序从本地时间线 JSON 绘制的帧。帧号从零开始，尺寸可填 `1280x720` 或 `720p` 等。 |
 | `compare(a, b)` | 两张图、绝对差值图，以及任一 RGBA 通道不同的像素数。透明度差值会同时提高差值图三个颜色通道的亮度。 |

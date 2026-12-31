@@ -7,10 +7,13 @@ import os
 from pathlib import Path
 import shutil
 import struct
+import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 import zlib
 
+from packages.mcp.tools.features import Context, frames
 from tools.mcp_tests.support import McpTestCase
 from tools.test_package_tools import lab
 
@@ -30,6 +33,21 @@ class FrameTools(McpTestCase):
         self.assertEqual(tools["snapshot"]["inputSchema"]["required"], ["page"])
         for page in ("viewer:<demo>", "viewer-timeline@<frame>[+<frames>]", "viewer-performance"):
             self.assertIn(page, tools["snapshot"]["description"])
+
+    def test_render_progress_and_failures(self) -> None:
+        with tempfile.TemporaryDirectory() as root, patch("subprocess.run") as run:
+            ctx = Context(Path(root), {"RENDER_LAB_BIN": "lab"})
+            args = {"package": "godot_ssr", "timeline": "story.json", "frames": [2]}
+            run.return_value = subprocess.CompletedProcess([], 0, b"", b"GPU: test device\n")
+            with self.assertRaisesRegex(ValueError, "did not produce frame 2"):
+                frames.timeline_frames(ctx, args)
+            path = ctx.directory / "frame-000002.png"
+            path.write_bytes(b"frame")
+            result = frames.timeline_frames(ctx, args)
+            self.assertEqual(base64.b64decode(result["content"][1]["data"]), b"frame")
+            run.return_value = subprocess.CompletedProcess([], 1, b"", b"render failed")
+            with self.assertRaisesRegex(RuntimeError, "exited with 1: render failed"):
+                frames.timeline_frames(ctx, args)
 
     @unittest.skipUnless(os.environ.get("RENDER_LAB_TEST_GPU"), "requires an offscreen GPU")
     @requires_pillow
@@ -58,9 +76,9 @@ class FrameTools(McpTestCase):
             ("demo", {"package": "godot_ssr"}, "demo"),
             ("demo", {"package": "godot_ssr", "demo": " "}, "nonblank"),
             ("compare", {"a": {"page": " "}, "b": "b.png"}, "nonblank"),
-            ("timeline_frames", {"package": "x", "timeline": "t", "frames": []}, "array"),
+            ("timeline_frames", {"package": "godot_ssr", "timeline": "t", "frames": []}, "array"),
             ("compare", {"a": {"page": "title", "extra": 1}, "b": "b.png"}, "extra"),
-            ("snapshot", {"page": "title", "package": "missing-investigation"}, "exited"),
+            ("snapshot", {"page": "title", "package": "missing-investigation"}, "missing-investigation"),
         ]:
             with self.subTest(name=name):
                 result = self.tool(name, args)
@@ -178,6 +196,8 @@ class FrameTools(McpTestCase):
                     result = self.tool("snapshot", dict(page=page, package="godot_ssr",
                                                              width=960, height=540), **env)
                     self.assertFalse(result["isError"], result["content"][0])
+                    metadata = json.loads(result["content"][0]["text"])
+                    self.assertEqual(metadata["originals"], [metadata["path"]])
                     with Image.open(path) as expected, Image.open(BytesIO(base64.b64decode(
                             result["content"][1]["data"]))) as actual:
                         self.assertEqual(expected.size, actual.size)

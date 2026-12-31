@@ -3,57 +3,22 @@
 from pathlib import Path
 
 from . import Context, Object, Registry, images, utils
-
-
-def page_help(registry: Registry) -> str:
-    lines = iter(utils.cli("home", "--help", env=registry.env).splitlines())
-    for line in lines:
-        if line.strip().startswith("--page "):
-            # Keep the feature pages that the binary appends to the option's long help.
-            description = []
-            for line in lines:
-                if line.lstrip().startswith("-"):
-                    break
-                description.extend(line.split())
-            return " ".join(description)
-    raise RuntimeError("Missing --page in Render Lab home --help")
+from .snapshot import PAGE, PREVIEW, STRING, check_names
 
 
 def register(registry: Registry) -> None:
-    string = {"type": "string", "minLength": 1}
-    dimension = {"type": "integer", "minimum": 64, "maximum": 8192}
-    preview = {"type": "integer", "minimum": 1,
-               "description": "Limit the longest returned side in pixels. Originals stay full size."}
-    page = dict(page=string, package=string, width=dimension, height=dimension)
-    source = {"oneOf": [utils.parameters(["page"], **page), {**string, "description": "Local PNG path"}]}
+    source = {"oneOf": [utils.parameters(["page"], **PAGE), {**STRING, "description": "Local PNG path"}]}
     frames = {"type": "array", "minItems": 1, "items": {"type": "integer", "minimum": 0}}
-    size = {**string, "description": "WIDTHxHEIGHT or a render preset such as 720p"}
+    size = {**STRING, "description": "WIDTHxHEIGHT or a render preset such as 720p"}
 
-    registry.add("snapshot", "Render an offscreen PNG. MCP excludes viewer-remote and "
-                 "select-download-install from the CLI pages. " + page_help(registry),
-                 utils.parameters(["page"], **page, max_side=preview), snapshot, gpu=True)
     registry.add("demo", "Render viewer:<demo> for an installed investigation.",
-                 utils.parameters(["package", "demo"], package=string, demo=string, max_side=preview), demo, gpu=True)
+                 utils.parameters(["package", "demo"], package=STRING, demo=STRING, max_side=PREVIEW), demo, gpu=True)
     registry.add("timeline_frames", "Render zero-based frames from a local timeline JSON in request order.",
-                 utils.parameters(["package", "timeline", "frames"], package=string, timeline=string,
-                                  frames=frames, size=size, max_side=preview), timeline_frames, gpu=True)
+                 utils.parameters(["package", "timeline", "frames"], package=STRING, timeline=STRING,
+                                  frames=frames, size=size, max_side=PREVIEW), timeline_frames, gpu=True)
     registry.add("compare", "Return A, B and their absolute pixel difference. Compare full-size RGBA "
                  "pixels from snapshots or local PNGs of equal dimensions and up to 8 bits per channel.",
-                 utils.parameters(["a", "b"], a=source, b=source, max_side=preview), compare, gpu=True)
-
-
-def check_names(args: Object) -> None:
-    for key, value in args.items():
-        if isinstance(value, dict):
-            check_names(value)
-        elif isinstance(value, str) and not value.strip():
-            raise ValueError(f"Expected a nonblank value for {key}")
-
-
-def snapshot(ctx: Context, args: Object) -> Object:
-    check_names(args)
-    path = ctx.snapshot(args["page"], args.get("package"), width=args.get("width"), height=args.get("height"))
-    return images([path], {}, max_side=args.get("max_side"))
+                 utils.parameters(["a", "b"], a=source, b=source, max_side=PREVIEW), compare, gpu=True)
 
 
 def demo(ctx: Context, args: Object) -> Object:
@@ -69,8 +34,12 @@ def timeline_frames(ctx: Context, args: Object) -> Object:
     command = ["render", "--timeline", args["timeline"]]
     if "size" in args:
         command.extend(["--resolution", args["size"]])
-    ctx.cli(*command, "--snapshot", ",".join(map(str, frames)), "--snapshot-dir", str(directory),
-            package=args["package"], timeout=180)
+    # The renderer reports the GPU and progress on stderr even when every frame succeeds.
+    child = utils.run_cli(*command, "--snapshot", ",".join(map(str, frames)), "--snapshot-dir", str(directory),
+                          package=args["package"], timeout=180, env=ctx.env)
+    if child.returncode:
+        detail = child.stderr[-4096:].decode("utf-8", "replace").strip()
+        raise RuntimeError(f"Render Lab exited with {child.returncode}: {detail}")
     paths = [directory / f"frame-{frame:06d}.png" for frame in frames]
     for frame, path in zip(frames, paths):
         if not path.is_file():
@@ -102,7 +71,7 @@ def compare(ctx: Context, args: Object) -> Object:
                 stream.seek(0)
                 with Image.open(stream, formats=["PNG"]) as image:
                     depth = header[24]
-                    if image.mode == "L" and depth in (2, 4):
+                    if image.mode in ("1", "L") and depth in (1, 2, 4):
                         # Pillow expands grayscale samples to 8 bits but can leave tRNS at the source depth.
                         sample = image.info.get("transparency")
                         maximum = (1 << depth) - 1

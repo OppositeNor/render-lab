@@ -7,7 +7,7 @@ These tools render independently of the open session. Each returns text with the
 
 | Tool | What it returns |
 | --- | --- |
-| `snapshot(page, package?, width?, height?)` | One offscreen page. Width and height each accept 64–8192 pixels. Its description includes the running binary’s `home --help` page syntax. |
+| `snapshot(page, package?, width?, height?)` | One offscreen page. `path` is the same image as `originals[0]`. Width and height each accept 64–8192 pixels. Its description includes the running binary’s `home --help` page syntax. |
 | `demo(package, demo)` | The `viewer:<demo>` page. |
 | `timeline_frames(package, timeline, frames, size?)` | Stills from a local timeline JSON, in the requested zero-based order. Use a size such as `1280x720` or `720p`. |
 | `compare(a, b)` | Both images and their absolute difference, plus the count of pixels that differ in any RGBA channel. An alpha difference brightens all three channels of the difference image. |
