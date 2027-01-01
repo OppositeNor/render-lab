@@ -105,11 +105,12 @@ claude mcp add render-lab -- /absolute/path/to/render-lab tool mcp.mcp
   `experiment_run` 将实验作为作业运行到服务器的目录；在 MCP 2025-11-25 下传 `task: {}` 可获取进度并用
   `tasks/cancel` 取消。`experiment_report(dir)` 运行 `tools/experiments/report.py`，先返回表格 JSON，
   再返回生成的图表和图像网格 PNG。`experiment_plan` 和 `experiment_run` 接受文件路径、包资源键或内联 TOML。详见[实验](mcp/experiments.zh-CN.md)。
+- [讲解稿审阅工具](mcp/story.zh-CN.md)可解释节拍、检查动画密度和旁白、比较准备好的输出并预览静帧。
 - `session_experiment` 和 `session_selftest` 返回作业号，可作为 `id` 传给 `session_job_status`
   和 `session_job_cancel`。RPC 进程重启后，旧作业号失效。使用 MCP 2025-11-25 时，可在 `tools/call` 参数中加入 `task: {}`，
   用返回的任务 ID 调用 `tasks/get`、`tasks/result` 和 `tasks/cancel`。用 `tasks/list` 查看任务。提供 `_meta.progressToken` 可接收进度通知。
 - GPU 调用等待前一项作业结束，取消时也一样。适配器、视频构建脚本和同一源码目录中的发布版构建
-  共用 Cargo 的 `target/release/.cargo-lock`。若使用其他构建目录，需另行协调。
+  共用 Cargo 的 `target/release/.cargo-lock`。若其他进程持续占锁一秒，GPU 调用会返回 `GPU busy`。若使用其他构建目录，需另行协调。
 
 各项功能见[工具指南](mcp/)，模块接口见[添加 MCP 功能](adding-an-mcp-feature.zh-CN.md)。
 

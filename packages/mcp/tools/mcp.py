@@ -54,6 +54,7 @@ class Gpu:
     async def acquire(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         handle = self.path.open("a+b")
+        deadline = asyncio.get_running_loop().time() + 1
         try:
             while True:
                 try:
@@ -67,6 +68,8 @@ class Gpu:
                     self.file = handle
                     return
                 except (BlockingIOError, PermissionError):
+                    if asyncio.get_running_loop().time() >= deadline:
+                        raise RuntimeError("GPU busy. A build or another renderer holds the lock.") from None
                     await asyncio.sleep(0.1)
         except BaseException:
             handle.close()
