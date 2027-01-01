@@ -1,6 +1,7 @@
 //! The commands that check and list: what an investigation and its packages hold, printed as text or JSON.
 
 use super::*;
+use serde_json::json;
 
 /// Runs a command that checks or lists for the investigation `chosen`.
 pub(super) fn report(command: Command, chosen: &'static dyn Investigation) -> Result<()> {
@@ -13,11 +14,6 @@ pub(super) fn report(command: Command, chosen: &'static dyn Investigation) -> Re
             }
             Ok(())
         }
-        Command::Text {
-            package,
-            locale,
-            sources,
-        } => text(&package, &locale, sources),
         Command::Formulas { check } => {
             let report = crate::formula::check_files(&check)?;
             println!("{}", serde_json::to_string_pretty(&report)?);
@@ -26,8 +22,11 @@ pub(super) fn report(command: Command, chosen: &'static dyn Investigation) -> Re
             }
             Ok(())
         }
-        Command::Knowledge { known, levels } => knowledge(chosen, &known, levels),
-        Command::Series => series(),
+        Command::Knowledge {
+            known,
+            levels,
+            json,
+        } => knowledge(chosen, &known, levels, json),
         Command::Graph { dot, json } => graph(chosen, dot.as_deref(), json),
         Command::PassSource { node, json } => pass_source(chosen, &node, json),
         Command::Performance { demo, json } => performance(chosen, demo.as_deref(), json),
@@ -52,10 +51,10 @@ pub(super) fn report(command: Command, chosen: &'static dyn Investigation) -> Re
             Ok(())
         }
         Command::Story(StoryCommand::Check { file, timeline }) => story_check(&file, timeline),
-        Command::Choices => choices(),
-        Command::Actions => actions(),
-        Command::Clips => clips(),
-        Command::Images => images(),
+        Command::Choices { json } => choices(json),
+        Command::Actions { json } => actions(json),
+        Command::Clips { json } => clips(json),
+        Command::Images { json } => images(json),
         Command::Layout { json } => layout(json),
         _ => unreachable!("`run` runs the other commands"),
     }
@@ -231,8 +230,25 @@ fn values(json: bool, label: Option<String>, scope: Option<String>) -> Result<()
 }
 
 /// `choices`: the choices (enums), their options, and where their WGSL constants go.
-fn choices() -> Result<()> {
-    for choices in investigation::current().choices() {
+fn choices(json: bool) -> Result<()> {
+    let all = investigation::current().choices();
+    if json {
+        let rows: Vec<_> = all
+            .iter()
+            .map(|c| {
+                let options: Vec<_> = c.options.iter().enumerate().map(|(index, o)| {
+                    json!({"index": index, "name": o.name, "text": c.option_text(index)})
+                }).collect();
+                let wgsl = c.wgsl.map(
+                    |prefix| json!({"prefix": prefix, "package": c.package, "file": c.wgsl_file()}),
+                );
+                json!({"name": c.name, "options": options, "wgsl": wgsl})
+            })
+            .collect();
+        println!("{}", serde_json::to_string_pretty(&rows)?);
+        return Ok(());
+    }
+    for choices in all {
         let options: Vec<String> = (0..choices.options.len())
             .map(|i| {
                 format!(
@@ -255,18 +271,49 @@ fn choices() -> Result<()> {
 }
 
 /// `actions`: the click handlers and actions, the code's and the scripts'.
-fn actions() -> Result<()> {
+fn actions(json: bool) -> Result<()> {
     let actions = investigation::current().actions();
+    let script_clicks = crate::script::runtime::click_handlers();
+    let script_actions = crate::script::runtime::actions();
+    if json {
+        let mut clicks = Vec::new();
+        for c in actions.clicks {
+            clicks.push(json!({"key": c.key, "doc": c.doc, "script": false}));
+        }
+        for key in script_clicks {
+            clicks.push(json!({"key": key, "script": true}));
+        }
+        let mut specs = Vec::new();
+        let arg = |key: &str, kind: crate::actions::ArgKind, required: bool| json!({"key": key, "kind": kind.describe(), "required": required});
+        for a in script_actions {
+            let args: Vec<_> = a
+                .args
+                .iter()
+                .map(|v| arg(&v.key, v.kind, v.required))
+                .collect();
+            specs.push(json!({"key": a.name, "args": args, "script": true}));
+        }
+        for a in actions.specs {
+            let args: Vec<_> = a
+                .args
+                .iter()
+                .map(|v| arg(v.key, v.kind, v.required))
+                .collect();
+            specs.push(json!({"key": a.key, "args": args, "doc": a.doc, "script": false}));
+        }
+        println!("{:#}", json!({"clicks": clicks, "actions": specs}));
+        return Ok(());
+    }
     for click in actions.clicks {
         println!("click {}", click.key);
         if !click.doc.is_empty() {
             println!("    {}", click.doc);
         }
     }
-    for click in crate::script::runtime::click_handlers() {
+    for click in script_clicks {
         println!("click {click} (a script's)");
     }
-    for action in crate::script::runtime::actions() {
+    for action in script_actions {
         let args: Vec<String> = action.args.iter().map(|a| a.describe()).collect();
         println!("{}({}) (a script's)", action.name, args.join(", "));
     }
@@ -296,9 +343,31 @@ fn actions() -> Result<()> {
 }
 
 /// `clips`: the scripts' clips, each with its length and its tracks.
-fn clips() -> Result<()> {
+fn clips(json: bool) -> Result<()> {
     use crate::clip::Track;
-    for clip in crate::script::runtime::clips() {
+    let clips = crate::script::runtime::clips();
+    if json {
+        let mut rows = Vec::new();
+        for clip in clips {
+            let tracks: Vec<_> = clip.tracks.iter().map(|track| {
+                let label = track.label();
+                match track {
+                    Track::Keys { keys, channel } => {
+                        let keys: Vec<_> = keys.iter().map(|k| json!({"at": k.at, "value": k.value})).collect();
+                        json!({"kind": "keys", "label": label, "channel": channel, "keys": keys})
+                    }
+                    Track::Motion { at, motion } => json!({"kind": "motion", "label": label, "at": at,
+                        "seconds": motion.seconds().copied().unwrap_or(0.0)}),
+                    Track::Run { at, seconds, animation } => json!({"kind": "run", "label": label,
+                        "animation": animation, "at": at, "seconds": seconds}),
+                }
+            }).collect();
+            rows.push(json!({"name": clip.name, "seconds": clip.seconds(), "tracks": tracks}));
+        }
+        println!("{}", serde_json::to_string_pretty(&rows)?);
+        return Ok(());
+    }
+    for clip in clips {
         println!("{} ({:.2} s)", clip.name, clip.seconds());
         for track in &clip.tracks {
             let what = match track {
@@ -323,25 +392,56 @@ fn clips() -> Result<()> {
 }
 
 /// `images`: the images, annotations, and GPU image kinds the investigation publishes.
-fn images() -> Result<()> {
-    for image in investigation::current().images() {
+fn images(json: bool) -> Result<()> {
+    let current = investigation::current();
+    let kinds = crate::views::kinds(current.package().unwrap_or("render_lab"))?;
+    let annotation = |kind| match kind {
+        crate::utility::annotations::AnnotationKind::Point => "point",
+        crate::utility::annotations::AnnotationKind::ArrowSet => "arrow set",
+    };
+    if json {
+        let images: Vec<_> = current
+            .images()
+            .iter()
+            .map(|i| json!({"key": i.key, "doc": i.doc}))
+            .collect();
+        let annotations: Vec<_> = current
+            .annotations()
+            .iter()
+            .map(|a| json!({"key": a.key, "kind": annotation(a.kind), "doc": a.doc}))
+            .collect();
+        let kinds: Vec<_> = kinds
+            .iter()
+            .map(|k| {
+                let params: Vec<_> = k
+                    .params
+                    .iter()
+                    .map(|p| json!({"key": p.key, "default": p.default}))
+                    .collect();
+                json!({"key": k.key, "size": k.size, "viewportAspect": k.viewport_aspect,
+                    "module": k.module, "entry": k.entry, "params": params, "doc": k.doc})
+            })
+            .collect();
+        println!(
+            "{:#}",
+            json!({"images": images, "annotations": annotations, "kinds": kinds})
+        );
+        return Ok(());
+    }
+    for image in current.images() {
         println!("{}", image.key);
         if !image.doc.is_empty() {
             println!("    {}", image.doc);
         }
     }
-    for a in investigation::current().annotations() {
-        let kind = match a.kind {
-            crate::utility::annotations::AnnotationKind::Point => "point",
-            crate::utility::annotations::AnnotationKind::ArrowSet => "arrow set",
-        };
+    for a in current.annotations() {
+        let kind = annotation(a.kind);
         println!("{kind} {}", a.key);
         if !a.doc.is_empty() {
             println!("    {}", a.doc);
         }
     }
-    let package = investigation::current().package().unwrap_or("render_lab");
-    for kind in crate::views::kinds(package)? {
+    for kind in kinds {
         let params: Vec<String> = kind
             .params
             .iter()
@@ -602,7 +702,7 @@ fn layout(json: bool) -> Result<()> {
 }
 
 /// `text`: a package's text table in `locale` (its source texts when `sources`).
-fn text(package: &str, locale: &str, sources: bool) -> Result<()> {
+pub(super) fn text(package: &str, locale: &str, sources: bool) -> Result<()> {
     crate::i18n::set(
         crate::i18n::Locale::from_code(locale)
             .with_context(|| format!("unknown locale `{locale}`"))?,
@@ -613,6 +713,9 @@ fn text(package: &str, locale: &str, sources: bool) -> Result<()> {
             .map(|(k, v)| (k.to_string(), v.into()))
             .collect()
     } else {
+        if crate::resources::find(&format!("{package}.text/en")).is_none() {
+            bail!("no text table for package `{package}`");
+        }
         crate::i18n::package_keys(package)
             .into_iter()
             .map(|k| (k.to_string(), crate::i18n::package_text(package, k).into()))

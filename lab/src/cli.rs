@@ -186,12 +186,17 @@ enum Command {
     /// one's parts in order, the investigation and narrated timelines of each,
     /// and check that a part's audience knows what the parts before it teach
     /// (and that no part teaches again what an earlier one taught).
-    Series,
+    Series {
+        #[arg(long)]
+        json: bool,
+    },
     /// Check the current investigation's knowledge graph (lab/src/knowledge.rs:
     /// render_lab's topics and its package's, its chapters, its audience) and
     /// print its audience split: the level, the known topics used directly
     /// above it, and what the story teaches.
     Knowledge {
+        #[arg(long)]
+        json: bool,
         /// The audience's known topics instead of the stored ones (keys or
         /// full names, comma-separated): try an audience before writing it.
         #[arg(long, value_delimiter = ',')]
@@ -266,23 +271,35 @@ enum Command {
     /// List the current investigation's choices (`#[derive(Choice)]` enums),
     /// their options, and the WGSL constants the lab writes for its shaders
     /// (its package's `build/generated/<name>.wgsl`) whenever it loads it.
-    Choices,
+    Choices {
+        #[arg(long)]
+        json: bool,
+    },
     /// List the current investigation's actions (lab/src/actions.rs): what a
     /// story starts with `run=<key>` and stops with `stop=<key>`, and the
     /// arguments it gives them (`run.<argument>=…`); and its click handlers,
     /// which a story gives an image (`imageClick=<key>`).
-    Actions,
+    Actions {
+        #[arg(long)]
+        json: bool,
+    },
     /// List the current investigation's clips (lab/src/clip.rs): the animations its scripts declare, which a
     /// story plays (`play…` at a word, `playOver…` over a range's words) and a demonstration's Play plays;
     /// each one's length and tracks, with their keyframes' times and values.
-    Clips,
+    Clips {
+        #[arg(long)]
+        json: bool,
+    },
     /// List the images the current investigation publishes for a story to
     /// show (`{inset "<key>"}`), and the image kinds its package's shaders
     /// define (`{inset "<name>"} {imageFrom "<kind>"}`, their parameters
     /// `image.<param>`, GPU
     /// images), and the points and arrow sets its story's arrows and labels
     /// can name; a story can also show a PNG resource by its key.
-    Images,
+    Images {
+        #[arg(long)]
+        json: bool,
+    },
     /// List installed package tools and their availability.
     Tools {
         #[arg(long)]
@@ -667,6 +684,12 @@ pub fn main(app: App) -> Result<()> {
         remote: None,
         window: crate::window::WindowMode::Windowed,
     });
+    if let Some(name) = cli.package.as_deref()
+        && matches!(command, Command::Text { .. } | Command::Series { .. })
+    {
+        // Package reports need no default investigation, but an explicit selector must resolve.
+        choose(Some(name), false)?;
+    }
     // Lamlet runs before an investigation is chosen, unless one is given for its natives to check against.
     let command = match command {
         Command::Lamlet(command) if cli.package.is_none() => {
@@ -688,6 +711,12 @@ pub fn main(app: App) -> Result<()> {
         Command::Tool { key, args } => return crate::packages::tools::run(&key, args),
         Command::Packages { json } => return packages(json),
         Command::Resources { json } => return resources(json),
+        Command::Text {
+            package,
+            locale,
+            sources,
+        } => return text(&package, &locale, sources),
+        Command::Series { json } => return series(json),
         Command::Cook => return cook(),
         command => command,
     };
@@ -771,24 +800,25 @@ fn graph(
     Ok(())
 }
 
-/// The `knowledge` command: check the investigation's knowledge graph, print its
-/// audience split (stored, or `known`), and optionally its nearby audiences.
-/// Fails on a graph or audience problem.
 /// `render-lab series`: each series, its parts, and the knowledge they carry from one to the next.
-fn series() -> Result<()> {
+fn series(json: bool) -> Result<()> {
+    let mut rows = Vec::new();
     let mut problems = Vec::new();
     let all: Vec<_> = crate::resources::series().collect();
-    if all.is_empty() {
+    if !json && all.is_empty() {
         println!("no package provides a series");
     }
     for (package, series) in all {
-        println!(
-            "{}.{}: {} ({} parts)",
-            package.name,
-            series.key,
-            series.title_in("en"),
-            series.parts.len()
-        );
+        let mut parts = Vec::new();
+        if !json {
+            println!(
+                "{}.{}: {} ({} parts)",
+                package.name,
+                series.key,
+                series.title_in("en"),
+                series.parts.len()
+            );
+        }
         // Each part's graph, and what the parts before it taught (by topic name).
         let mut taught: Vec<(usize, String)> = Vec::new();
         for (k, part) in series.parts.iter().enumerate() {
@@ -798,6 +828,7 @@ fn series() -> Result<()> {
                 .find(|i| i.package() == Some(part.as_str()));
             let timelines = crate::resources::timelines(part).len();
             match investigation {
+                Some(_) if json => (),
                 Some(i) => println!(
                     "  part {}: {part}: {} ({}), {timelines} narrated timeline(s)",
                     k + 1,
@@ -810,54 +841,39 @@ fn series() -> Result<()> {
                     k + 1
                 )),
             }
-            let graph = match crate::knowledge::load(part) {
-                None => {
-                    println!("    no knowledge graph");
-                    continue;
-                }
-                Some(graph) => graph.map_err(|e| anyhow::anyhow!(e))?,
-            };
-            let audience = graph.audience();
-            for (earlier, topic) in &taught {
-                let Some(i) = graph.nodes.iter().position(|n| &n.id == topic) else {
-                    continue;
-                };
-                if audience.relevant.get(i).copied().unwrap_or(false) && !audience.is_known(i) {
-                    let why = if audience.teach.contains(&i) || audience.level.contains(&i) {
-                        "teaches it again"
-                    } else {
-                        "does not know it"
-                    };
-                    problems.push(format!("{}: part {} (`{part}`) needs `{topic}`, which part {earlier} teaches, and {why} (add it to its audience's `known`)", series.key, k + 1));
-                }
-            }
-            let teaches: Vec<usize> = audience
-                .level
-                .iter()
-                .chain(&audience.teach)
-                .copied()
-                .collect();
-            println!(
-                "    teaches {} topic(s); its audience knows {} the parts before it taught",
-                teaches.len(),
-                taught
-                    .iter()
-                    .filter(|(_, t)| graph
-                        .nodes
-                        .iter()
-                        .position(|n| &n.id == t)
-                        .is_some_and(|i| audience.is_known(i)))
-                    .count()
-            );
-            for i in teaches {
-                if !taught.iter().any(|(_, t)| t == &graph.nodes[i].id) {
-                    taught.push((k + 1, graph.nodes[i].id.clone()));
-                }
+            let counts = series_knowledge(&series.key, k + 1, part, &mut taught, &mut problems)?;
+            if json {
+                let knowledge = counts.map(|(teaches, known)| {
+                    serde_json::json!({
+                        "teaches": teaches, "knownFromEarlierParts": known
+                    })
+                });
+                parts.push(serde_json::json!({"package": part, "title": investigation.map(|i| i.title()),
+                    "path": investigation.map(|i| i.path()), "timelines": timelines, "knowledge": knowledge}));
+            } else if let Some((teaches, known)) = counts {
+                println!(
+                    "    teaches {teaches} topic(s); its audience knows {known} the parts before it taught"
+                );
+            } else {
+                println!("    no knowledge graph");
             }
         }
+        if json {
+            rows.push(
+                serde_json::json!({"package": package.name, "key": series.key,
+                "title": series.title_in("en"), "parts": parts}),
+            );
+        }
     }
-    for p in &problems {
-        println!("problem: {p}");
+    if json {
+        println!(
+            "{:#}",
+            serde_json::json!({"series": rows, "problems": problems})
+        );
+    } else {
+        for p in &problems {
+            println!("problem: {p}");
+        }
     }
     if problems.is_empty() {
         Ok(())
@@ -866,10 +882,63 @@ fn series() -> Result<()> {
     }
 }
 
+/// Count the topics a part teaches and the ones it knows from earlier parts.
+fn series_knowledge(
+    key: &str,
+    number: usize,
+    part: &str,
+    taught: &mut Vec<(usize, String)>,
+    problems: &mut Vec<String>,
+) -> Result<Option<(usize, usize)>> {
+    let Some(graph) = crate::knowledge::load(part) else {
+        return Ok(None);
+    };
+    let graph = graph.map_err(anyhow::Error::msg)?;
+    let audience = graph.audience();
+    for (earlier, topic) in taught.iter() {
+        let Some(i) = graph.nodes.iter().position(|n| &n.id == topic) else {
+            continue;
+        };
+        if audience.relevant.get(i).copied().unwrap_or(false) && !audience.is_known(i) {
+            let why = if audience.teach.contains(&i) || audience.level.contains(&i) {
+                "teaches it again"
+            } else {
+                "does not know it"
+            };
+            problems.push(format!("{}: part {} (`{part}`) needs `{topic}`, which part {earlier} teaches, and {why} (add it to its audience's `known`)", key, number));
+        }
+    }
+    let teaches: Vec<usize> = audience
+        .level
+        .iter()
+        .chain(&audience.teach)
+        .copied()
+        .collect();
+    let known = taught
+        .iter()
+        .filter(|(_, t)| {
+            graph
+                .nodes
+                .iter()
+                .position(|n| &n.id == t)
+                .is_some_and(|i| audience.is_known(i))
+        })
+        .count();
+    let count = teaches.len();
+    for i in teaches {
+        if !taught.iter().any(|(_, t)| t == &graph.nodes[i].id) {
+            taught.push((number, graph.nodes[i].id.clone()));
+        }
+    }
+    Ok(Some((count, known)))
+}
+
+/// Check the investigation's knowledge graph and describe the selected audience.
 fn knowledge(
     chosen: &'static dyn investigation::Investigation,
     known: &[String],
     levels: bool,
+    json: bool,
 ) -> Result<()> {
     let package = chosen
         .package()
@@ -878,18 +947,7 @@ fn knowledge(
         None => bail!("{package} has no knowledge graph (no `knowledge` resource of its own)"),
         Some(graph) => graph.map_err(|e| anyhow::anyhow!(e))?,
     };
-    let names = |list: &[usize]| {
-        list.iter()
-            .map(|&i| graph.nodes[i].key.as_str())
-            .collect::<Vec<_>>()
-            .join(", ")
-    };
     let edges: usize = graph.nodes.iter().map(|n| n.requires.len()).sum();
-    println!(
-        "{package}: {} topics, {edges} requirements, {} chapters; acyclic, transitively reduced, every topic reaches a base",
-        graph.nodes.len(),
-        graph.chapters.len()
-    );
     let known: Vec<usize> = if known.is_empty() {
         graph.known.clone()
     } else {
@@ -898,70 +956,124 @@ fn knowledge(
             .map(|k| graph.find(k).with_context(|| format!("no topic `{k}`")))
             .collect::<Result<_>>()?
     };
-    if let Some(profile) = &graph.profile {
-        println!("audience: {profile}");
-    }
+    let names = |list: &[usize]| {
+        list.iter()
+            .map(|&i| graph.nodes[i].key.as_str())
+            .collect::<Vec<_>>()
+    };
     let p = graph.partition_for(&known);
     let relevant = p.relevant.iter().filter(|r| **r).count();
     let known_count = p.known.iter().filter(|k| **k).count();
-    println!(
-        "relevant {relevant}, known {known_count}, level {}, to teach {}, carries {}",
-        p.level.len(),
-        p.teach.len(),
-        p.carries.len()
-    );
-    println!("level: {}", names(&p.level));
-    println!("to teach: {}", names(&p.teach));
-    println!(
-        "carried (known, used directly above the level): {}",
-        names(&p.carried())
-    );
+    let level = names(&p.level);
+    let teach = names(&p.teach);
+    let carried = names(&p.carried());
+    if !json {
+        println!(
+            "{package}: {} topics, {edges} requirements, {} chapters; acyclic, transitively reduced, every topic reaches a base",
+            graph.nodes.len(),
+            graph.chapters.len()
+        );
+        if let Some(profile) = &graph.profile {
+            println!("audience: {profile}");
+        }
+        println!(
+            "relevant {relevant}, known {known_count}, level {}, to teach {}, carries {}",
+            level.len(),
+            teach.len(),
+            p.carries.len()
+        );
+        println!("level: {}", level.join(", "));
+        println!("to teach: {}", teach.join(", "));
+        println!(
+            "carried (known, used directly above the level): {}",
+            carried.join(", ")
+        );
+    }
+    let mut chapters = Vec::new();
     for c in &graph.chapters {
         let context = graph.context(&[c.number]);
         let own = |list: &[usize]| {
-            list.iter()
-                .copied()
-                .filter(|&i| context[i])
-                .collect::<Vec<_>>()
+            names(
+                &list
+                    .iter()
+                    .copied()
+                    .filter(|&i| context[i])
+                    .collect::<Vec<_>>(),
+            )
         };
-        println!(
-            "chapter {}: level {}; teaches {}",
-            c.number,
-            names(&own(&p.level)),
-            names(&own(&p.teach))
-        );
-    }
-    if levels {
-        println!("nearby audiences (carries):");
-        for n in crate::knowledge::neighbours(
-            &graph.requires(),
-            &graph.bases(),
-            &graph.chapter_needs(),
-            &known,
-        ) {
-            let q = graph.partition_for(&n.known);
+        let (level, teach) = (own(&p.level), own(&p.teach));
+        if json {
+            chapters.push(serde_json::json!({"number": c.number, "level": level, "teach": teach}));
+        } else {
             println!(
-                "  {}{} ({}): level {}, to teach {}",
-                if n.added {
-                    "+"
-                } else {
-                    "-"
-                },
-                graph.nodes[n.node].key,
-                n.carries,
-                q.level.len(),
-                q.teach.len()
+                "chapter {}: level {}; teaches {}",
+                c.number,
+                level.join(", "),
+                teach.join(", ")
             );
         }
     }
+    let nearby = if levels {
+        nearby_audiences(&graph, &known, json)
+    } else {
+        Vec::new()
+    };
     let demos: Vec<&str> = chosen.demos().iter().map(|d| d.key()).collect();
     let mut problems = graph.check(&demos);
     // Trying an audience, the stored one's problems do not apply.
     if known != graph.known {
         problems.retain(|p| p.contains("no demonstration"));
     }
+    if json {
+        let mut report = serde_json::json!({"package": package, "topics": graph.nodes.len(), "requirements": edges,
+            "profile": graph.profile, "relevant": relevant, "known": known_count, "level": level, "teach": teach,
+            "carries": p.carries.len(), "carried": carried, "chapters": chapters, "problems": problems});
+        if levels {
+            report["nearby"] = nearby.into();
+        }
+        println!("{report:#}");
+    }
     if !problems.is_empty() {
         bail!("{}", problems.join("\n"));
     }
     Ok(())
+}
+
+fn nearby_audiences(
+    graph: &crate::knowledge::Graph,
+    known: &[usize],
+    json: bool,
+) -> Vec<serde_json::Value> {
+    let mut nearby = Vec::new();
+    if !json {
+        println!("nearby audiences (carries):");
+    }
+    for n in crate::knowledge::neighbours(
+        &graph.requires(),
+        &graph.bases(),
+        &graph.chapter_needs(),
+        known,
+    ) {
+        let q = graph.partition_for(&n.known);
+        let topic = &graph.nodes[n.node].key;
+        if json {
+            nearby.push(
+                serde_json::json!({"topic": topic, "added": n.added, "carries": n.carries,
+                    "level": q.level.len(), "teach": q.teach.len()}),
+            );
+        } else {
+            println!(
+                "  {}{topic} ({}): level {}, to teach {}",
+                if n.added {
+                    "+"
+                } else {
+                    "-"
+                },
+                n.carries,
+                q.level.len(),
+                q.teach.len()
+            );
+        }
+    }
+    nearby
 }

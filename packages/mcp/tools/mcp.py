@@ -432,7 +432,9 @@ class Server:
             # A concurrent check keeps its validated route across another call's RPC restart.
             registry = self.registry
             if "package" in args and "package" in schema.get("properties", {}):
-                await self.lab.validate(args["package"])
+                # A qualified selector always names an investigation, even for a package-wide query.
+                if route.requires_investigation or ":" in args["package"]:
+                    await self.lab.validate(args["package"])
             self.check_dispatch()
             result = await self.run_feature(registry, name, args)
             if isinstance(result, features.RpcCall):

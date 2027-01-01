@@ -22,7 +22,11 @@ from tools.test_package_tools import lab
 # the header, the scene area left of the inset, and a card's interior away from timing badges and
 # selection borders.
 STABLE_REGIONS: dict[str, tuple[tuple[int, int, int, int], ...]] = {
-    "inspect": ((0, 0, 1490, 900), (1490, 0, 1600, 130), (1490, 390, 1600, 900)),
+    # Inspect shows timings both in the right-hand list and beside GPU time in the bottom dock.
+    "inspect": (
+        (0, 0, 1490, 740), (0, 740, 110, 759), (180, 740, 1490, 759), (0, 759, 1490, 900),
+        (1490, 0, 1600, 130), (1490, 390, 1600, 900),
+    ),
     "dag": ((0, 0, 1600, 140), (24, 70, 700, 725), (1372, 522, 1480, 580)),
     "graph_resources": ((0, 0, 1600, 140), (24, 70, 700, 725), (1008, 160, 1148, 296)),
 }
