@@ -43,5 +43,9 @@ cargo run --release -- --package godot_voxelgi experiment godot_voxelgi.experime
 python3 tools/experiments/report.py runs/vgi        # runs/vgi/report/report.html
 ```
 
+Add `--dry-run --json` to the command to print the planned runs and settings as JSON. The MCP
+tools `experiment_plan`, `experiment_run` and `experiment_report` expose the same runner, report
+script, inline TOML documents, and cancellable jobs; see [MCP experiments](mcp/experiments.md).
+
 The format is in `lab/src/experiment.rs`, and the method (references, controls, repeats) is in the `experiments`
 skill.

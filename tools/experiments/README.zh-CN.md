@@ -8,10 +8,11 @@
 ```sh
 render-lab --package godot_voxelgi experiment godot_voxelgi.experiment/cones-and-bias --out runs/vgi
 python3 tools/experiments/report.py runs/vgi           # runs/vgi/report/report.html
+python3 tools/experiments/report.py runs/vgi --json    # 以 JSON 输出表格、报告和图像路径
 python3 -m unittest tools/experiments/test_report.py
 ```
 
-它需要 Python 3.10+ 和 matplotlib（测试还需要 numpy）。
+它需要 Python 3.10+ 和 matplotlib（测试还需要 numpy）。传入 `--json` 会以 JSON 打印报告表格、HTML 页面和生成的图像路径。
 
 报告写出：
 

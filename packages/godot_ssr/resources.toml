@@ -147,6 +147,13 @@ kind = "file"
 source = "pseudocode/compose.py"
 license = "MIT (Godot, THIRD_PARTY.md)"
 
+# An experiment the Experiments tab offers and the command line runs (lab/src/experiment.rs).
+[[resource]]
+id = "experiment/ssr-quick"
+kind = "file"
+source = "experiments/ssr-quick.toml"
+license = "MIT"
+
 [[resource]]
 id = "graph/frame"
 kind = "file"

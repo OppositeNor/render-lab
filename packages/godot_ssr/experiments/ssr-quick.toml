@@ -1,0 +1,16 @@
+# A short SSR on/off comparison, small enough to verify the experiment runner and report quickly.
+name = "ssr-quick"
+description = "SSR on against SSR off at 64x36: a short comparison for checking an experiment run."
+investigation = "godot/ssr"
+demo = "room"
+resolution = [64, 36]
+frames = 2
+warmup = 0
+repeats = 1
+metrics = ["mse", "psnr", "ssim"]
+
+[base.values]
+ssrEnabled = 1.0
+
+[reference.values]
+ssrEnabled = 0.0

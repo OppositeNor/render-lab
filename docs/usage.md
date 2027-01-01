@@ -136,6 +136,12 @@ any running job ends. Open the demonstration again.
   `width` and `height` (64–8192 pixels) are optional. PNG paths and experiment outputs
   are temporary and disappear when the server exits. Self-test reports stay in `build/rpc`.
 - [Check tools](mcp/checks.md) return structured reports. Only `selftest` needs the GPU.
+- `experiment_plan(package, experiment)` lists the runs an experiment would make (the same JSON
+  as `experiment --dry-run --json`). `experiment_run` runs the experiment as a job in the
+  server's folder; with MCP 2025-11-25 pass `task: {}` for progress and `tasks/cancel`.
+  `experiment_report(dir)` runs `tools/experiments/report.py` and returns the tables as JSON
+  followed by the generated plots and image grid as PNGs. `experiment_plan` and `experiment_run`
+  accept a file path, a package resource key, or inline TOML. See [experiments](mcp/experiments.md).
 - `session_experiment` and `session_selftest` return a job number for `session_job_status`
   and `session_job_cancel` (argument `id`). Job numbers expire when the RPC process restarts.
   With MCP 2025-11-25, include `task: {}` in

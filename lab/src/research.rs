@@ -44,6 +44,8 @@ pub struct ResearchOptions {
     pub out: PathBuf,
     /// List the runs and stop.
     pub dry_run: bool,
+    /// With `dry_run`, print the plan as JSON.
+    pub json: bool,
     /// The lab's root (its checkout), for the manifest's commit.
     pub root: PathBuf,
 }
@@ -279,6 +281,9 @@ fn csv_value(j: Option<&Json>) -> String {
 }
 
 pub fn run(options: &ResearchOptions) -> Result<()> {
+    if options.json && !options.dry_run {
+        bail!("give --dry-run with --json");
+    }
     let source = match Path::new(&options.experiment).exists() {
         true => std::fs::read_to_string(&options.experiment)
             .with_context(|| format!("read {}", options.experiment))?,
@@ -292,7 +297,11 @@ pub fn run(options: &ResearchOptions) -> Result<()> {
     e.check()?;
     let runs = e.runs();
     if options.dry_run {
-        print_runs(&e, &runs);
+        if options.json {
+            print_runs_json(&e, &runs)?;
+        } else {
+            print_runs(&e, &runs);
+        }
         return Ok(());
     }
     let images = options.out.join("images");
@@ -419,6 +428,60 @@ fn print_runs(e: &Experiment, runs: &[Run]) {
     for (i, run) in runs.iter().enumerate() {
         println!("  {i:2} {}: {}", run.name, Json::Object(run.values.clone()));
     }
+}
+
+/// The plan as JSON: the experiment's frame settings, reference, and every run it would make.
+fn plan_json(e: &Experiment, runs: &[Run], path: &str, package: Option<&str>) -> Json {
+    let reference = e.reference.as_ref().map(|r| {
+        json!({
+            "frames": r.frames.unwrap_or(e.frames),
+            "varied": Json::Object(r.values.clone()),
+            "values": Json::Object(e.reference_values().unwrap_or_default()),
+        })
+    });
+    let inspect = e.inspect.as_ref().map(|i| {
+        json!({
+            "of": &i.of,
+            "show": &i.show,
+            "values": &i.values,
+        })
+    });
+    let runs: Vec<Json> = runs
+        .iter()
+        .map(|run| {
+            json!({
+                "name": run.name,
+                "varied": Json::Object(run.varied.iter().cloned().collect()),
+                "values": Json::Object(run.values.clone()),
+            })
+        })
+        .collect();
+    json!({
+        "name": e.name,
+        "description": e.description,
+        "investigation": path,
+        "package": package,
+        "demo": e.demo,
+        "resolution": e.resolution,
+        "frames": e.frames,
+        "warmup": e.warmup,
+        "repeats": e.repeats,
+        "convergence": e.convergence,
+        "metrics": e.metrics,
+        "camera": Json::Object(e.camera.clone()),
+        "base": Json::Object(e.base.clone()),
+        "inspect": inspect,
+        "reference": reference,
+        "runs": runs,
+    })
+}
+
+/// `--dry-run --json`: the plan, machine-readable.
+fn print_runs_json(e: &Experiment, runs: &[Run]) -> Result<()> {
+    let path = investigation::current().path();
+    let plan = plan_json(e, runs, &path, investigation::current().package());
+    println!("{}", serde_json::to_string_pretty(&plan)?);
+    Ok(())
 }
 
 /// Run `i` measured (`frames` from `e`, against `reference` when it has one), its images written into `out`,
@@ -671,4 +734,88 @@ fn write_manifest(
         serde_json::to_string_pretty(&manifest)?,
     )?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PLAN: &str = r#"name = "plan"
+resolution = [64, 36]
+frames = 2
+warmup = 1
+repeats = 3
+metrics = ["psnr"]
+demo = "room"
+[base.values]
+level = 1
+[reference.values]
+level = 2
+[[sweep]]
+values = { level = [1, 2] }
+"#;
+
+    fn experiment() -> Experiment {
+        Experiment::parse(PLAN).unwrap()
+    }
+
+    #[test]
+    fn dry_run_plan_lists_every_run_and_the_reference() {
+        let e = experiment();
+        let runs = e.runs();
+        let plan = plan_json(&e, &runs, "example/feature", Some("example"));
+        assert_eq!(plan["name"], "plan");
+        assert_eq!(plan["package"], "example");
+        assert_eq!(plan["resolution"], json!([64, 36]));
+        assert_eq!(plan["reference"]["frames"], 2);
+        assert_eq!(plan["reference"]["varied"]["level"], 2);
+        assert_eq!(plan["reference"]["values"]["level"], 2);
+        let every = plan["runs"].as_array().unwrap();
+        assert_eq!(every.len(), 3);
+        assert_eq!(every[0]["name"], "base");
+        assert_eq!(every[0]["varied"], json!({}));
+        assert_eq!(every[1]["name"], "level=1");
+        assert_eq!(every[1]["varied"]["level"], 1);
+        assert_eq!(every[2]["values"]["level"], 2);
+    }
+
+    #[test]
+    fn dry_run_plan_includes_the_measurement_target() {
+        let plain = experiment();
+        let target = r#"
+[inspect]
+of = "blurCS.blur"
+show = "ramp"
+values = { range = [0.0, 4.0], channel = 2 }
+"#;
+        let with_inspect = Experiment::parse(&format!("{PLAN}{target}")).unwrap();
+        let plain_plan = plan_json(&plain, &plain.runs(), "example/feature", Some("example"));
+        let inspect_plan = plan_json(
+            &with_inspect,
+            &with_inspect.runs(),
+            "example/feature",
+            Some("example"),
+        );
+        assert!(plain_plan["inspect"].is_null());
+        assert_eq!(inspect_plan["inspect"]["of"], "blurCS.blur");
+        assert_eq!(inspect_plan["inspect"]["show"], "ramp");
+        assert_eq!(
+            inspect_plan["inspect"]["values"]["range"],
+            json!([0.0, 4.0])
+        );
+        assert_eq!(inspect_plan["inspect"]["values"]["channel"], json!([2.0]));
+        assert_ne!(plain_plan, inspect_plan);
+    }
+
+    #[test]
+    fn json_needs_dry_run() {
+        let options = ResearchOptions {
+            experiment: "unused".into(),
+            out: PathBuf::new(),
+            dry_run: false,
+            json: true,
+            root: PathBuf::new(),
+        };
+        assert!(run(&options).unwrap_err().to_string().contains("--dry-run"));
+    }
 }
