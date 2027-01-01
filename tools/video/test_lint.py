@@ -3,7 +3,8 @@ from __future__ import annotations
 
 import sys
 import unittest
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import lint  # noqa: E402
@@ -32,6 +33,16 @@ class English(unittest.TestCase):
 
 
 class Chinese(unittest.TestCase):
+    def test_windows_locations_are_relative_with_either_checkout_prefix(self) -> None:
+        cfg = lint.Config('example', 'zh-CN', {}, Path('.'))
+        relative = r'packages\example\video\storyboard.zh-CN.lam:12:3'
+        for root in (PureWindowsPath(r'D:\lab'), PureWindowsPath(r'\\?\D:\lab')):
+            beat = {'id': 'intro', 'narration': [{'at': str(root / relative)}]}
+            board = {'chapters': [{'beats': [beat]}]}
+            with patch.object(lint, 'Path', PureWindowsPath), patch.object(lint, 'script_text', return_value='测试。'):
+                sentence, = lint.measures_of(cfg, board, root)
+            self.assertEqual(sentence.at, relative)
+
     def test_measures_each_sentence_of_a_paragraph_and_keeps_the_worst(self) -> None:
         m = lint.measure('这是实验室的书房，它的地板是一块抛光的金属。没有东西时，它就是黑的。', 'x', zh=True)
         self.assertEqual((m.de, m.commas, m.chars), (3, 1, 21))
