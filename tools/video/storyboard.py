@@ -49,8 +49,8 @@ def read_listing(cfg: Config, name: str) -> tuple[str, str | None, str]:
 
 def load_board(cfg: Config) -> Json:
     """The storyboard, a Lamlet presentation (`storyboard.lam`, presentation.py), with its translation merged
-    for a translated edition. It is read with the investigation's cue vocabulary, generated first (into the
-    package's build/<package>.lam), so the vocabulary always matches the investigation's values, and with the
+    for a translated edition. It is read with the investigation's cue vocabulary, generated first (by default
+    in the package's build/<package>.lam), so the vocabulary always matches the investigation's values, and with the
     package's story library (`video/story.lam`, the package `<package>_story`) when it has one."""
     import lamlet
     import markup
@@ -58,7 +58,8 @@ def load_board(cfg: Config) -> Json:
     import zh
     name = cfg.package.name
     # Generate the cue vocabulary from the investigation, then read which of its keys are fields.
-    vocabulary = lamlet.vocabulary(cfg.name, name, cfg.package / 'build' / f'{name}.lam')
+    directory = config.env_path('RENDER_LAB_VOCAB_DIR', cfg.package / 'build')
+    vocabulary = lamlet.vocabulary(cfg.name, name, directory / f'{name}.lam')
     keys = vocabulary.with_suffix('.keys.json')
     fields = markup.Fields.of(json.loads(keys.read_text()))
     packages = [(name, vocabulary)]

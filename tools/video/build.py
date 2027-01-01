@@ -219,6 +219,11 @@ def main() -> None:
         binary = outputs.cargo_build(cfg)
     # Cargo has released its artifact lock. Hold it again while the lab renders.
     lock = LAB / 'target/release/.cargo-lock'
+    if (args.preview and args.binary and args.prepare_dir and args.cached_audio_only
+            and os.environ.get('RENDER_LAB_PREVIEW_LOCK') == str(lock)):
+        # The MCP worker's parent holds this lock for the entire preview.
+        build_video(cfg, env, args, binary, build)
+        return
     lock.parent.mkdir(parents=True, exist_ok=True)
     with lock.open('a+b') as handle:
         if os.name == 'nt':

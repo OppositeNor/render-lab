@@ -142,6 +142,7 @@ any running job ends. Open the demonstration again.
   `experiment_report(dir)` runs `tools/experiments/report.py` and returns the tables as JSON
   followed by the generated plots and image grid as PNGs. `experiment_plan` and `experiment_run`
   accept a file path, a package resource key, or inline TOML. See [experiments](mcp/experiments.md).
+- [Story review tools](mcp/story.md) explain beats, check animation density, lint narration, compare prepared outputs and preview stills.
 - `session_experiment` and `session_selftest` return a job number for `session_job_status`
   and `session_job_cancel` (argument `id`). Job numbers expire when the RPC process restarts.
   With MCP 2025-11-25, include `task: {}` in
@@ -149,7 +150,8 @@ any running job ends. Open the demonstration again.
   Supply `_meta.progressToken` for progress notifications.
 - GPU calls wait for the preceding job to finish, even after cancellation. The adapter and
   video builder share Cargo's `target/release/.cargo-lock` with release builds in the same
-  checkout. Builds using a different target directory need separate coordination.
+  checkout. If another process holds the lock for a second, GPU calls return `GPU busy`.
+  Builds using a different target directory need separate coordination.
 
 See the [tool guides](mcp/) for individual features and [Adding an MCP feature](adding-an-mcp-feature.md) for the module interface.
 

@@ -131,6 +131,20 @@ for line in sys.stdin:
         await asyncio.wait_for(self.server.gpu.acquire(), 1)
         self.server.gpu.release()
 
+    async def test_build_lock_refuses_preview(self) -> None:
+        server = self.server
+        server.register([])
+        server.refresh = AsyncMock()
+        server.run_feature = AsyncMock()
+        other = mcp.Gpu(self.root)
+        await other.acquire()
+        self.addCleanup(other.release)
+        call = server.handle("tools/call", {"name": "beat_preview", "arguments": {"package": "pkg", "beat": "b"}})
+        reply = await asyncio.wait_for(call, 3)
+        self.assertTrue(reply["result"]["isError"])
+        self.assertIn("GPU busy", reply["result"]["content"][0]["text"])
+        server.run_feature.assert_not_awaited()
+
     async def test_job_ids_do_not_cross_rpc_restarts(self) -> None:
         server = self.server
         methods = [{"name": key, "params": {"properties": {"id": {}}}, "description": key,

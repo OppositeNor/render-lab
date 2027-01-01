@@ -166,8 +166,9 @@ def measures_of(cfg: Config, board: Json, root: Path) -> list[Measure]:
         for beat in chapter['beats']:
             for sentence in beat.get('narration', []):
                 at = str(sentence.get('at', beat['id']))
-                if at.startswith(str(root) + '/'):
-                    at = at[len(str(root)) + 1:]
+                location = Path(at)
+                if location.is_relative_to(root):
+                    at = str(location.relative_to(root))
                 out.append(measure(script_text(cfg, sentence), at, cfg.zh()))
     return out
 
