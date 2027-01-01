@@ -35,6 +35,8 @@ def script(ctx: Context, name: str, *options: str, package: str | None = None) -
         raise ValueError(f"Story review requires a Render Lab checkout containing {path}")
     command = [sys.executable, "-I", "-B", "-X", "utf8", str(path)]
     if package is not None:
+        # Concurrent reports and previews each generate and import their own vocabulary and key list.
+        env["RENDER_LAB_VOCAB_DIR"] = str(ctx.directory)
         command.extend(["--binary", env["RENDER_LAB_BIN"], "--package", package.partition(":")[0]])
     preview = name == "build.py"
     if preview:

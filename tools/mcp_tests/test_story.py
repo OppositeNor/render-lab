@@ -1,6 +1,7 @@
 """Compare the cooked story tools with the scripts from the same checkout."""
 
 import base64
+from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 import json
 import os
@@ -10,6 +11,7 @@ import sys
 import tempfile
 import unittest
 
+from packages.mcp.tools.features import Context, story
 from tools.mcp_tests.support import McpTestCase
 from tools.test_package_tools import LAB
 
@@ -20,6 +22,22 @@ BEAT = "c1-sources"
 
 
 class StoryTools(McpTestCase):
+    def test_concurrent_reports_have_private_vocabularies(self) -> None:
+        env = dict(os.environ, RENDER_LAB_ROOT=str(ROOT), RENDER_LAB_BIN=str(LAB))
+        with tempfile.TemporaryDirectory() as tmp:
+            contexts = [Context(Path(tmp), env) for _ in range(2)]
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                explain = pool.submit(story.beat_explain, contexts[0], {"package": PACKAGE, "beat": BEAT})
+                lint = pool.submit(story.narration_lint, contexts[1], {"package": PACKAGE})
+                for future in (explain, lint):
+                    result = future.result()
+                    self.assertFalse(result["isError"], result["content"][0])
+            for suffix in (".lam", ".keys.json"):
+                files = [ctx.directory / (PACKAGE + suffix) for ctx in contexts]
+                self.assertFalse(files[0].samefile(files[1]))
+                self.assertTrue(files[0].stat().st_size)
+                self.assertEqual(files[0].read_bytes(), files[1].read_bytes())
+
     def test_catalog_and_invalid_calls(self) -> None:
         tools = self.tools()
         for name in ("beat_explain", "animation_density", "narration_lint", "beat_preview", "prepared_compare"):
